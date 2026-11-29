@@ -1137,6 +1137,36 @@ void Device_Write_Property_Proprietary_Callback_Set(write_property_function cb)
     Write_Property_Proprietary_Callback = cb;
 }
 
+/* Registered Write Property notification callback. */
+static BACNET_WRITE_PROPERTY_NOTIFICATION Write_Property_Notification_Callback = NULL;
+
+/**
+ * @brief Sets the Write Property notification callback.
+ *
+ * @param callback - Callback to register, or NULL to disable notifications.
+ */
+void BACnet_Write_Property_Notification_Set(
+    BACNET_WRITE_PROPERTY_NOTIFICATION callback)
+{
+    Write_Property_Notification_Callback = callback;
+}
+
+/**
+ * @brief Notifies the registered callback of a property write.
+ *
+ * @param object_type - BACnet object type.
+ * @param object_instance - BACnet object instance.
+ */
+void BACnet_Write_Property_Notification(
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance)
+{
+    if (Write_Property_Notification_Callback) {
+        Write_Property_Notification_Callback(
+            object_type, object_instance);
+    }
+}
+
 /**
  * @brief Checks if the given property is a member of the proprietary property
  *  list for the given object type and instance.
