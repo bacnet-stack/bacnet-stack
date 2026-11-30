@@ -7,6 +7,7 @@
  */
 #include <stdlib.h>
 #include <zephyr/ztest.h>
+#include <bacnet/bacint.h>
 #include <bacnet/datalink/bsc/bvlc-sc.h>
 
 static bool verify_bsc_bvll_header(
@@ -4256,7 +4257,7 @@ static void test_BAD_HEADER_OPTIONS(void)
     buf[1] |= BVLC_SC_CONTROL_DATA_OPTIONS;
     buf[4] = BVLC_SC_OPTION_TYPE_PROPRIETARY | BVLC_SC_HEADER_DATA;
     npdulen = 2;
-    memcpy(&buf[5], &npdulen, sizeof(npdulen));
+    encode_unsigned16(&buf[5], npdulen);
     buf[7] = 0x34;
     buf[8] = 0x12;
     len += 5;
@@ -4648,6 +4649,131 @@ static void test_BROADCAST(void)
     zassert_equal(ret, true, NULL);
 }
 
+/**
+ * @brief Two-octet BVLC-SC fields are encoded most significant octet
+ * first (ASHRAE 135 Annex AB.2), whatever the host's byte order, and
+ * decoded from that order.
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bvlc_sc_tests, test_NETWORK_BYTE_ORDER)
+#else
+static void test_NETWORK_BYTE_ORDER(void)
+#endif
+{
+    uint8_t buf[256];
+    uint8_t optbuf[32];
+    uint8_t outbuf[256];
+    size_t len;
+    size_t optlen;
+    bool ret;
+    BVLC_SC_DECODED_MESSAGE message;
+    uint16_t error_code;
+    uint16_t error_class;
+    const char *err_desc = NULL;
+    uint16_t nak_class = ERROR_CLASS_COMMUNICATION;
+    uint16_t nak_code = ERROR_CODE_NODE_DUPLICATE_VMAC;
+    uint8_t nak_marker = 0;
+    BACNET_SC_VMAC_ADDRESS vmac = { { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0B } };
+    BACNET_SC_UUID uuid = { { 0x34 } };
+    uint8_t npdu[] = { 0x01, 0x00, 0x10, 0x08 };
+    uint8_t data[] = { 0xAA, 0xBB };
+    /* a Connect-Accept, a NAK and an Advertisement as a peer sends them */
+    uint8_t accept[30] = { BVLC_SC_CONNECT_ACCEPT, 0x00, 0xAB, 0xCD };
+    uint8_t nak[] = {
+        BVLC_SC_RESULT, 0x00, 0x00, 0x09, BVLC_SC_CONNECT_REQUEST, 0x01, 0x00,
+        0x00,           0x07, 0x00, 0x97
+    };
+    uint8_t advertisement[] = { BVLC_SC_ADVERTISIMENT,
+                                0x00,
+                                0x00,
+                                0x01,
+                                0x01,
+                                0x00,
+                                0x05,
+                                0xEE,
+                                0x05,
+                                0xDE };
+
+    /* Message ID 0x1234, Max BVLC Length 1518, Max NPDU Length 1502 */
+    len = bvlc_sc_encode_connect_request(
+        buf, sizeof(buf), 0x1234, &vmac, &uuid, 1518, 1502);
+    zassert_equal(len, 30, NULL);
+    zassert_equal(buf[2], 0x12, NULL);
+    zassert_equal(buf[3], 0x34, NULL);
+    zassert_equal(buf[26], 0x05, NULL);
+    zassert_equal(buf[27], 0xEE, NULL);
+    zassert_equal(buf[28], 0x05, NULL);
+    zassert_equal(buf[29], 0xDE, NULL);
+    len = bvlc_sc_encode_connect_accept(
+        buf, sizeof(buf), 0x1234, &vmac, &uuid, 1518, 1502);
+    zassert_equal(len, 30, NULL);
+    zassert_equal(buf[26], 0x05, NULL);
+    zassert_equal(buf[27], 0xEE, NULL);
+    zassert_equal(buf[28], 0x05, NULL);
+    zassert_equal(buf[29], 0xDE, NULL);
+    len = bvlc_sc_encode_advertisiment(
+        buf, sizeof(buf), 0x0001, NULL, NULL,
+        BACNET_SC_HUB_CONNECTOR_STATE_CONNECTED_TO_PRIMARY,
+        BVLC_SC_DIRECT_CONNECTION_ACCEPT_UNSUPPORTED, 1518, 1502);
+    zassert_equal(len, sizeof(advertisement), NULL);
+    zassert_equal(memcmp(buf, advertisement, len), 0, NULL);
+
+    /* the NAK of a duplicate VMAC: class 7 and code 151 as 00 07 00 97 */
+    len = bvlc_sc_encode_result(
+        buf, sizeof(buf), 0x0009, NULL, NULL, BVLC_SC_CONNECT_REQUEST, 1,
+        &nak_marker, &nak_class, &nak_code, NULL);
+    zassert_equal(len, sizeof(nak), NULL);
+    zassert_equal(memcmp(buf, nak, len), 0, NULL);
+
+    /* a proprietary data option: its length and vendor identifier */
+    optlen = bvlc_sc_encode_proprietary_option(
+        optbuf, sizeof(optbuf), false, 0x0123, 9, data, sizeof(data));
+    zassert_equal(optlen, 8, NULL);
+    len = bvlc_sc_encode_encapsulated_npdu(
+        buf, sizeof(buf), 0x0001, NULL, &vmac, npdu, sizeof(npdu));
+    len = bvlc_sc_add_option_to_data_options(
+        outbuf, sizeof(outbuf), buf, len, optbuf, optlen);
+    zassert_not_equal(len, 0, NULL);
+    zassert_equal(outbuf[11], 0x00, NULL);
+    zassert_equal(outbuf[12], 0x05, NULL);
+    zassert_equal(outbuf[13], 0x01, NULL);
+    zassert_equal(outbuf[14], 0x23, NULL);
+    ret = bvlc_sc_decode_message(
+        outbuf, len, &message, &error_code, &error_class, &err_desc);
+    zassert_equal(ret, true, NULL);
+    zassert_equal(
+        message.data_options[0].specific.proprietary.vendor_id, 0x0123, NULL);
+    zassert_equal(message.payload.encapsulated_npdu.npdu_len, 4, NULL);
+
+    /* what a peer sends in network order decodes to the values it meant */
+    memcpy(&accept[4], vmac.address, sizeof(vmac.address));
+    memcpy(&accept[10], uuid.uuid, sizeof(uuid.uuid));
+    accept[26] = 0x05;
+    accept[27] = 0xEE;
+    accept[28] = 0x05;
+    accept[29] = 0xDE;
+    ret = bvlc_sc_decode_message(
+        accept, sizeof(accept), &message, &error_code, &error_class, &err_desc);
+    zassert_equal(ret, true, NULL);
+    zassert_equal(message.hdr.message_id, 0xABCD, NULL);
+    zassert_equal(message.payload.connect_accept.max_bvlc_len, 1518, NULL);
+    zassert_equal(message.payload.connect_accept.max_npdu_len, 1502, NULL);
+    ret = bvlc_sc_decode_message(
+        nak, sizeof(nak), &message, &error_code, &error_class, &err_desc);
+    zassert_equal(ret, true, NULL);
+    zassert_equal(
+        message.payload.result.error_class, ERROR_CLASS_COMMUNICATION, NULL);
+    zassert_equal(
+        message.payload.result.error_code, ERROR_CODE_NODE_DUPLICATE_VMAC,
+        NULL);
+    ret = bvlc_sc_decode_message(
+        advertisement, sizeof(advertisement), &message, &error_code,
+        &error_class, &err_desc);
+    zassert_equal(ret, true, NULL);
+    zassert_equal(message.payload.advertisiment.max_bvlc_len, 1518, NULL);
+    zassert_equal(message.payload.advertisiment.max_npdu_len, 1502, NULL);
+}
+
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(bvlc_sc_tests, NULL, NULL, NULL, NULL, NULL);
 #else
@@ -4671,7 +4797,8 @@ void test_main(void)
         ztest_unit_test(test_TRAILING_MORE_OPTION),
         ztest_unit_test(test_BAD_ENCODE_PARAMS),
         ztest_unit_test(test_BAD_DECODE_PARAMS),
-        ztest_unit_test(test_BROADCAST));
+        ztest_unit_test(test_BROADCAST),
+        ztest_unit_test(test_NETWORK_BYTE_ORDER));
 
     ztest_run_test_suite(bvlc_sc_tests);
 }
