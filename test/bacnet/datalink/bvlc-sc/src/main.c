@@ -4323,15 +4323,16 @@ static void test_HELLO_OPTION(void)
     /* a Hello whose 'Header Length' runs past the message is incomplete */
     len = bvlc_sc_encode_heartbeat_request(buf, sizeof(buf), message_id);
     zassert_not_equal(len, 0, NULL);
-    hello[2] = 0x40;
     len = bvlc_sc_add_option_to_destination_options(
         buf, sizeof(buf), buf, len, hello, sizeof(hello));
-    if (len) {
-        ret = bvlc_sc_decode_message(
-            buf, len, &message, &error_code, &error_class, &err_desc);
-        zassert_equal(ret, false, NULL);
-        zassert_equal(error_code, ERROR_CODE_MESSAGE_INCOMPLETE, NULL);
-    }
+    zassert_not_equal(len, 0, NULL);
+    /* the option's marker is at offset 4, its 'Header Length' at 5 and 6 */
+    buf[5] = 0x00;
+    buf[6] = 0x40;
+    ret = bvlc_sc_decode_message(
+        buf, len, &message, &error_code, &error_class, &err_desc);
+    zassert_equal(ret, false, NULL);
+    zassert_equal(error_code, ERROR_CODE_MESSAGE_INCOMPLETE, NULL);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
