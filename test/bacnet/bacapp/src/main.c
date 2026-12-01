@@ -1278,6 +1278,17 @@ static void testBACnetApplicationData(void)
             vmac_too_long, sizeof(vmac_too_long), &vmac_value,
             OBJECT_NETWORK_PORT, PROP_VIRTUAL_MAC_ADDRESS_TABLE);
         zassert_true(vmac_len < 0, "decoded length=%d", vmac_len);
+        /* and an entry whose lengths exceed its arrays is not encoded */
+        vmac_value.tag = BACNET_APPLICATION_TAG_VMAC_ENTRY;
+        vmac_value.type.VMAC_Entry.virtual_mac_address.len = 3;
+        vmac_value.type.VMAC_Entry.native_mac_address_len =
+            BACNET_VMAC_MAC_MAX + 1;
+        zassert_equal(
+            bacapp_encode_application_data(NULL, &vmac_value), 0, NULL);
+        vmac_value.type.VMAC_Entry.native_mac_address_len = 9;
+        vmac_value.type.VMAC_Entry.virtual_mac_address.len = MAX_MAC_LEN + 1;
+        zassert_equal(
+            bacapp_encode_application_data(NULL, &vmac_value), 0, NULL);
     }
 
     char special_event_calendar[] =

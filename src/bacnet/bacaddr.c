@@ -632,6 +632,12 @@ int bacnet_vmac_entry_data_encode(uint8_t *apdu, const BACNET_VMAC_ENTRY *value)
     if (!value) {
         return 0;
     }
+    if ((value->virtual_mac_address.len >
+         sizeof(value->virtual_mac_address.adr)) ||
+        (value->native_mac_address_len > sizeof(value->native_mac_address))) {
+        /* lengths beyond the arrays that hold the addresses */
+        return 0;
+    }
     /* virtual-mac-address [0] OctetString */
     len = encode_context_octet_string_buffer(
         apdu, 0, value->virtual_mac_address.adr,
