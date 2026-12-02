@@ -4206,8 +4206,6 @@ void Device_End_Restore(void)
     int32_t apdu_len = 0, offset = 0, file_size = 0;
     int decoded_len = 0;
 
-    datetime_local(&bdateTime.date, &bdateTime.time, NULL, NULL);
-    bacapp_timestamp_datetime_set(&Last_Restore_Time, &bdateTime);
     /* create objects from the backup file */
     file_size = bacfile_file_size(Configuration_Files[0]);
     while (offset < file_size) {
@@ -4229,6 +4227,7 @@ void Device_End_Restore(void)
                 if (Device_Create_Object(&create_data)) {
                     /* object created and initialized successfully */
                 } else {
+                    Backup_State = BACKUP_STATE_RESTORE_FAILURE;
                     /* error creating object - keep going */
                 }
             } else {
@@ -4243,6 +4242,8 @@ void Device_End_Restore(void)
         }
     }
     if (Backup_State != BACKUP_STATE_RESTORE_FAILURE) {
+        datetime_local(&bdateTime.date, &bdateTime.time, NULL, NULL);
+        bacapp_timestamp_datetime_set(&Last_Restore_Time, &bdateTime);
         Backup_State = BACKUP_STATE_IDLE;
     }
 #endif

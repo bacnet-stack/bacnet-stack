@@ -11,7 +11,9 @@
 #include <bacnet/bacdcode.h>
 #include <bacnet/basic/object/device.h>
 #include <bacnet/basic/object/av.h>
+#include <bacnet/basic/object/bacfile.h>
 #include <bacnet/basic/object/loop.h>
+#include <bacnet/create_object.h>
 #include <bacnet/basic/service/h_apdu.h>
 #if defined(BACDL_MSTP)
 #include <bacnet/datalink/dlmstp.h>
@@ -1651,6 +1653,126 @@ static void test_Device_Create_Object_Limits(void)
     Device_Delete_Objects();
 }
 
+#if defined(BACNET_BACKUP_RESTORE)
+static uint8_t Test_Restore_Buffer[MAX_APDU];
+static size_t Test_Restore_Buffer_Len = 0;
+
+static size_t test_restore_file_size(const char *pathname)
+{
+    (void)pathname;
+    return Test_Restore_Buffer_Len;
+}
+
+static size_t test_restore_file_read(
+    const char *pathname, int32_t offset, uint8_t *buffer, size_t buffer_size)
+{
+    size_t remaining = 0;
+    size_t to_copy = 0;
+
+    (void)pathname;
+    if ((offset < 0) || ((size_t)offset >= Test_Restore_Buffer_Len)) {
+        return 0;
+    }
+    remaining = Test_Restore_Buffer_Len - (size_t)offset;
+    to_copy = (remaining < buffer_size) ? remaining : buffer_size;
+    memcpy(buffer, &Test_Restore_Buffer[offset], to_copy);
+
+    return to_copy;
+}
+
+/**
+ * @brief Test Device_End_Restore marks failure when CreateObject fails
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(device_tests, test_Device_End_Restore_Create_Failure)
+#else
+static void test_Device_End_Restore_Create_Failure(void)
+#endif
+{
+    const uint32_t config_file = 7;
+    BACNET_CREATE_OBJECT_DATA create_data = { 0 };
+    unsigned default_list_max = 0;
+    unsigned default_type_max = 0;
+    int encoded_len = 0;
+
+    Device_Init(NULL);
+    Device_Delete_Objects();
+    default_list_max = Device_Create_Object_List_Max();
+    default_type_max = Device_Create_Object_Type_Max();
+
+    bacfile_create(config_file);
+    bacfile_pathname_set(config_file, "test-restore.bin");
+    bacfile_file_size_callback_set(test_restore_file_size);
+    bacfile_read_stream_data_callback_set(test_restore_file_read);
+    Device_Configuration_File_Set(0, config_file);
+
+    create_data.object_type = OBJECT_ANALOG_VALUE;
+    create_data.object_instance = 1;
+    encoded_len =
+        create_object_encode_service_request(Test_Restore_Buffer, &create_data);
+    zassert_true(encoded_len > 0, NULL);
+    Test_Restore_Buffer_Len = (size_t)encoded_len;
+
+    /* Capacity limit failure during restore must end in RESTORE_FAILURE */
+    Device_Create_Object_Type_Max_Set(0);
+    Device_Start_Restore();
+    Device_End_Restore();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_RESTORE_FAILURE, NULL);
+    zassert_false(Analog_Value_Valid_Instance(1), NULL);
+
+    /* Approval callback rejection during restore must end in RESTORE_FAILURE */
+    Device_Create_Object_Type_Max_Set(default_type_max);
+    Device_Create_Object_Callback_Set(test_device_create_object_approve);
+    Test_Create_Approve_Allowed = false;
+    Device_Start_Restore();
+    Device_End_Restore();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_RESTORE_FAILURE, NULL);
+    zassert_false(Analog_Value_Valid_Instance(1), NULL);
+
+    /* Approved restore within limits succeeds and ends in IDLE */
+    Test_Create_Approve_Allowed = true;
+    Device_Start_Restore();
+    Device_End_Restore();
+    zassert_equal(Device_Backup_And_Restore_State(), BACKUP_STATE_IDLE, NULL);
+    zassert_true(Analog_Value_Valid_Instance(1), NULL);
+
+    /* Static / already-existing objects (e.g. Device, config File) restore
+     * cleanly even with zero limits and a rejecting approval callback */
+    create_data.object_type = OBJECT_DEVICE;
+    create_data.object_instance = Device_Object_Instance_Number();
+    encoded_len =
+        create_object_encode_service_request(Test_Restore_Buffer, &create_data);
+    zassert_true(encoded_len > 0, NULL);
+    Test_Restore_Buffer_Len = (size_t)encoded_len;
+
+    create_data.object_type = OBJECT_FILE;
+    create_data.object_instance = config_file;
+    encoded_len = create_object_encode_service_request(
+        &Test_Restore_Buffer[Test_Restore_Buffer_Len], &create_data);
+    zassert_true(encoded_len > 0, NULL);
+    Test_Restore_Buffer_Len += (size_t)encoded_len;
+
+    Device_Create_Object_List_Max_Set(0);
+    Device_Create_Object_Type_Max_Set(0);
+    Device_Create_Object_Callback_Set(test_device_create_object_approve);
+    Test_Create_Approve_Allowed = false;
+    Device_Start_Restore();
+    Device_End_Restore();
+    zassert_equal(Device_Backup_And_Restore_State(), BACKUP_STATE_IDLE, NULL);
+
+    /* Cleanup */
+    Device_Create_Object_Callback_Set(NULL);
+    Device_Create_Object_List_Max_Set(default_list_max);
+    Device_Create_Object_Type_Max_Set(default_type_max);
+    Device_Configuration_File_Set(0, 0);
+    bacfile_file_size_callback_set(NULL);
+    bacfile_read_stream_data_callback_set(NULL);
+    Device_Delete_Objects();
+}
+#endif
+
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(device_tests, NULL, NULL, NULL, NULL, NULL);
 #else
@@ -1674,7 +1796,8 @@ void test_main(void)
         ztest_unit_test(test_Routed_Device_Properties),
         ztest_unit_test(test_Routed_Device_Backup_Restore_Independence),
         ztest_unit_test(test_Routed_Device_Backup_Countdown_Per_Device),
-        ztest_unit_test(test_Device_Create_Object_Limits));
+        ztest_unit_test(test_Device_Create_Object_Limits),
+        ztest_unit_test(test_Device_End_Restore_Create_Failure));
 #elif defined(BAC_ROUTING)
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),
@@ -1700,7 +1823,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Internal_Access),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
-        ztest_unit_test(test_Device_Create_Object_Limits));
+        ztest_unit_test(test_Device_Create_Object_Limits),
+        ztest_unit_test(test_Device_End_Restore_Create_Failure));
 #elif defined(BACDL_MSTP)
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),

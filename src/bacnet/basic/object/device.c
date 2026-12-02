@@ -4517,8 +4517,6 @@ void Device_End_Restore(void)
     BACNET_TIMESTAMP *last_restore_time = Device_Last_Restore_Time_Value();
     uint32_t *configuration_files = Device_Configuration_Files_Value();
 
-    datetime_local(&bdateTime.date, &bdateTime.time, NULL, NULL);
-    bacapp_timestamp_datetime_set(last_restore_time, &bdateTime);
     /* create objects from the backup file */
     file_size = bacfile_file_size(configuration_files[0]);
     while (offset < file_size) {
@@ -4540,6 +4538,7 @@ void Device_End_Restore(void)
                 if (Device_Create_Object(&create_data)) {
                     /* object created and initialized successfully */
                 } else {
+                    *backup_state = BACKUP_STATE_RESTORE_FAILURE;
                     /* error creating object - keep going */
                 }
             } else {
@@ -4554,6 +4553,8 @@ void Device_End_Restore(void)
         }
     }
     if (*backup_state != BACKUP_STATE_RESTORE_FAILURE) {
+        datetime_local(&bdateTime.date, &bdateTime.time, NULL, NULL);
+        bacapp_timestamp_datetime_set(last_restore_time, &bdateTime);
         *backup_state = BACKUP_STATE_IDLE;
     }
 #endif

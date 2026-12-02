@@ -586,8 +586,23 @@ static void test_CreateObjectBounded(void)
     zassert_true(Test_Approve_Callback_Called, NULL);
     zassert_equal(data.object_instance, 1, NULL);
 
-    /* restore of existing object succeeds even when space_available == false */
+    /* create_object returning BACNET_MAX_INSTANCE resets
+     * first_failed_element_number to 0 */
+    data.continue_on_error = false;
+    data.first_failed_element_number = 5;
+    Test_Create_Object_Returned_Instance = BACNET_MAX_INSTANCE;
+    status = create_object_bounded_process(
+        &data, true, false, true, NULL, test_create_object_function,
+        test_delete_object_function, test_write_property_function);
+    zassert_false(status, NULL);
+    zassert_equal(data.error_class, ERROR_CLASS_RESOURCES, NULL);
+    zassert_equal(data.error_code, ERROR_CODE_NO_SPACE_FOR_OBJECT, NULL);
+    zassert_equal(data.first_failed_element_number, 0, NULL);
+
+    /* restore of existing object succeeds even when space_available == false
+     * and does not invoke create_object (even if it would return MAX) */
     data.continue_on_error = true;
+    Test_Create_Object_Returned_Instance = BACNET_MAX_INSTANCE;
     Test_Approve_Callback_Called = false;
     Test_Approve_Callback_Return = false;
     status = create_object_bounded_process(
@@ -596,6 +611,17 @@ static void test_CreateObjectBounded(void)
         test_write_property_function);
     zassert_true(status, NULL);
     zassert_false(Test_Approve_Callback_Called, NULL);
+    zassert_equal(data.object_instance, 1, NULL);
+
+    /* restore of static object (create_object == NULL, object_exists == true)
+     * succeeds even when space_available == false */
+    Test_Approve_Callback_Called = false;
+    status = create_object_bounded_process(
+        &data, true, true, false, test_create_object_approve_function, NULL,
+        NULL, test_write_property_function);
+    zassert_true(status, NULL);
+    zassert_false(Test_Approve_Callback_Called, NULL);
+    zassert_equal(data.object_instance, 1, NULL);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)

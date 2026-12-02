@@ -840,11 +840,12 @@ bool create_object_bounded_process(
     } else {
         if (data->application_data_len) {
             /* The optional 'List of Initial Values' parameter is included */
-            if (create_object) {
-                /* dynamic creation supported */
+            if ((create_object != NULL) && (!object_exists)) {
+                /* dynamic creation supported for new object */
                 object_instance = create_object(data->object_instance);
             } else {
-                /* dynamic creation not supported, but used for restore */
+                /* existing object or dynamic creation not supported (restore)
+                 */
                 object_instance = data->object_instance;
             }
             if (object_instance == BACNET_MAX_INSTANCE) {
@@ -852,6 +853,7 @@ bool create_object_bounded_process(
                 for the new object.*/
                 data->error_class = ERROR_CLASS_RESOURCES;
                 data->error_code = ERROR_CODE_NO_SPACE_FOR_OBJECT;
+                data->first_failed_element_number = 0;
             } else if (write_property) {
                 /* set the created object instance */
                 data->object_instance = object_instance;
@@ -862,8 +864,8 @@ bool create_object_bounded_process(
                 data->error_code = ERROR_CODE_SUCCESS;
                 if (!create_object_initializer_list_process(
                         data, write_property)) {
-                    /* initialization failed - remove the object */
-                    if (delete_object) {
+                    /* initialization failed - remove newly created object */
+                    if ((!object_exists) && (delete_object != NULL)) {
                         (void)delete_object(object_instance);
                     }
                     if (data->error_code == ERROR_CODE_SUCCESS) {
@@ -881,7 +883,7 @@ bool create_object_bounded_process(
                 data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
             }
         } else {
-            if (create_object) {
+            if ((create_object != NULL) && (!object_exists)) {
                 object_instance = create_object(data->object_instance);
             } else {
                 object_instance = data->object_instance;
@@ -891,6 +893,7 @@ bool create_object_bounded_process(
                 for the new object.*/
                 data->error_class = ERROR_CLASS_RESOURCES;
                 data->error_code = ERROR_CODE_NO_SPACE_FOR_OBJECT;
+                data->first_failed_element_number = 0;
             } else {
                 /* required by ACK */
                 data->object_instance = object_instance;
