@@ -7,7 +7,8 @@
  *********************************************************************/
 #include <stdint.h>
 #include <limits.h>
-#include <poll.h>#include "bacnet/bacdef.h"
+#include <poll.h>
+#include "bacnet/bacdef.h"
 #include "bacnet/npdu.h"
 #include "bacnet/datalink/arcnet.h"
 #include "bacport.h"
