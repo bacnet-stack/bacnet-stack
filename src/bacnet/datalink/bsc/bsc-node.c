@@ -233,32 +233,35 @@ node_alloc_address_resolution(BSC_NODE *node, BACNET_SC_VMAC_ADDRESS *vmac)
 {
     int i;
     unsigned long max = 0;
-    int max_index = 0;
+    int index = -1;
 
     for (i = 0; i < BSC_CONF_SERVER_DIRECT_CONNECTIONS_MAX_NUM; i++) {
         if (!node->resolution[i].used) {
-            node->resolution[i].used = true;
-            mstimer_set(
-                &node->resolution[i].fresh_timer,
-                node->conf->address_resolution_freshness_timeout_s * 1000);
-            memcpy(
-                &node->resolution[i].vmac.address[0], &vmac->address[0],
-                BVLC_SC_VMAC_SIZE);
-            return &node->resolution[i];
+            index = i;
+            break;
         }
     }
 
-    /* find and remove oldest resolution */
-
-    for (i = 0; i < BSC_CONF_SERVER_DIRECT_CONNECTIONS_MAX_NUM; i++) {
-        if (mstimer_elapsed(&node->resolution[i].fresh_timer) > max) {
-            max = mstimer_elapsed(&node->resolution[i].fresh_timer);
-            max_index = i;
+    if (index < 0) {
+        /* find and remove oldest resolution */
+        index = 0;
+        for (i = 0; i < BSC_CONF_SERVER_DIRECT_CONNECTIONS_MAX_NUM; i++) {
+            if (mstimer_elapsed(&node->resolution[i].fresh_timer) > max) {
+                max = mstimer_elapsed(&node->resolution[i].fresh_timer);
+                index = i;
+            }
         }
     }
 
-    node->resolution[max_index].urls_num = 0;
-    return &node->resolution[max_index];
+    node->resolution[index].used = true;
+    node->resolution[index].urls_num = 0;
+    mstimer_set(
+        &node->resolution[index].fresh_timer,
+        node->conf->address_resolution_freshness_timeout_s * 1000);
+    memcpy(
+        &node->resolution[index].vmac.address[0], &vmac->address[0],
+        BVLC_SC_VMAC_SIZE);
+    return &node->resolution[index];
 }
 
 /**
@@ -1539,5 +1542,18 @@ void bsc_node_test_parse_urls(
     BSC_ADDRESS_RESOLUTION *r, BVLC_SC_DECODED_MESSAGE *decoded_pdu)
 {
     bsc_node_parse_urls(r, decoded_pdu);
+}
+
+/**
+ * @brief Test-only shim exposing the static node_alloc_address_resolution()
+ *        for unit tests compiled with CONFIG_ZTEST.
+ * @param node - pointer to the BACnet/SC node
+ * @param vmac - pointer to the VMAC address
+ * @return pointer to the allocated address resolution entry
+ */
+BSC_ADDRESS_RESOLUTION *bsc_node_test_alloc_address_resolution(
+    BSC_NODE *node, BACNET_SC_VMAC_ADDRESS *vmac)
+{
+    return node_alloc_address_resolution(node, vmac);
 }
 #endif /* CONFIG_ZTEST */
