@@ -23,6 +23,8 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
+#include <limits.h>
+#include <poll.h>
 /* BACnet specific */
 #include "bacnet/bacdcode.h"
 #include "bacnet/bacint.h"
@@ -378,9 +380,8 @@ uint16_t bip_receive(
     BACNET_ADDRESS *src, uint8_t *npdu, uint16_t max_npdu, unsigned timeout)
 {
     uint16_t npdu_len = 0; /* return value */
-    fd_set read_fds;
+    struct pollfd fds[2];
     int max = 0;
-    struct timeval select_timeout;
     struct sockaddr_in sin = { 0 };
     BACNET_IP_ADDRESS addr = { 0 };
     socklen_t sin_len = sizeof(sin);
@@ -394,26 +395,23 @@ uint16_t bip_receive(
         return 0;
     }
     /* we could just use a non-blocking socket, but that consumes all
-       the CPU time.  We can use a timeout; it is only supported as
-       a select. */
-    if (timeout >= 1000) {
-        select_timeout.tv_sec = timeout / 1000;
-        select_timeout.tv_usec =
-            1000 * (timeout - select_timeout.tv_sec * 1000);
-    } else {
-        select_timeout.tv_sec = 0;
-        select_timeout.tv_usec = 1000 * timeout;
+       the CPU time.  We can use a timeout with poll(), which unlike
+       select() has no FD_SETSIZE limit on the descriptor number. */
+    if (timeout > (unsigned)INT_MAX) {
+        timeout = (unsigned)INT_MAX;
     }
-    FD_ZERO(&read_fds);
-    FD_SET(BIP_Socket, &read_fds);
-    FD_SET(BIP_Broadcast_Socket, &read_fds);
-
-    max = BIP_Socket > BIP_Broadcast_Socket ? BIP_Socket : BIP_Broadcast_Socket;
+    fds[0].fd = BIP_Socket;
+    fds[0].events = POLLIN;
+    fds[0].revents = 0;
+    fds[1].fd = BIP_Broadcast_Socket;
+    fds[1].events = POLLIN;
+    fds[1].revents = 0;
 
     /* see if there is a packet for us */
-    if (select(max + 1, &read_fds, NULL, NULL, &select_timeout) > 0) {
-        socket =
-            FD_ISSET(BIP_Socket, &read_fds) ? BIP_Socket : BIP_Broadcast_Socket;
+    if (poll(fds, 2, (int)timeout) > 0) {
+        socket = (fds[0].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))
+            ? BIP_Socket
+            : BIP_Broadcast_Socket;
         received_bytes = recvfrom(
             socket, (char *)&npdu[0], max_npdu, 0, (struct sockaddr *)&sin,
             &sin_len);

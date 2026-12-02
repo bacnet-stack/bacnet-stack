@@ -23,7 +23,7 @@
 #include <errno.h>
 #include <time.h>
 #include <sys/ioctl.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <termios.h>
 #endif /* __linux__ || __unix__ || __APPLE__ */
 
@@ -127,7 +127,7 @@ bool Modbus_RTU_Init(const char *port, uint32_t baud, uint8_t slave)
     tio.c_iflag = IGNPAR;
     tio.c_oflag = 0;
     tio.c_lflag = 0;
-    /* Non-blocking read; timeout handled by select() */
+    /* Non-blocking read; timeout handled by poll() */
     tio.c_cc[VMIN] = 0;
     tio.c_cc[VTIME] = 0;
 
@@ -171,16 +171,14 @@ static int modbus_recv(uint8_t *buf, int max_len, int timeout_ms)
     int total = 0;
     int ret;
     int n;
-    struct timeval tv;
-    fd_set fds;
+    struct pollfd pfd;
 
     while (total < max_len) {
-        FD_ZERO(&fds);
-        FD_SET(g_port.fd, &fds);
-        tv.tv_sec = timeout_ms / 1000;
-        tv.tv_usec = (timeout_ms % 1000) * 1000;
+        pfd.fd = g_port.fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
 
-        ret = select(g_port.fd + 1, &fds, NULL, NULL, &tv);
+        ret = poll(&pfd, 1, timeout_ms);
         if (ret <= 0) {
             /* Timeout or error */
             break;
