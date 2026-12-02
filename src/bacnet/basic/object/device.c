@@ -4222,6 +4222,82 @@ void Device_COV_Clear(BACNET_OBJECT_TYPE object_type, uint32_t object_instance)
     }
 }
 
+static unsigned Device_Create_Object_List_Max_Count =
+    BACNET_CREATE_OBJECT_LIST_MAX;
+static unsigned Device_Create_Object_Type_Max_Count =
+    BACNET_CREATE_OBJECT_TYPE_MAX;
+static create_object_approve_function Device_Create_Object_Callback;
+
+/**
+ * @brief Get the maximum number of objects allowed in the Device Object_List
+ *  when dynamically creating objects.
+ * @return maximum number of objects allowed in the Device Object_List
+ */
+unsigned Device_Create_Object_List_Max(void)
+{
+    return Device_Create_Object_List_Max_Count;
+}
+
+/**
+ * @brief Set the maximum number of objects allowed in the Device Object_List
+ *  when dynamically creating objects.
+ * @param max_count [in] maximum total object count (0 disables CreateObject)
+ */
+void Device_Create_Object_List_Max_Set(unsigned max_count)
+{
+    Device_Create_Object_List_Max_Count = max_count;
+}
+
+/**
+ * @brief Get the maximum number of objects of a single type allowed
+ *  when dynamically creating objects.
+ * @return maximum number of objects allowed per object type
+ */
+unsigned Device_Create_Object_Type_Max(void)
+{
+    return Device_Create_Object_Type_Max_Count;
+}
+
+/**
+ * @brief Set the maximum number of objects of a single type allowed
+ *  when dynamically creating objects.
+ * @param max_count [in] maximum object count per type (0 disables CreateObject)
+ */
+void Device_Create_Object_Type_Max_Set(unsigned max_count)
+{
+    Device_Create_Object_Type_Max_Count = max_count;
+}
+
+/**
+ * @brief Set an optional callback to approve or reject CreateObject requests.
+ * @param cb [in] callback returning true to allow creation, false to reject
+ */
+void Device_Create_Object_Callback_Set(create_object_approve_function cb)
+{
+    Device_Create_Object_Callback = cb;
+}
+
+/**
+ * @brief Check whether device and per-type capacity allow creating an object.
+ * @param pObject [in] object function table entry for the target object type
+ * @return true if capacity permits creating a new object, false otherwise
+ */
+static bool
+Device_Create_Object_Space_Available(const struct object_functions *pObject)
+{
+    if ((pObject == NULL) || (pObject->Object_Count == NULL)) {
+        return false;
+    }
+    if (Device_Object_List_Count() >= Device_Create_Object_List_Max_Count) {
+        return false;
+    }
+    if (pObject->Object_Count() >= Device_Create_Object_Type_Max_Count) {
+        return false;
+    }
+
+    return true;
+}
+
 /**
  * @brief Creates a child object, if supported
  * @ingroup ObjHelpers
@@ -4234,7 +4310,11 @@ bool Device_Create_Object(BACNET_CREATE_OBJECT_DATA *data)
     struct object_functions *pObject = NULL;
     bool object_exists = false;
     bool object_supported = false;
+    bool space_available = false;
 
+    if (!data) {
+        return false;
+    }
     Device_Backup_Failure_Timeout_Restart();
     pObject = Device_Object_Functions_Find(data->object_type);
     if (pObject != NULL) {
@@ -4243,13 +4323,16 @@ bool Device_Create_Object(BACNET_CREATE_OBJECT_DATA *data)
             object_exists = true;
         }
         object_supported = true;
-        status = create_object_process(
-            data, object_supported, object_exists, pObject->Object_Create,
+        space_available = Device_Create_Object_Space_Available(pObject);
+        status = create_object_bounded_process(
+            data, object_supported, object_exists, space_available,
+            Device_Create_Object_Callback, pObject->Object_Create,
             pObject->Object_Delete, pObject->Object_Write_Property);
     } else {
         /* fill in the error values */
-        status = create_object_process(
-            data, object_supported, object_exists, NULL, NULL, NULL);
+        status = create_object_bounded_process(
+            data, object_supported, object_exists, space_available, NULL, NULL,
+            NULL, NULL);
     }
     if (status) {
         Device_Inc_Database_Revision();
@@ -4434,8 +4517,6 @@ void Device_End_Restore(void)
     BACNET_TIMESTAMP *last_restore_time = Device_Last_Restore_Time_Value();
     uint32_t *configuration_files = Device_Configuration_Files_Value();
 
-    datetime_local(&bdateTime.date, &bdateTime.time, NULL, NULL);
-    bacapp_timestamp_datetime_set(last_restore_time, &bdateTime);
     /* create objects from the backup file */
     file_size = bacfile_file_size(configuration_files[0]);
     while (offset < file_size) {
@@ -4457,6 +4538,7 @@ void Device_End_Restore(void)
                 if (Device_Create_Object(&create_data)) {
                     /* object created and initialized successfully */
                 } else {
+                    *backup_state = BACKUP_STATE_RESTORE_FAILURE;
                     /* error creating object - keep going */
                 }
             } else {
@@ -4471,6 +4553,8 @@ void Device_End_Restore(void)
         }
     }
     if (*backup_state != BACKUP_STATE_RESTORE_FAILURE) {
+        datetime_local(&bdateTime.date, &bdateTime.time, NULL, NULL);
+        bacapp_timestamp_datetime_set(last_restore_time, &bdateTime);
         *backup_state = BACKUP_STATE_IDLE;
     }
 #endif

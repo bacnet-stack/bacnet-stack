@@ -29,6 +29,12 @@
 
 static const char *Device_Name = "BACnet Smart Sensor (B-SS)";
 #define SENSOR_ID 1
+#ifndef BACNET_SERVER_CREATE_OBJECT_LIST_MAX
+#define BACNET_SERVER_CREATE_OBJECT_LIST_MAX 16
+#endif
+#ifndef BACNET_SERVER_CREATE_OBJECT_TYPE_MAX
+#define BACNET_SERVER_CREATE_OBJECT_TYPE_MAX 8
+#endif
 
 /* table of default point names and units */
 struct BACnetObjectTable {
@@ -180,6 +186,8 @@ int main(int argc, char *argv[])
     debug_printf_stdout("BACnet Device: %s\n", Device_Name);
     debug_printf_stdout("BACnet Stack Version %s\n", BACNET_VERSION_TEXT);
     debug_printf_stdout("BACnet Stack Max APDU: %d\n", MAX_APDU);
+    Device_Create_Object_List_Max_Set(BACNET_SERVER_CREATE_OBJECT_LIST_MAX);
+    Device_Create_Object_Type_Max_Set(BACNET_SERVER_CREATE_OBJECT_TYPE_MAX);
     bacnet_basic_init_callback_set(BACnet_Object_Table_Init, NULL);
     bacnet_basic_task_callback_set(BACnet_Object_Task, NULL);
     bacnet_basic_store_callback_set(BACnet_Basic_Store);
