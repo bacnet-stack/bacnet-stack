@@ -753,13 +753,19 @@ static void node_switch_initiator_socket_event(
     ns = (BSC_NODE_SWITCH_CTX *)c->ctx->user_arg;
 
     if (ns->initiator.state == BSC_NODE_SWITCH_STATE_STARTED) {
+        index = node_switch_initiator_get_index(ns, c);
+
         if (ev == BSC_SOCKET_EVENT_DISCONNECTED &&
             disconnect_reason == ERROR_CODE_NODE_DUPLICATE_VMAC) {
             ns->event_func(
                 BSC_NODE_SWITCH_EVENT_DUPLICATED_VMAC, ns, ns->user_arg, NULL,
                 NULL, 0, NULL);
         } else if (ev == BSC_SOCKET_EVENT_RECEIVED) {
-            if (bsc_socket_get_global_buf_size() >= pdu_len) {
+            /* a mismatched peer may still deliver PDUs while the socket
+               is being disconnected: drop them */
+            if (index > -1 &&
+                node_switch_initiator_vmac_acceptable(ns, index, &c->vmac) &&
+                bsc_socket_get_global_buf_size() >= pdu_len) {
                 p_pdu = bsc_socket_get_global_buf();
                 memcpy(p_pdu, pdu, pdu_len);
                 pdu_len = bvlc_sc_set_orig(&p_pdu, pdu_len, &c->vmac);
@@ -773,8 +779,6 @@ static void node_switch_initiator_socket_event(
                 }
             }
         }
-
-        index = node_switch_initiator_get_index(ns, c);
 
         if (index > -1) {
             elem = ns->initiator.urls[index].url_elem - 1;
