@@ -3989,11 +3989,13 @@ void Device_Create_Object_Callback_Set(create_object_approve_function cb)
 static bool
 Device_Create_Object_Space_Available(const struct object_functions *pObject)
 {
+    if ((pObject == NULL) || (pObject->Object_Count == NULL)) {
+        return false;
+    }
     if (Device_Object_List_Count() >= Device_Create_Object_List_Max_Count) {
         return false;
     }
-    if ((pObject != NULL) && (pObject->Object_Count != NULL) &&
-        (pObject->Object_Count() >= Device_Create_Object_Type_Max_Count)) {
+    if (pObject->Object_Count() >= Device_Create_Object_Type_Max_Count) {
         return false;
     }
 

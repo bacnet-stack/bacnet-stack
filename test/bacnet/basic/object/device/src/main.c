@@ -1480,6 +1480,17 @@ static void test_Routed_Device_Backup_Countdown_Per_Device(void)
 
 static bool Test_Create_Approve_Allowed = true;
 static uint32_t Test_Create_Approve_Calls = 0;
+static uint32_t Test_Uncounted_Create_Calls = 0;
+
+static uint32_t test_uncounted_object_create(uint32_t object_instance)
+{
+    Test_Uncounted_Create_Calls++;
+    if (object_instance == BACNET_MAX_INSTANCE) {
+        return 1;
+    }
+
+    return object_instance;
+}
 
 static bool test_device_create_object_approve(BACNET_CREATE_OBJECT_DATA *data)
 {
@@ -1504,6 +1515,7 @@ static void test_Device_Create_Object_Limits(void)
 {
     BACNET_CREATE_OBJECT_DATA create_data = { 0 };
     BACNET_DELETE_OBJECT_DATA delete_data = { 0 };
+    object_functions_t uncounted_table[2] = { { 0 } };
     unsigned default_list_max = 0;
     unsigned default_type_max = 0;
     unsigned base_count = 0;
@@ -1606,7 +1618,33 @@ static void test_Device_Create_Object_Limits(void)
     zassert_true(status, NULL);
     zassert_equal(Test_Create_Approve_Calls, 2, NULL);
 
+    /* Custom object table with Object_Create but missing Object_Count */
+    Device_Create_Object_Callback_Set(NULL);
+    uncounted_table[0].Object_Type = OBJECT_ANALOG_VALUE;
+    uncounted_table[0].Object_Create = test_uncounted_object_create;
+    uncounted_table[1].Object_Type = MAX_BACNET_OBJECT_TYPE;
+    Device_Init(uncounted_table);
+
+    Test_Uncounted_Create_Calls = 0;
+    Device_Create_Object_List_Max_Set(10);
+    Device_Create_Object_Type_Max_Set(10);
+    create_data.object_type = OBJECT_ANALOG_VALUE;
+    create_data.object_instance = BACNET_MAX_INSTANCE;
+    status = Device_Create_Object(&create_data);
+    zassert_false(status, NULL);
+    zassert_equal(Test_Uncounted_Create_Calls, 0, NULL);
+    zassert_equal(create_data.error_class, ERROR_CLASS_RESOURCES, NULL);
+    zassert_equal(create_data.error_code, ERROR_CODE_NO_SPACE_FOR_OBJECT, NULL);
+
+    Device_Create_Object_Type_Max_Set(0);
+    status = Device_Create_Object(&create_data);
+    zassert_false(status, NULL);
+    zassert_equal(Test_Uncounted_Create_Calls, 0, NULL);
+    zassert_equal(create_data.error_class, ERROR_CLASS_RESOURCES, NULL);
+    zassert_equal(create_data.error_code, ERROR_CODE_NO_SPACE_FOR_OBJECT, NULL);
+
     /* Restore defaults and cleanup */
+    Device_Init(NULL);
     Device_Create_Object_Callback_Set(NULL);
     Device_Create_Object_List_Max_Set(default_list_max);
     Device_Create_Object_Type_Max_Set(default_type_max);
