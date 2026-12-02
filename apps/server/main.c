@@ -79,6 +79,13 @@ static struct mstimer BACnet_Object_Timer;
 /** Buffer used for receiving */
 static uint8_t Rx_Buf[MAX_MPDU] = { 0 };
 
+#ifndef BACNET_SERVER_CREATE_OBJECT_LIST_MAX
+#define BACNET_SERVER_CREATE_OBJECT_LIST_MAX 96
+#endif
+#ifndef BACNET_SERVER_CREATE_OBJECT_TYPE_MAX
+#define BACNET_SERVER_CREATE_OBJECT_TYPE_MAX 8
+#endif
+
 /* configure an example structured view object subordinate list */
 #if (BACNET_PROTOCOL_REVISION >= 4)
 #define LIGHTING_OBJECT_WATTS OBJECT_ACCUMULATOR
@@ -168,6 +175,8 @@ static void Init_Service_Handlers(void)
 
     /* Initialize the device object and its children */
     Device_Init(NULL);
+    Device_Create_Object_List_Max_Set(BACNET_SERVER_CREATE_OBJECT_LIST_MAX);
+    Device_Create_Object_Type_Max_Set(BACNET_SERVER_CREATE_OBJECT_TYPE_MAX);
     /* create some dynamically created objects as examples */
     object_data.object_instance = BACNET_MAX_INSTANCE;
     for (i = 0; i < BACNET_OBJECT_TYPE_RESERVED_MIN; i++) {

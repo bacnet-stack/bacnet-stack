@@ -1215,7 +1215,7 @@ void bsc_node_switch_process_address_resolution(
     bws_dispatch_lock();
 
     ns = (BSC_NODE_SWITCH_CTX *)h;
-    if (r && r->urls_num) {
+    if (ns && r && r->urls_num) {
         i = node_switch_initiator_find_connection_index_for_vmac(&r->vmac, ns);
         if (i != -1 &&
             ns->initiator.sock_state[i] ==

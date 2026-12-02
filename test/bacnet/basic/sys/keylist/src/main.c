@@ -311,6 +311,177 @@ static void testKeyListLarge(void)
     return;
 }
 
+/* test Keylist_Next_Empty_Key across contiguous, gapped, duplicate, and
+ * boundary cases */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(keylist_tests, testKeyListNextEmptyKey)
+#else
+static void testKeyListNextEmptyKey(void)
+#endif
+{
+    OS_Keylist list;
+    KEY key;
+    int value = 1;
+    int i;
+
+    /* NULL and empty list */
+    zassert_equal(Keylist_Next_Empty_Key(NULL, 1), 1, NULL);
+    list = Keylist_Create();
+    zassert_not_null(list, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 0), 0, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 1), 1, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 42), 42, NULL);
+
+    /* Contiguous keys 1..100 */
+    for (i = 1; i <= 100; i++) {
+        key = Keylist_Next_Empty_Key(list, 1);
+        zassert_equal(key, (KEY)i, NULL);
+        zassert_true(Keylist_Data_Add(list, key, &value) >= 0, NULL);
+    }
+    zassert_equal(Keylist_Next_Empty_Key(list, 0), 0, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 1), 101, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 50), 101, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 100), 101, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 101), 101, NULL);
+
+    /* Single gap in the middle */
+    zassert_not_null(Keylist_Data_Delete(list, 37), NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 1), 37, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 36), 37, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 37), 37, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 38), 101, NULL);
+
+    /* Multiple gaps */
+    zassert_not_null(Keylist_Data_Delete(list, 1), NULL);
+    zassert_not_null(Keylist_Data_Delete(list, 75), NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 1), 1, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 2), 37, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 38), 75, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 76), 101, NULL);
+
+    /* Refill gaps and verify return to contiguous fast path */
+    zassert_true(Keylist_Data_Add(list, 1, &value) >= 0, NULL);
+    zassert_true(Keylist_Data_Add(list, 37, &value) >= 0, NULL);
+    zassert_true(Keylist_Data_Add(list, 75, &value) >= 0, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 1), 101, NULL);
+    Keylist_Delete(list);
+
+    /* Duplicate keys must not mask gaps */
+    list = Keylist_Create();
+    zassert_not_null(list, NULL);
+    zassert_true(Keylist_Data_Add(list, 1, &value) >= 0, NULL);
+    zassert_true(Keylist_Data_Add(list, 1, &value) >= 0, NULL);
+    zassert_true(Keylist_Data_Add(list, 1, &value) >= 0, NULL);
+    zassert_true(Keylist_Data_Add(list, 2, &value) >= 0, NULL);
+    zassert_true(Keylist_Data_Add(list, 2, &value) >= 0, NULL);
+    zassert_true(Keylist_Data_Add(list, 4, &value) >= 0, NULL);
+    zassert_equal(list->duplicate_count, 3, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 1), 3, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 2), 3, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 3), 3, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 4), 5, NULL);
+
+    /* Removing duplicates restores duplicate_count to 0 and keeps gap search
+     * accurate */
+    zassert_not_null(Keylist_Data_Delete(list, 1), NULL);
+    zassert_not_null(Keylist_Data_Delete(list, 1), NULL);
+    zassert_not_null(Keylist_Data_Delete(list, 2), NULL);
+    zassert_equal(list->duplicate_count, 0, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 1), 3, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, 4), 5, NULL);
+    Keylist_Delete(list);
+
+    /* KEY_LAST boundary (last instance stops instead of crossing into next
+     * key type) for unique and duplicate lists */
+    list = Keylist_Create();
+    zassert_not_null(list, NULL);
+    zassert_true(Keylist_Data_Add(list, KEY_ID_MASK - 2, &value) >= 0, NULL);
+    zassert_true(Keylist_Data_Add(list, KEY_ID_MASK, &value) >= 0, NULL);
+    zassert_equal(
+        Keylist_Next_Empty_Key(list, KEY_ID_MASK - 2), KEY_ID_MASK - 1, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, KEY_ID_MASK), KEY_ID_MASK, NULL);
+    zassert_true(Keylist_Data_Add(list, KEY_ID_MASK - 1, &value) >= 0, NULL);
+    zassert_equal(
+        Keylist_Next_Empty_Key(list, KEY_ID_MASK - 2), KEY_ID_MASK, NULL);
+    /* Presence of next type's keys must not let search cross KEY_ID_MASK */
+    zassert_true(Keylist_Data_Add(list, KEY_ENCODE(1, 0), &value) >= 0, NULL);
+    zassert_equal(
+        Keylist_Next_Empty_Key(list, KEY_ID_MASK - 2), KEY_ID_MASK, NULL);
+    /* Duplicate at KEY_LAST boundary */
+    zassert_true(Keylist_Data_Add(list, KEY_ID_MASK - 1, &value) >= 0, NULL);
+    zassert_equal(
+        Keylist_Next_Empty_Key(list, KEY_ID_MASK - 2), KEY_ID_MASK, NULL);
+    Keylist_Delete(list);
+
+    /* UINT32_MAX boundary (no wraparound) for unique and duplicate lists */
+    list = Keylist_Create();
+    zassert_not_null(list, NULL);
+    zassert_true(Keylist_Data_Add(list, UINT32_MAX - 2, &value) >= 0, NULL);
+    zassert_true(Keylist_Data_Add(list, UINT32_MAX, &value) >= 0, NULL);
+    zassert_equal(
+        Keylist_Next_Empty_Key(list, UINT32_MAX - 2), UINT32_MAX - 1, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, UINT32_MAX), UINT32_MAX, NULL);
+    zassert_true(Keylist_Data_Add(list, UINT32_MAX - 1, &value) >= 0, NULL);
+    zassert_equal(
+        Keylist_Next_Empty_Key(list, UINT32_MAX - 2), UINT32_MAX, NULL);
+    /* Duplicate at UINT32_MAX boundary */
+    zassert_true(Keylist_Data_Add(list, UINT32_MAX - 1, &value) >= 0, NULL);
+    zassert_equal(
+        Keylist_Next_Empty_Key(list, UINT32_MAX - 2), UINT32_MAX, NULL);
+    Keylist_Delete(list);
+}
+
+/* test geometric growth and hysteresis shrinking of the backing array */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(keylist_tests, testKeyListGeometricGrowth)
+#else
+static void testKeyListGeometricGrowth(void)
+#endif
+{
+    OS_Keylist list;
+    KEY key;
+    int values[1024];
+    int *data;
+    int i;
+
+    list = Keylist_Create();
+    zassert_not_null(list, NULL);
+    zassert_equal(list->size, 8, NULL);
+
+    for (i = 0; i < 1024; i++) {
+        values[i] = i + 100;
+        key = Keylist_Next_Empty_Key(list, 1);
+        zassert_equal(key, (KEY)(i + 1), NULL);
+        zassert_true(Keylist_Data_Add(list, key, &values[i]) >= 0, NULL);
+    }
+    zassert_equal(Keylist_Count(list), 1024, NULL);
+    zassert_equal(list->size, 1024, NULL);
+
+    /* Shrink with hysteresis: deleting down to > size/4 keeps capacity at 1024
+     */
+    for (i = 0; i < 767; i++) {
+        data = Keylist_Data_Pop(list);
+        zassert_not_null(data, NULL);
+    }
+    zassert_equal(Keylist_Count(list), 257, NULL);
+    zassert_equal(list->size, 1024, NULL);
+
+    /* Crossing count <= size/4 shrinks capacity by half */
+    data = Keylist_Data_Pop(list);
+    zassert_not_null(data, NULL);
+    zassert_equal(Keylist_Count(list), 256, NULL);
+    zassert_equal(list->size, 512, NULL);
+
+    /* Drain completely and verify capacity returns to minimum */
+    while (Keylist_Count(list) > 0) {
+        data = Keylist_Data_Pop(list);
+        zassert_not_null(data, NULL);
+    }
+    zassert_equal(list->size, 8, NULL);
+
+    Keylist_Delete(list);
+}
+
 /* test the encode and decode macros */
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST(keylist_tests, testKeySample)
@@ -335,6 +506,11 @@ static void testKeySample(void)
             decoded_id = KEY_DECODE_ID(key);
             zassert_equal(decoded_type, type, NULL);
             zassert_equal(decoded_id, id, NULL);
+            if (id == (KEY_ID_MAX - 1)) {
+                zassert_true(KEY_LAST(key), NULL);
+            } else {
+                zassert_false(KEY_LAST(key), NULL);
+            }
             id_index++;
         }
         id_index = 0;
@@ -356,7 +532,10 @@ void test_main(void)
         keylist_tests, ztest_unit_test(testKeyListFIFO),
         ztest_unit_test(testKeyListFILO), ztest_unit_test(testKeyListDataKey),
         ztest_unit_test(testKeyListDataIndex),
-        ztest_unit_test(testKeyListLarge), ztest_unit_test(testKeySample));
+        ztest_unit_test(testKeyListLarge),
+        ztest_unit_test(testKeyListNextEmptyKey),
+        ztest_unit_test(testKeyListGeometricGrowth),
+        ztest_unit_test(testKeySample));
 
     ztest_run_test_suite(keylist_tests);
 }
