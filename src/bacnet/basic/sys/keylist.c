@@ -9,6 +9,7 @@
  * @date 2003
  * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
+#include <limits.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -48,37 +49,43 @@ static struct Keylist *KeylistCreate(void)
 static bool CheckArraySize(OS_Keylist list)
 {
     int new_size = 0; /* set it up so that no size change is the default */
-    const int chunk = 8; /* minimum number of nodes to allocate memory for */
+    const int min_size = 8; /* minimum number of nodes to allocate memory for */
     struct Keylist_Node **new_array = NULL; /* new array of nodes, if needed */
-    int i; /* counter */
     if (!list) {
         return false;
     }
 
     /* indicates the need for more memory allocation */
     if (list->count == list->size) {
-        new_size = list->size + chunk;
-
-        /* allow for shrinking memory */
-    } else if ((list->size > chunk) && (list->count < (list->size - chunk))) {
-        new_size = list->size - chunk;
+        if (list->size < min_size) {
+            new_size = min_size;
+        } else if (list->size <= (INT_MAX / 2)) {
+            new_size = list->size * 2;
+        } else if (list->size < INT_MAX) {
+            new_size = INT_MAX;
+        } else {
+            return false;
+        }
+        /* allow for shrinking memory with hysteresis to avoid thrashing */
+    } else if ((list->size > min_size) && (list->count <= (list->size / 4))) {
+        new_size = list->size / 2;
+        if (new_size < min_size) {
+            new_size = min_size;
+        }
     }
     if (new_size > 0) {
-        /* Allocate more room for node pointer array */
-        new_array = calloc((size_t)new_size, sizeof(struct Keylist_Node *));
+        if ((size_t)new_size > (SIZE_MAX / sizeof(struct Keylist_Node *))) {
+            return false;
+        }
+        /* Resize node pointer array */
+        new_array = realloc(
+            list->array, (size_t)new_size * sizeof(struct Keylist_Node *));
 
         /* See if we got the memory we wanted */
         if (!new_array) {
             return false;
         }
 
-        /* copy the nodes from the old array to the new array */
-        if (list->array) {
-            for (i = 0; i < list->count; i++) {
-                new_array[i] = list->array[i];
-            }
-            free(list->array);
-        }
         list->array = new_array;
         list->size = new_size;
     }
@@ -171,6 +178,7 @@ int Keylist_Data_Add(OS_Keylist list, KEY key, void *data)
     struct Keylist_Node *node; /* holds the new node */
     int index = -1; /* return value */
     int i; /* counts through the array */
+    bool is_duplicate = false;
 
     if (list && CheckArraySize(list)) {
         node = NodeCreate();
@@ -181,6 +189,7 @@ int Keylist_Data_Add(OS_Keylist list, KEY key, void *data)
         if (list->count) {
             if (FindIndex(list, key, &index)) {
                 /* found, but add a duplicate key */
+                is_duplicate = true;
             }
             if (index < 0) {
                 /* Add to the beginning of the list */
@@ -199,6 +208,9 @@ int Keylist_Data_Add(OS_Keylist list, KEY key, void *data)
         }
         /* add the node */
         list->count++;
+        if (is_duplicate) {
+            list->duplicate_count++;
+        }
         node->key = key;
         node->data = data;
         list->array[index] = node;
@@ -243,6 +255,7 @@ void *Keylist_Data_Delete_By_Index(OS_Keylist list, int index)
 {
     struct Keylist_Node *node;
     void *data = NULL;
+    bool is_duplicate = false;
 
     if (list) {
         if (list->array && list->count && (index >= 0) &&
@@ -250,6 +263,14 @@ void *Keylist_Data_Delete_By_Index(OS_Keylist list, int index)
             node = list->array[index];
             if (node) {
                 data = node->data;
+                if ((index > 0) && list->array[index - 1] &&
+                    (list->array[index - 1]->key == node->key)) {
+                    is_duplicate = true;
+                } else if (
+                    (index < (list->count - 1)) && list->array[index + 1] &&
+                    (list->array[index + 1]->key == node->key)) {
+                    is_duplicate = true;
+                }
             }
             /* move the nodes to account for the deleted one */
             if (list->count == 1) {
@@ -266,6 +287,9 @@ void *Keylist_Data_Delete_By_Index(OS_Keylist list, int index)
                 }
             }
             list->count--;
+            if (is_duplicate && (list->duplicate_count > 0)) {
+                list->duplicate_count--;
+            }
             if (node) {
                 free(node);
             }
@@ -461,14 +485,50 @@ bool Keylist_Index_Key(OS_Keylist list, int index, KEY *pKey)
  */
 KEY Keylist_Next_Empty_Key(OS_Keylist list, KEY key)
 {
-    int index;
+    int index = 0;
 
-    if (list) {
-        while (FindIndex(list, key, &index)) {
-            if (KEY_LAST(key)) {
-                break;
+    if (!list || !list->array || !list->count) {
+        return key;
+    }
+    if (!FindIndex(list, key, &index)) {
+        return key;
+    }
+    if (list->duplicate_count == 0) {
+        int left = index;
+        int right = list->count - 1;
+        int mid;
+
+        if ((list->array[right]->key - key) == (KEY)(right - index)) {
+            if (list->array[right]->key == UINT32_MAX) {
+                return UINT32_MAX;
+            }
+            return list->array[right]->key + 1;
+        }
+        while (left < right) {
+            mid = left + ((right - left) / 2);
+            if ((list->array[mid]->key - key) == (KEY)(mid - index)) {
+                left = mid + 1;
+            } else {
+                right = mid;
+            }
+        }
+        return list->array[left - 1]->key + 1;
+    }
+    while (index < list->count) {
+        if (!list->array[index]) {
+            break;
+        }
+        if (list->array[index]->key == key) {
+            if (key == UINT32_MAX) {
+                return UINT32_MAX;
             }
             key++;
+            while ((index < list->count) && list->array[index] &&
+                   (list->array[index]->key < key)) {
+                index++;
+            }
+        } else {
+            break;
         }
     }
 
