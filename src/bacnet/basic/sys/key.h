@@ -21,7 +21,7 @@ typedef uint32_t KEY;
 #define KEY_ID_MASK 0x003FFFFFL
 #define KEY_ID_MAX (KEY_ID_MASK + 1L)
 #define KEY_TYPE_MAX (KEY_TYPE_MASK + 1L)
-#define KEY_LAST(key) ((key & KEY_ID_MASK) == KEY_ID_MAX)
+#define KEY_LAST(key) (((key) & KEY_ID_MASK) == KEY_ID_MASK)
 
 #define KEY_ENCODE(type, id)                               \
     (((unsigned int)((unsigned int)(type) & KEY_TYPE_MASK) \
