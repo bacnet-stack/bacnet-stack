@@ -496,31 +496,35 @@ KEY Keylist_Next_Empty_Key(OS_Keylist list, KEY key)
     if (list->duplicate_count == 0) {
         int left = index;
         int right = list->count - 1;
-        int mid;
+        int mid = 0;
+        KEY last_key = key | KEY_ID_MASK;
+        KEY candidate = 0;
 
         if ((list->array[right]->key - key) == (KEY)(right - index)) {
-            if (list->array[right]->key == UINT32_MAX) {
-                return UINT32_MAX;
+            candidate = list->array[right]->key;
+        } else {
+            while (left < right) {
+                mid = left + ((right - left) / 2);
+                if ((list->array[mid]->key - key) == (KEY)(mid - index)) {
+                    left = mid + 1;
+                } else {
+                    right = mid;
+                }
             }
-            return list->array[right]->key + 1;
+            candidate = list->array[left - 1]->key;
         }
-        while (left < right) {
-            mid = left + ((right - left) / 2);
-            if ((list->array[mid]->key - key) == (KEY)(mid - index)) {
-                left = mid + 1;
-            } else {
-                right = mid;
-            }
+        if ((candidate >= last_key) || KEY_LAST(candidate)) {
+            return last_key;
         }
-        return list->array[left - 1]->key + 1;
+        return candidate + 1;
     }
     while (index < list->count) {
         if (!list->array[index]) {
             break;
         }
         if (list->array[index]->key == key) {
-            if (key == UINT32_MAX) {
-                return UINT32_MAX;
+            if (KEY_LAST(key)) {
+                break;
             }
             key++;
             while ((index < list->count) && list->array[index] &&

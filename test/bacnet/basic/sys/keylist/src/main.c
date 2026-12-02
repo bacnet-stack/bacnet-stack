@@ -391,6 +391,28 @@ static void testKeyListNextEmptyKey(void)
     zassert_equal(Keylist_Next_Empty_Key(list, 4), 5, NULL);
     Keylist_Delete(list);
 
+    /* KEY_LAST boundary (last instance stops instead of crossing into next
+     * key type) for unique and duplicate lists */
+    list = Keylist_Create();
+    zassert_not_null(list, NULL);
+    zassert_true(Keylist_Data_Add(list, KEY_ID_MASK - 2, &value) >= 0, NULL);
+    zassert_true(Keylist_Data_Add(list, KEY_ID_MASK, &value) >= 0, NULL);
+    zassert_equal(
+        Keylist_Next_Empty_Key(list, KEY_ID_MASK - 2), KEY_ID_MASK - 1, NULL);
+    zassert_equal(Keylist_Next_Empty_Key(list, KEY_ID_MASK), KEY_ID_MASK, NULL);
+    zassert_true(Keylist_Data_Add(list, KEY_ID_MASK - 1, &value) >= 0, NULL);
+    zassert_equal(
+        Keylist_Next_Empty_Key(list, KEY_ID_MASK - 2), KEY_ID_MASK, NULL);
+    /* Presence of next type's keys must not let search cross KEY_ID_MASK */
+    zassert_true(Keylist_Data_Add(list, KEY_ENCODE(1, 0), &value) >= 0, NULL);
+    zassert_equal(
+        Keylist_Next_Empty_Key(list, KEY_ID_MASK - 2), KEY_ID_MASK, NULL);
+    /* Duplicate at KEY_LAST boundary */
+    zassert_true(Keylist_Data_Add(list, KEY_ID_MASK - 1, &value) >= 0, NULL);
+    zassert_equal(
+        Keylist_Next_Empty_Key(list, KEY_ID_MASK - 2), KEY_ID_MASK, NULL);
+    Keylist_Delete(list);
+
     /* UINT32_MAX boundary (no wraparound) for unique and duplicate lists */
     list = Keylist_Create();
     zassert_not_null(list, NULL);
@@ -484,6 +506,11 @@ static void testKeySample(void)
             decoded_id = KEY_DECODE_ID(key);
             zassert_equal(decoded_type, type, NULL);
             zassert_equal(decoded_id, id, NULL);
+            if (id == (KEY_ID_MAX - 1)) {
+                zassert_true(KEY_LAST(key), NULL);
+            } else {
+                zassert_false(KEY_LAST(key), NULL);
+            }
             id_index++;
         }
         id_index = 0;
