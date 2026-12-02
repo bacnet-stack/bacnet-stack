@@ -18,6 +18,20 @@ static BACNET_WRITE_PROPERTY_DATA Test_Write_Property_Data;
 static bool Test_Write_Property_Return_Status;
 static BACNET_READ_PROPERTY_DATA Test_Read_Property_Data;
 static bool Test_Read_Property_Return_Status;
+static bool Test_Approve_Callback_Called;
+static bool Test_Approve_Callback_Return;
+static bool Test_Approve_Callback_Custom_Error;
+
+static bool test_create_object_approve_function(BACNET_CREATE_OBJECT_DATA *data)
+{
+    Test_Approve_Callback_Called = true;
+    if ((!Test_Approve_Callback_Return) && Test_Approve_Callback_Custom_Error) {
+        data->error_class = ERROR_CLASS_RESOURCES;
+        data->error_code = ERROR_CODE_NO_SPACE_FOR_OBJECT;
+    }
+
+    return Test_Approve_Callback_Return;
+}
 
 /**
  * @brief CreateObject service handler for an object
@@ -464,6 +478,126 @@ static void test_create_object_initial_value_offset(void)
     zassert_equal(len, 0, NULL);
 }
 
+/**
+ * @brief Test bounded CreateObject processing and approval callback
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(create_object_tests, test_CreateObjectBounded)
+#else
+static void test_CreateObjectBounded(void)
+#endif
+{
+    BACNET_CREATE_OBJECT_DATA data = { 0 };
+    bool status = false;
+
+    data.object_type = OBJECT_ANALOG_VALUE;
+    data.object_instance = 1;
+    data.first_failed_element_number = 99;
+    Test_Create_Object_Returned_Instance = 1;
+    Test_Approve_Callback_Called = false;
+    Test_Approve_Callback_Return = true;
+    Test_Approve_Callback_Custom_Error = false;
+
+    /* NULL data */
+    status = create_object_bounded_process(
+        NULL, true, false, false, test_create_object_approve_function,
+        test_create_object_function, test_delete_object_function,
+        test_write_property_function);
+    zassert_false(status, NULL);
+    zassert_false(Test_Approve_Callback_Called, NULL);
+
+    /* unsupported type takes precedence over space_available == false */
+    status = create_object_bounded_process(
+        &data, false, false, false, test_create_object_approve_function,
+        test_create_object_function, test_delete_object_function,
+        test_write_property_function);
+    zassert_false(status, NULL);
+    zassert_equal(data.error_class, ERROR_CLASS_OBJECT, NULL);
+    zassert_equal(data.error_code, ERROR_CODE_UNSUPPORTED_OBJECT_TYPE, NULL);
+    zassert_equal(data.first_failed_element_number, 0, NULL);
+    zassert_false(Test_Approve_Callback_Called, NULL);
+
+    /* dynamic creation not supported takes precedence over space_available */
+    status = create_object_bounded_process(
+        &data, true, false, false, test_create_object_approve_function, NULL,
+        test_delete_object_function, test_write_property_function);
+    zassert_false(status, NULL);
+    zassert_equal(data.error_class, ERROR_CLASS_OBJECT, NULL);
+    zassert_equal(
+        data.error_code, ERROR_CODE_DYNAMIC_CREATION_NOT_SUPPORTED, NULL);
+    zassert_false(Test_Approve_Callback_Called, NULL);
+
+    /* existing object takes precedence over space_available */
+    status = create_object_bounded_process(
+        &data, true, true, false, test_create_object_approve_function,
+        test_create_object_function, test_delete_object_function,
+        test_write_property_function);
+    zassert_false(status, NULL);
+    zassert_equal(data.error_class, ERROR_CLASS_OBJECT, NULL);
+    zassert_equal(
+        data.error_code, ERROR_CODE_OBJECT_IDENTIFIER_ALREADY_EXISTS, NULL);
+    zassert_false(Test_Approve_Callback_Called, NULL);
+
+    /* no space available returns NO_SPACE_FOR_OBJECT and skips callback */
+    data.first_failed_element_number = 7;
+    status = create_object_bounded_process(
+        &data, true, false, false, test_create_object_approve_function,
+        test_create_object_function, test_delete_object_function,
+        test_write_property_function);
+    zassert_false(status, NULL);
+    zassert_equal(data.error_class, ERROR_CLASS_RESOURCES, NULL);
+    zassert_equal(data.error_code, ERROR_CODE_NO_SPACE_FOR_OBJECT, NULL);
+    zassert_equal(data.first_failed_element_number, 0, NULL);
+    zassert_false(Test_Approve_Callback_Called, NULL);
+
+    /* callback rejection uses default error when callback leaves it alone */
+    Test_Approve_Callback_Return = false;
+    Test_Approve_Callback_Custom_Error = false;
+    status = create_object_bounded_process(
+        &data, true, false, true, test_create_object_approve_function,
+        test_create_object_function, test_delete_object_function,
+        test_write_property_function);
+    zassert_false(status, NULL);
+    zassert_true(Test_Approve_Callback_Called, NULL);
+    zassert_equal(data.error_class, ERROR_CLASS_OBJECT, NULL);
+    zassert_equal(
+        data.error_code, ERROR_CODE_DYNAMIC_CREATION_NOT_SUPPORTED, NULL);
+
+    /* callback rejection can override error_class / error_code */
+    Test_Approve_Callback_Called = false;
+    Test_Approve_Callback_Custom_Error = true;
+    status = create_object_bounded_process(
+        &data, true, false, true, test_create_object_approve_function,
+        test_create_object_function, test_delete_object_function,
+        test_write_property_function);
+    zassert_false(status, NULL);
+    zassert_true(Test_Approve_Callback_Called, NULL);
+    zassert_equal(data.error_class, ERROR_CLASS_RESOURCES, NULL);
+    zassert_equal(data.error_code, ERROR_CODE_NO_SPACE_FOR_OBJECT, NULL);
+
+    /* callback approval allows object creation */
+    Test_Approve_Callback_Called = false;
+    Test_Approve_Callback_Return = true;
+    status = create_object_bounded_process(
+        &data, true, false, true, test_create_object_approve_function,
+        test_create_object_function, test_delete_object_function,
+        test_write_property_function);
+    zassert_true(status, NULL);
+    zassert_true(Test_Approve_Callback_Called, NULL);
+    zassert_equal(data.object_instance, 1, NULL);
+
+    /* restore of existing object succeeds even when space_available == false */
+    data.continue_on_error = true;
+    Test_Approve_Callback_Called = false;
+    Test_Approve_Callback_Return = false;
+    status = create_object_bounded_process(
+        &data, true, true, false, test_create_object_approve_function,
+        test_create_object_function, test_delete_object_function,
+        test_write_property_function);
+    zassert_true(status, NULL);
+    zassert_false(Test_Approve_Callback_Called, NULL);
+}
+
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(create_object_tests, NULL, NULL, NULL, NULL, NULL);
 #else
@@ -474,7 +608,8 @@ void test_main(void)
         ztest_unit_test(test_CreateObjectACK),
         ztest_unit_test(test_CreateObjectError),
         ztest_unit_test(test_create_object_writable),
-        ztest_unit_test(test_create_object_initial_value_offset));
+        ztest_unit_test(test_create_object_initial_value_offset),
+        ztest_unit_test(test_CreateObjectBounded));
 
     ztest_run_test_suite(create_object_tests);
 }

@@ -1478,6 +1478,141 @@ static void test_Routed_Device_Backup_Countdown_Per_Device(void)
  * @}
  */
 
+static bool Test_Create_Approve_Allowed = true;
+static uint32_t Test_Create_Approve_Calls = 0;
+
+static bool test_device_create_object_approve(BACNET_CREATE_OBJECT_DATA *data)
+{
+    Test_Create_Approve_Calls++;
+    if (!Test_Create_Approve_Allowed) {
+        data->error_class = ERROR_CLASS_RESOURCES;
+        data->error_code = ERROR_CODE_NO_SPACE_FOR_OBJECT;
+        return false;
+    }
+
+    return true;
+}
+
+/**
+ * @brief Test Device_Create_Object limits and approval callback
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(device_tests, test_Device_Create_Object_Limits)
+#else
+static void test_Device_Create_Object_Limits(void)
+#endif
+{
+    BACNET_CREATE_OBJECT_DATA create_data = { 0 };
+    BACNET_DELETE_OBJECT_DATA delete_data = { 0 };
+    unsigned default_list_max = 0;
+    unsigned default_type_max = 0;
+    unsigned base_count = 0;
+    uint32_t av_instance = BACNET_MAX_INSTANCE;
+    uint32_t bv_instance = BACNET_MAX_INSTANCE;
+    bool status = false;
+
+    Device_Init(NULL);
+    Device_Delete_Objects();
+    default_list_max = Device_Create_Object_List_Max();
+    default_type_max = Device_Create_Object_Type_Max();
+    zassert_equal(default_list_max, BACNET_CREATE_OBJECT_LIST_MAX, NULL);
+    zassert_equal(default_type_max, BACNET_CREATE_OBJECT_TYPE_MAX, NULL);
+
+    /* NULL data */
+    zassert_false(Device_Create_Object(NULL), NULL);
+
+    /* Per-type cap */
+    base_count = Device_Object_List_Count();
+    Device_Create_Object_List_Max_Set(base_count + 10);
+    Device_Create_Object_Type_Max_Set(1);
+
+    create_data.object_type = OBJECT_ANALOG_VALUE;
+    create_data.object_instance = BACNET_MAX_INSTANCE;
+    status = Device_Create_Object(&create_data);
+    zassert_true(status, NULL);
+    av_instance = create_data.object_instance;
+
+    /* 2nd AV hits per-type cap */
+    create_data.object_type = OBJECT_ANALOG_VALUE;
+    create_data.object_instance = BACNET_MAX_INSTANCE;
+    status = Device_Create_Object(&create_data);
+    zassert_false(status, NULL);
+    zassert_equal(create_data.error_class, ERROR_CLASS_RESOURCES, NULL);
+    zassert_equal(create_data.error_code, ERROR_CODE_NO_SPACE_FOR_OBJECT, NULL);
+
+    /* Existing AV still reports OBJECT_IDENTIFIER_ALREADY_EXISTS at cap */
+    create_data.object_type = OBJECT_ANALOG_VALUE;
+    create_data.object_instance = av_instance;
+    status = Device_Create_Object(&create_data);
+    zassert_false(status, NULL);
+    zassert_equal(create_data.error_class, ERROR_CLASS_OBJECT, NULL);
+    zassert_equal(
+        create_data.error_code, ERROR_CODE_OBJECT_IDENTIFIER_ALREADY_EXISTS,
+        NULL);
+
+    /* Another type still succeeds within its own per-type cap */
+    create_data.object_type = OBJECT_BINARY_VALUE;
+    create_data.object_instance = BACNET_MAX_INSTANCE;
+    status = Device_Create_Object(&create_data);
+    zassert_true(status, NULL);
+    bv_instance = create_data.object_instance;
+
+    /* Per-device cap across types */
+    Device_Create_Object_Type_Max_Set(10);
+    Device_Create_Object_List_Max_Set(Device_Object_List_Count());
+    create_data.object_type = OBJECT_ANALOG_INPUT;
+    create_data.object_instance = BACNET_MAX_INSTANCE;
+    status = Device_Create_Object(&create_data);
+    zassert_false(status, NULL);
+    zassert_equal(create_data.error_class, ERROR_CLASS_RESOURCES, NULL);
+    zassert_equal(create_data.error_code, ERROR_CODE_NO_SPACE_FOR_OBJECT, NULL);
+
+    /* Deleting an object frees capacity for a new create */
+    delete_data.object_type = OBJECT_BINARY_VALUE;
+    delete_data.object_instance = bv_instance;
+    status = Device_Delete_Object(&delete_data);
+    zassert_true(status, NULL);
+
+    create_data.object_type = OBJECT_ANALOG_VALUE;
+    create_data.object_instance = BACNET_MAX_INSTANCE;
+    status = Device_Create_Object(&create_data);
+    zassert_true(status, NULL);
+
+    /* Zero cap blocks dynamic creation */
+    Device_Create_Object_List_Max_Set(0);
+    create_data.object_type = OBJECT_ANALOG_INPUT;
+    create_data.object_instance = BACNET_MAX_INSTANCE;
+    status = Device_Create_Object(&create_data);
+    zassert_false(status, NULL);
+    zassert_equal(create_data.error_class, ERROR_CLASS_RESOURCES, NULL);
+    zassert_equal(create_data.error_code, ERROR_CODE_NO_SPACE_FOR_OBJECT, NULL);
+
+    /* Application approval callback */
+    Device_Create_Object_List_Max_Set(base_count + 10);
+    Device_Create_Object_Type_Max_Set(10);
+    Device_Create_Object_Callback_Set(test_device_create_object_approve);
+    Test_Create_Approve_Calls = 0;
+    Test_Create_Approve_Allowed = false;
+    create_data.object_type = OBJECT_ANALOG_INPUT;
+    create_data.object_instance = BACNET_MAX_INSTANCE;
+    status = Device_Create_Object(&create_data);
+    zassert_false(status, NULL);
+    zassert_equal(Test_Create_Approve_Calls, 1, NULL);
+    zassert_equal(create_data.error_class, ERROR_CLASS_RESOURCES, NULL);
+    zassert_equal(create_data.error_code, ERROR_CODE_NO_SPACE_FOR_OBJECT, NULL);
+
+    Test_Create_Approve_Allowed = true;
+    status = Device_Create_Object(&create_data);
+    zassert_true(status, NULL);
+    zassert_equal(Test_Create_Approve_Calls, 2, NULL);
+
+    /* Restore defaults and cleanup */
+    Device_Create_Object_Callback_Set(NULL);
+    Device_Create_Object_List_Max_Set(default_list_max);
+    Device_Create_Object_Type_Max_Set(default_type_max);
+    Device_Delete_Objects();
+}
+
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(device_tests, NULL, NULL, NULL, NULL, NULL);
 #else
@@ -1500,7 +1635,8 @@ void test_main(void)
         ztest_unit_test(test_Routed_Device_System_Status),
         ztest_unit_test(test_Routed_Device_Properties),
         ztest_unit_test(test_Routed_Device_Backup_Restore_Independence),
-        ztest_unit_test(test_Routed_Device_Backup_Countdown_Per_Device));
+        ztest_unit_test(test_Routed_Device_Backup_Countdown_Per_Device),
+        ztest_unit_test(test_Device_Create_Object_Limits));
 #elif defined(BAC_ROUTING)
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),
@@ -1514,7 +1650,8 @@ void test_main(void)
         ztest_unit_test(test_Routed_Device_Reinitialize),
         ztest_unit_test(test_Routed_Device_Read_Property_Instance),
         ztest_unit_test(test_Routed_Device_System_Status),
-        ztest_unit_test(test_Routed_Device_Properties));
+        ztest_unit_test(test_Routed_Device_Properties),
+        ztest_unit_test(test_Device_Create_Object_Limits));
 #elif defined(BACNET_BACKUP_RESTORE)
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),
@@ -1524,7 +1661,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Internal_Access),
-        ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File));
+        ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
+        ztest_unit_test(test_Device_Create_Object_Limits));
 #elif defined(BACDL_MSTP)
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),
@@ -1533,7 +1671,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Write_Property_Max_Info_Frames_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
-        ztest_unit_test(test_Device_Write_Property_Empty_Payload));
+        ztest_unit_test(test_Device_Write_Property_Empty_Payload),
+        ztest_unit_test(test_Device_Create_Object_Limits));
 #else
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),
@@ -1541,7 +1680,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Data_Sharing),
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
-        ztest_unit_test(test_Device_Write_Property_Empty_Payload));
+        ztest_unit_test(test_Device_Write_Property_Empty_Payload),
+        ztest_unit_test(test_Device_Create_Object_Limits));
 #endif
 
     ztest_run_test_suite(device_tests);

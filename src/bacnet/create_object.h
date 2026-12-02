@@ -83,6 +83,17 @@ typedef struct BACnet_Create_Object_Property_Value {
  */
 typedef uint32_t (*create_object_function)(uint32_t object_instance);
 
+/**
+ * @brief Callback function to approve or reject a CreateObject request
+ * @ingroup ObjHelpers
+ * @param data [in,out] The Create Object data containing the request details.
+ *  On rejection (false), the callback may set data->error_class and
+ *  data->error_code; otherwise they default to ERROR_CLASS_OBJECT and
+ *  ERROR_CODE_DYNAMIC_CREATION_NOT_SUPPORTED.
+ * @return true if creation is approved, false if rejected
+ */
+typedef bool (*create_object_approve_function)(BACNET_CREATE_OBJECT_DATA *data);
+
 #ifdef __cplusplus
 extern "C" {
 #endif /* __cplusplus */
@@ -146,6 +157,16 @@ bool create_object_process(
     BACNET_CREATE_OBJECT_DATA *data,
     bool object_supported,
     bool object_exists,
+    create_object_function create_object,
+    delete_object_function delete_object,
+    write_property_function write_property);
+BACNET_STACK_EXPORT
+bool create_object_bounded_process(
+    BACNET_CREATE_OBJECT_DATA *data,
+    bool object_supported,
+    bool object_exists,
+    bool space_available,
+    create_object_approve_function approve_callback,
     create_object_function create_object,
     delete_object_function delete_object,
     write_property_function write_property);

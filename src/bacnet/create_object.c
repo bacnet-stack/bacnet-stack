@@ -761,19 +761,42 @@ bool create_object_initializer_list_process(
 }
 
 /**
- * @brief Process the CreateObject request.
+ * @brief Run an optional CreateObject approval callback with default error
+ * codes.
+ * @param data [in,out] The Create Object data containing the request details.
+ * @param approve_callback [in] Application callback to approve object creation.
+ * @return true if creation is approved, false if rejected.
+ */
+static bool create_object_approve_check(
+    BACNET_CREATE_OBJECT_DATA *data,
+    create_object_approve_function approve_callback)
+{
+    data->error_class = ERROR_CLASS_OBJECT;
+    data->error_code = ERROR_CODE_DYNAMIC_CREATION_NOT_SUPPORTED;
+    data->first_failed_element_number = 0;
+
+    return approve_callback(data);
+}
+
+/**
+ * @brief Process the CreateObject request with resource bounds and approval.
  * @param data [in,out] The Create Object data containing the request details.
  * @param object_supported [in] Flag indicating if the object type is supported.
  * @param object_exists [in] Flag indicating if the object already exists.
+ * @param space_available [in] Flag indicating if space is available for a new
+ *  object within configured device or object-type limits.
+ * @param approve_callback [in] Optional callback to approve object creation.
  * @param create_object [in] Function pointer to the Create Object handler.
  * @param delete_object [in] Function pointer to the Delete Object handler.
  * @param write_property [in] Function pointer to the Write Property handler.
  * @return true if successful, false on error.
  */
-bool create_object_process(
+bool create_object_bounded_process(
     BACNET_CREATE_OBJECT_DATA *data,
     bool object_supported,
     bool object_exists,
+    bool space_available,
+    create_object_approve_function approve_callback,
     create_object_function create_object,
     delete_object_function delete_object,
     write_property_function write_property)
@@ -788,16 +811,32 @@ bool create_object_process(
         /* The device does not support the specified object type. */
         data->error_class = ERROR_CLASS_OBJECT;
         data->error_code = ERROR_CODE_UNSUPPORTED_OBJECT_TYPE;
+        data->first_failed_element_number = 0;
     } else if ((!create_object) && (!data->continue_on_error)) {
         /*  The device supports the object type and may have
             sufficient space, but does not support the creation of the
             object for some other reason.*/
         data->error_class = ERROR_CLASS_OBJECT;
         data->error_code = ERROR_CODE_DYNAMIC_CREATION_NOT_SUPPORTED;
+        data->first_failed_element_number = 0;
     } else if ((object_exists) && (!data->continue_on_error)) {
         /* The object being created already exists */
         data->error_class = ERROR_CLASS_OBJECT;
         data->error_code = ERROR_CODE_OBJECT_IDENTIFIER_ALREADY_EXISTS;
+        data->first_failed_element_number = 0;
+    } else if (
+        (create_object != NULL) && (!object_exists) && (!space_available)) {
+        /* The device cannot allocate the space needed
+           for the new object. */
+        data->error_class = ERROR_CLASS_RESOURCES;
+        data->error_code = ERROR_CODE_NO_SPACE_FOR_OBJECT;
+        data->first_failed_element_number = 0;
+    } else if (
+        (create_object != NULL) && (!object_exists) &&
+        (approve_callback != NULL) &&
+        (!create_object_approve_check(data, approve_callback))) {
+        /* Application rejected object creation */
+        status = false;
     } else {
         if (data->application_data_len) {
             /* The optional 'List of Initial Values' parameter is included */
@@ -862,6 +901,29 @@ bool create_object_process(
     }
 
     return status;
+}
+
+/**
+ * @brief Process the CreateObject request.
+ * @param data [in,out] The Create Object data containing the request details.
+ * @param object_supported [in] Flag indicating if the object type is supported.
+ * @param object_exists [in] Flag indicating if the object already exists.
+ * @param create_object [in] Function pointer to the Create Object handler.
+ * @param delete_object [in] Function pointer to the Delete Object handler.
+ * @param write_property [in] Function pointer to the Write Property handler.
+ * @return true if successful, false on error.
+ */
+bool create_object_process(
+    BACNET_CREATE_OBJECT_DATA *data,
+    bool object_supported,
+    bool object_exists,
+    create_object_function create_object,
+    delete_object_function delete_object,
+    write_property_function write_property)
+{
+    return create_object_bounded_process(
+        data, object_supported, object_exists, true, NULL, create_object,
+        delete_object, write_property);
 }
 
 /**
