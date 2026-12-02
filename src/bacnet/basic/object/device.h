@@ -546,8 +546,7 @@ BACNET_STACK_EXPORT
 void Device_Write_Property_Proprietary_Callback_Set(write_property_function cb);
 
 typedef void (*BACNET_WRITE_PROPERTY_NOTIFICATION)(
-    BACNET_OBJECT_TYPE object_type,
-    uint32_t object_instance);
+    BACNET_OBJECT_TYPE object_type, uint32_t object_instance);
 
 BACNET_STACK_EXPORT
 void BACnet_Write_Property_Notification_Set(

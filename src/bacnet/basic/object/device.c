@@ -1138,7 +1138,8 @@ void Device_Write_Property_Proprietary_Callback_Set(write_property_function cb)
 }
 
 /* Registered Write Property notification callback. */
-static BACNET_WRITE_PROPERTY_NOTIFICATION Write_Property_Notification_Callback = NULL;
+static BACNET_WRITE_PROPERTY_NOTIFICATION Write_Property_Notification_Callback =
+    NULL;
 
 /**
  * @brief Sets the Write Property notification callback.
@@ -1158,12 +1159,10 @@ void BACnet_Write_Property_Notification_Set(
  * @param object_instance - BACnet object instance.
  */
 void BACnet_Write_Property_Notification(
-    BACNET_OBJECT_TYPE object_type,
-    uint32_t object_instance)
+    BACNET_OBJECT_TYPE object_type, uint32_t object_instance)
 {
     if (Write_Property_Notification_Callback) {
-        Write_Property_Notification_Callback(
-            object_type, object_instance);
+        Write_Property_Notification_Callback(object_type, object_instance);
     }
 }
 
