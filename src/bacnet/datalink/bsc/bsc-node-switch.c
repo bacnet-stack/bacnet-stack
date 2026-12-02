@@ -1179,6 +1179,8 @@ BSC_SC_RET bsc_node_switch_connect(
         } else {
             i = node_switch_initiator_find_connection_index_for_vmac(dest, ns);
             if (i != -1) {
+                /* existing slot matched by VMAC: enforce it on reconnects */
+                ns->initiator.dest_explicit[i] = true;
                 ret = BSC_SC_SUCCESS;
             } else {
                 i = node_switch_initiator_alloc_sock(ns);
@@ -1481,5 +1483,98 @@ bool bsc_node_switch_test_slot_is_explicit(
             BVLC_SC_VMAC_SIZE);
     }
     return true;
+}
+
+/**
+ * @brief Test-only shim to emulate an initiator socket that is waiting for
+ *        a Connect-Accept from a peer (peer_vmac != NULL), or to release
+ *        the slot and its socket (peer_vmac == NULL). The destination VMAC
+ *        and explicit flag of the slot are not modified.
+ */
+void bsc_node_switch_test_arm_socket(
+    BSC_NODE_SWITCH_HANDLE h,
+    int index,
+    const BACNET_SC_VMAC_ADDRESS *peer_vmac)
+{
+    BSC_NODE_SWITCH_CTX *ns = (BSC_NODE_SWITCH_CTX *)h;
+    BSC_SOCKET *c;
+
+    if ((!ns) || (index < 0) ||
+        (index >= BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM)) {
+        return;
+    }
+    c = &ns->initiator.sock[index];
+    c->tx_buf_size = 0;
+    c->wh = BSC_WEBSOCKET_INVALID_HANDLE;
+    if (peer_vmac) {
+        c->ctx = &ns->initiator.ctx;
+        c->state = BSC_SOCK_STATE_CONNECTED;
+        memcpy(&c->vmac.address[0], &peer_vmac->address[0], BVLC_SC_VMAC_SIZE);
+        ns->initiator.sock_state[index] =
+            BSC_NODE_SWITCH_CONNECTION_STATE_WAIT_CONNECTION;
+    } else {
+        c->state = BSC_SOCK_STATE_IDLE;
+        ns->initiator.sock_state[index] = BSC_NODE_SWITCH_CONNECTION_STATE_IDLE;
+        ns->initiator.dest_explicit[index] = false;
+    }
+}
+
+/**
+ * @brief Test-only shim delivering a socket event to the initiator socket
+ *        event handler for the socket of the given slot.
+ */
+void bsc_node_switch_test_socket_event(
+    BSC_NODE_SWITCH_HANDLE h,
+    int index,
+    BSC_SOCKET_EVENT ev,
+    uint8_t *pdu,
+    size_t pdu_len)
+{
+    BSC_NODE_SWITCH_CTX *ns = (BSC_NODE_SWITCH_CTX *)h;
+    BVLC_SC_DECODED_MESSAGE decoded_pdu;
+
+    if ((!ns) || (index < 0) ||
+        (index >= BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM)) {
+        return;
+    }
+    memset(&decoded_pdu, 0, sizeof(decoded_pdu));
+    node_switch_initiator_socket_event(
+        &ns->initiator.sock[index], ev, ERROR_CODE_SUCCESS, NULL, pdu, pdu_len,
+        &decoded_pdu);
+}
+
+/**
+ * @brief Test-only shim returning the node switch state of an initiator slot
+ *        and, optionally, the state of its socket.
+ */
+const char *bsc_node_switch_test_slot_state(
+    BSC_NODE_SWITCH_HANDLE h, int index, int *socket_state)
+{
+    BSC_NODE_SWITCH_CTX *ns = (BSC_NODE_SWITCH_CTX *)h;
+
+    if ((!ns) || (index < 0) ||
+        (index >= BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM)) {
+        return "INVALID";
+    }
+    if (socket_state) {
+        *socket_state = (int)ns->initiator.sock[index].state;
+    }
+    switch (ns->initiator.sock_state[index]) {
+        case BSC_NODE_SWITCH_CONNECTION_STATE_IDLE:
+            return "IDLE";
+        case BSC_NODE_SWITCH_CONNECTION_STATE_WAIT_CONNECTION:
+            return "WAIT_CONNECTION";
+        case BSC_NODE_SWITCH_CONNECTION_STATE_WAIT_RESOLUTION:
+            return "WAIT_RESOLUTION";
+        case BSC_NODE_SWITCH_CONNECTION_STATE_CONNECTED:
+            return "CONNECTED";
+        case BSC_NODE_SWITCH_CONNECTION_STATE_DELAYING:
+            return "DELAYING";
+        case BSC_NODE_SWITCH_CONNECTION_STATE_LOCAL_DISCONNECT:
+            return "LOCAL_DISCONNECT";
+        default:
+            break;
+    }
+    return "UNKNOWN";
 }
 #endif /* CONFIG_ZTEST */
