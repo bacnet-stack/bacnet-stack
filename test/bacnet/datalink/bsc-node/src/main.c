@@ -23,9 +23,15 @@
 #include <bacnet/datalink/bsc/websocket.h>
 #include <bacnet/datalink/bsc/bsc-node.h>
 
-/* Test-only shim defined at the bottom of bsc-node.c under CONFIG_ZTEST */
+/* Test-only shims defined at the bottom of bsc-node.c under CONFIG_ZTEST */
 extern void bsc_node_test_parse_urls(
     BSC_ADDRESS_RESOLUTION *r, BVLC_SC_DECODED_MESSAGE *decoded_pdu);
+extern void bsc_node_test_process_received(
+    BSC_NODE *node,
+    uint8_t *pdu,
+    size_t pdu_len,
+    BVLC_SC_DECODED_MESSAGE *decoded_pdu);
+extern BSC_NODE_SWITCH_HANDLE bsc_node_test_node_switch(BSC_NODE *node);
 
 unsigned char ca_key[] = {
     0x2d, 0x2d, 0x2d, 0x2d, 0x2d, 0x42, 0x45, 0x47, 0x49, 0x4e, 0x20, 0x52,
@@ -3524,6 +3530,81 @@ static void test_node_parse_urls(void)
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(node_test_9, test_node_address_resolution_ack_no_switch)
+#else
+static void test_node_address_resolution_ack_no_switch(void)
+#endif
+{
+    BACNET_SC_UUID node_uuid;
+    BACNET_SC_VMAC_ADDRESS node_vmac;
+    BACNET_SC_VMAC_ADDRESS origin_vmac;
+    BSC_NODE_CONF conf;
+    BSC_NODE *node = NULL;
+    BSC_SC_RET ret;
+    BVLC_SC_DECODED_MESSAGE dm;
+    BSC_ADDRESS_RESOLUTION res;
+    uint8_t uri[] = "wss://127.0.0.1:1";
+
+    memset(&node_uuid, 0x1, sizeof(node_uuid));
+    memset(&node_vmac, 0x2, sizeof(node_vmac));
+    memset(&origin_vmac, 0x3, sizeof(origin_vmac));
+    memset(&conf, 0, sizeof(conf));
+
+    conf.ca_cert_chain = ca_cert;
+    conf.ca_cert_chain_size = sizeof(ca_cert);
+    conf.cert_chain = node_cert;
+    conf.cert_chain_size = sizeof(node_cert);
+    conf.key = node_key;
+    conf.key_size = sizeof(node_key);
+    conf.local_uuid = &node_uuid;
+    conf.local_vmac = node_vmac;
+    conf.max_local_bvlc_len = MAX_BVLC_LEN;
+    conf.max_local_npdu_len = MAX_NDPU_LEN;
+    conf.connect_timeout_s = BACNET_TIMEOUT;
+    conf.heartbeat_timeout_s = BACNET_TIMEOUT;
+    conf.disconnect_timeout_s = BACNET_TIMEOUT;
+    conf.reconnnect_timeout_s = BACNET_TIMEOUT;
+    conf.address_resolution_timeout_s = BACNET_TIMEOUT;
+    conf.address_resolution_freshness_timeout_s = BACNET_TIMEOUT;
+    conf.primaryURL = NULL;
+    conf.failoverURL = NULL;
+    conf.hub_server_port = BACNET_NODE_LOCAL_HUB_PORT;
+    conf.direct_server_port = BACNET_NODE_LOCAL_DIRECT_PORT;
+    conf.hub_iface = BSC_NETWORK_IFACE;
+    conf.direct_iface = BSC_NETWORK_IFACE;
+    conf.direct_connect_accept_enable = false;
+    conf.direct_connect_initiate_enable = false;
+    conf.hub_function_enabled = false;
+    conf.direct_connection_accept_uris = NULL;
+    conf.direct_connection_accept_uris_len = 0;
+    conf.event_func = node_event;
+
+    ret = bsc_node_init(&conf, &node);
+    zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+    zassert_not_null(node, NULL);
+    zassert_is_null(bsc_node_test_node_switch(node), NULL);
+
+    memset(&dm, 0, sizeof(dm));
+    dm.hdr.bvlc_function = BVLC_SC_ADDRESS_RESOLUTION_ACK;
+    dm.hdr.origin = &origin_vmac;
+    dm.payload.address_resolution_ack.utf8_websocket_uri_string = uri;
+    dm.payload.address_resolution_ack.utf8_websocket_uri_string_len =
+        sizeof(uri) - 1;
+
+    bsc_node_test_process_received(node, NULL, 0, &dm);
+    zassert_is_null(bsc_node_test_node_switch(node), NULL);
+
+    /* Defense-in-depth: direct call with NULL node switch handle */
+    memset(&res, 0, sizeof(res));
+    res.vmac = origin_vmac;
+    res.urls_num = 1;
+    bsc_node_switch_process_address_resolution(NULL, &res);
+
+    ret = bsc_node_deinit(node);
+    zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
 static void *suite_setup(void)
 {
     setbuf(stdout, NULL);
@@ -3539,6 +3620,7 @@ ZTEST_SUITE(node_test_5, NULL, suite_setup, NULL, NULL, NULL);
 ZTEST_SUITE(node_test_6, NULL, suite_setup, NULL, NULL, NULL);
 ZTEST_SUITE(node_test_7, NULL, suite_setup, NULL, NULL, NULL);
 ZTEST_SUITE(node_test_8, NULL, suite_setup, NULL, NULL, NULL);
+ZTEST_SUITE(node_test_9, NULL, suite_setup, NULL, NULL, NULL);
 #else
 void test_main(void)
 {
@@ -3556,6 +3638,9 @@ void test_main(void)
         node_test_6, ztest_unit_test(test_node_direct_connection_unsupported));
     ztest_test_suite(node_test_7, ztest_unit_test(test_node_bad_cases));
     ztest_test_suite(node_test_8, ztest_unit_test(test_node_parse_urls));
+    ztest_test_suite(
+        node_test_9,
+        ztest_unit_test(test_node_address_resolution_ack_no_switch));
     ztest_run_test_suite(node_test_1);
     ztest_run_test_suite(node_test_2);
     ztest_run_test_suite(node_test_3);
@@ -3564,5 +3649,6 @@ void test_main(void)
     ztest_run_test_suite(node_test_6);
     ztest_run_test_suite(node_test_7);
     ztest_run_test_suite(node_test_8);
+    ztest_run_test_suite(node_test_9);
 }
 #endif
