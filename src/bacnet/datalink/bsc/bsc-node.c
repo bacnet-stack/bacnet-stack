@@ -627,8 +627,10 @@ static void bsc_node_process_received(
             if (r) {
                 bsc_node_parse_urls(r, decoded_pdu);
                 mstimer_restart(&r->fresh_timer);
-                bsc_node_switch_process_address_resolution(
-                    node->node_switch, r);
+                if (node->node_switch && node_switch_enabled(node->conf)) {
+                    bsc_node_switch_process_address_resolution(
+                        node->node_switch, r);
+                }
             }
             break;
         }
@@ -1555,5 +1557,33 @@ BSC_ADDRESS_RESOLUTION *bsc_node_test_alloc_address_resolution(
     BSC_NODE *node, BACNET_SC_VMAC_ADDRESS *vmac)
 {
     return node_alloc_address_resolution(node, vmac);
+}
+
+/**
+ * @brief Test-only shim exposing the static bsc_node_process_received() for
+ *        unit tests compiled with CONFIG_ZTEST.
+ * @param node - pointer to the BACnet/SC node
+ * @param pdu - pointer to the raw PDU
+ * @param pdu_len - length of the raw PDU
+ * @param decoded_pdu - pointer to the decoded BVLC-SC message
+ */
+void bsc_node_test_process_received(
+    BSC_NODE *node,
+    uint8_t *pdu,
+    size_t pdu_len,
+    BVLC_SC_DECODED_MESSAGE *decoded_pdu)
+{
+    bsc_node_process_received(node, pdu, pdu_len, decoded_pdu);
+}
+
+/**
+ * @brief Test-only shim returning the node's internal node_switch handle
+ *        for unit tests compiled with CONFIG_ZTEST.
+ * @param node - pointer to the BACnet/SC node
+ * @return node switch handle, or NULL if not created
+ */
+BSC_NODE_SWITCH_HANDLE bsc_node_test_node_switch(BSC_NODE *node)
+{
+    return node ? node->node_switch : NULL;
 }
 #endif /* CONFIG_ZTEST */

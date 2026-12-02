@@ -26,6 +26,7 @@ typedef struct Keylist {
     struct Keylist_Node **array; /* array of nodes */
     int count; /* number of nodes in this list - more efficient than loop */
     int size; /* number of available nodes on this list - can grow or shrink */
+    int duplicate_count; /* number of extra duplicate key entries */
 } KEYLIST_TYPE;
 typedef KEYLIST_TYPE *OS_Keylist;
 
