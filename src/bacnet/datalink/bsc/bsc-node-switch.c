@@ -1172,6 +1172,11 @@ BSC_SC_RET bsc_node_switch_connect(
             } else {
                 copy_urls2(ns, i, urls, urls_cnt);
                 ns->initiator.urls[i].url_elem = 0;
+                /* clear stale VMAC left by a previous connection in this
+                   slot so VMAC lookup cannot match it */
+                memset(
+                    &ns->initiator.dest_vmac[i], 0,
+                    sizeof(BACNET_SC_VMAC_ADDRESS));
                 ns->initiator.dest_explicit[i] = false;
                 node_switch_connect_or_delay(ns, NULL, i);
                 ret = BSC_SC_SUCCESS;
