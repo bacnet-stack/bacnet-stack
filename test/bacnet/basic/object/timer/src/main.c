@@ -920,7 +920,7 @@ static void test_Timer_Self_Reference_Reentrant_Write(void)
 static void test_Timer_Chain_Reentrant_Write(void)
 {
     const uint32_t chain_base = 200;
-    const unsigned max_depth = 4;
+    const unsigned max_depth = Timer_Write_Members_Depth_Max();
     const unsigned chain_len = max_depth + 2;
     unsigned i = 0;
     bool status = false;
@@ -956,8 +956,8 @@ static void test_Timer_Chain_Reentrant_Write(void)
         }
     }
 
-    /* Starting T0 propagates at most max_depth member writes:
-       T0->T1 (1), T1->T2 (2), T2->T3 (3), T3->T4 (4); T4 stops before T5. */
+    /* Starting T0 propagates at most max_depth member writes;
+       T(max_depth) stops before T(max_depth + 1). */
     Reentrant_Write_Count = 0;
     status = Timer_Running_Set(chain_base, true);
     zassert_true(status, NULL);
@@ -968,14 +968,21 @@ static void test_Timer_Chain_Reentrant_Write(void)
     zassert_equal(
         Timer_State(chain_base + max_depth + 1), TIMER_STATE_IDLE, NULL);
 
-    /* A subsequent outer write on T4 must propagate to T5, confirming that
-       the nesting depth counter and per-object guards were unwound. */
+    /* A subsequent outer write on T(max_depth) must propagate to
+       T(max_depth + 1) when max_depth > 0, confirming that the nesting depth
+       counter and per-object guards were unwound. */
     Reentrant_Write_Count = 0;
     status = Timer_Running_Set(chain_base + max_depth, true);
     zassert_true(status, NULL);
-    zassert_equal(Reentrant_Write_Count, 1, NULL);
-    zassert_equal(
-        Timer_State(chain_base + max_depth + 1), TIMER_STATE_RUNNING, NULL);
+    if (max_depth > 0) {
+        zassert_equal(Reentrant_Write_Count, 1, NULL);
+        zassert_equal(
+            Timer_State(chain_base + max_depth + 1), TIMER_STATE_RUNNING, NULL);
+    } else {
+        zassert_equal(Reentrant_Write_Count, 0, NULL);
+        zassert_equal(
+            Timer_State(chain_base + max_depth + 1), TIMER_STATE_IDLE, NULL);
+    }
 
     Timer_Write_Property_Internal_Callback_Set(NULL);
     for (i = 0; i < chain_len; i++) {

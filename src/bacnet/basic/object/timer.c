@@ -2324,6 +2324,15 @@ void Timer_Context_Set(uint32_t object_instance, void *context)
 }
 
 /**
+ * @brief Get the maximum nesting depth for chained Timer member writes
+ * @return maximum nesting depth
+ */
+unsigned Timer_Write_Members_Depth_Max(void)
+{
+    return BACNET_TIMER_WRITE_MEMBERS_DEPTH_MAX;
+}
+
+/**
  * @brief Sets a callback used when the timer        is written from BACnet
  * @param cb - callback used to provide indications
  */
