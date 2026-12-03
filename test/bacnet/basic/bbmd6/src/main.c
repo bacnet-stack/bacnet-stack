@@ -335,12 +335,149 @@ static void test_BBMD_Result(void)
     }
 }
 
+static void test_VMAC_Table_Bound_And_LRU(void)
+{
+    struct vmac_data vmac = { 0 };
+    uint32_t i = 0;
+    uint32_t id = 0;
+
+    test_setup();
+    vmac.mac_len = VMAC_MAC_MAX;
+    for (i = 1; i <= VMAC_TABLE_SIZE_MAX; i++) {
+        encode_unsigned32(&vmac.mac[0], i);
+        assert(VMAC_Add(i, &vmac));
+    }
+    assert(VMAC_Count() == VMAC_TABLE_SIZE_MAX);
+
+    /* Touch entry 1 so entry 2 becomes the least-recently-used entry */
+    assert(VMAC_Find_By_Key(1) != NULL);
+
+    /* Adding one more entry must evict entry 2 and keep table bounded */
+    id = VMAC_TABLE_SIZE_MAX + 1;
+    encode_unsigned32(&vmac.mac[0], id);
+    assert(VMAC_Add(id, &vmac));
+    assert(VMAC_Count() == VMAC_TABLE_SIZE_MAX);
+    assert(VMAC_Find_By_Key(1) != NULL);
+    assert(VMAC_Find_By_Key(2) == NULL);
+    assert(VMAC_Find_By_Key(id) != NULL);
+
+    test_cleanup();
+}
+
+static void test_VMAC_Ageing(void)
+{
+    struct vmac_data vmac = { 0 };
+
+    test_setup();
+    vmac.mac_len = VMAC_MAC_MAX;
+    encode_unsigned32(&vmac.mac[0], 100);
+    assert(VMAC_Add(100, &vmac));
+    encode_unsigned32(&vmac.mac[0], 200);
+    assert(VMAC_Add(200, &vmac));
+    assert(VMAC_Count() == 2);
+
+    /* Advance half the TTL: both entries remain */
+    bvlc6_maintenance_timer(VMAC_TTL_SECONDS / 2);
+    assert(VMAC_Count() == 2);
+
+    /* Touch entry 100 to refresh its TTL */
+    assert(VMAC_Find_By_Key(100) != NULL);
+
+    /* Advance remaining TTL: entry 200 expires, entry 100 survives */
+    bvlc6_maintenance_timer((VMAC_TTL_SECONDS - (VMAC_TTL_SECONDS / 2)) + 1);
+    assert(VMAC_Count() == 1);
+    assert(VMAC_Find_By_Key(200) == NULL);
+    assert(VMAC_Find_By_Key(100) != NULL);
+
+    /* Advance full TTL: entry 100 expires */
+    bvlc6_maintenance_timer(VMAC_TTL_SECONDS);
+    assert(VMAC_Count() == 0);
+
+    test_cleanup();
+}
+
+static void test_Forwarded_NPDU_Flood_Bounded(void)
+{
+    uint8_t mtu[MAX_MPDU] = { 0 };
+    uint8_t npdu[4] = { 0x01, 0x00, 0x10, 0x08 };
+    uint16_t mtu_len = 0;
+    BACNET_IP6_ADDRESS fwd_addr = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    uint32_t i = 0;
+    const uint32_t total = VMAC_TABLE_SIZE_MAX * 4;
+    int offset = 0;
+
+    test_setup();
+    for (i = 1; i <= total; i++) {
+        bvlc6_address_set(
+            &fwd_addr, 0xFD00, 0, 0, 0, 0, 0, (uint16_t)(i >> 16),
+            (uint16_t)(i & 0xFFFFU));
+        fwd_addr.port = 0xBAC0U;
+        mtu_len = bvlc6_encode_forwarded_npdu(
+            mtu, sizeof(mtu), i, &fwd_addr, npdu, sizeof(npdu));
+        assert(mtu_len > 0);
+        offset = bvlc6_bbmd_disabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+        assert(offset > 0);
+        assert(VMAC_Count() <= VMAC_TABLE_SIZE_MAX);
+    }
+    assert(VMAC_Count() == VMAC_TABLE_SIZE_MAX);
+    assert(VMAC_Find_By_Key(1) == NULL);
+    assert(VMAC_Find_By_Key(total) != NULL);
+
+    test_cleanup();
+}
+
+static void test_Forwarded_NPDU_Foreign_Device_Filter(void)
+{
+    uint8_t mtu[MAX_MPDU] = { 0 };
+    uint8_t npdu[4] = { 0x01, 0x00, 0x10, 0x08 };
+    uint16_t mtu_len = 0;
+    BACNET_IP6_ADDRESS bbmd_addr = { 0 };
+    BACNET_IP6_ADDRESS rogue_addr = { 0 };
+    BACNET_IP6_ADDRESS fwd_addr = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    int offset = 0;
+
+    test_setup();
+    bvlc6_address_set(
+        &bbmd_addr, 0x2001, 0x0DBB, 0xAC10, 0xFE01, 0, 0, 0x0010, 0x0001);
+    bbmd_addr.port = 0xBAC0U;
+    bvlc6_address_set(
+        &rogue_addr, 0x2001, 0x0DBB, 0xAC10, 0xFE01, 0, 0, 0x0099, 0x0099);
+    rogue_addr.port = 0xBAC0U;
+    bvlc6_address_set(&fwd_addr, 0xFD00, 0, 0, 0, 0, 0, 0, 0x0042);
+    fwd_addr.port = 0xBAC0U;
+
+    /* Register as a foreign device with bbmd_addr */
+    bvlc6_register_with_bbmd(&bbmd_addr, 60);
+
+    mtu_len = bvlc6_encode_forwarded_npdu(
+        mtu, sizeof(mtu), 4242, &fwd_addr, npdu, sizeof(npdu));
+    assert(mtu_len > 0);
+
+    /* Forwarded-NPDU from a non-BBMD host must be ignored */
+    offset = bvlc6_bbmd_disabled_handler(&rogue_addr, &src, mtu, mtu_len);
+    assert(offset == 0);
+    assert(VMAC_Find_By_Key(4242) == NULL);
+
+    /* Forwarded-NPDU from our registered BBMD must be accepted */
+    offset = bvlc6_bbmd_disabled_handler(&bbmd_addr, &src, mtu, mtu_len);
+    assert(offset > 0);
+    assert(VMAC_Find_By_Key(4242) != NULL);
+
+    test_cleanup();
+}
+
 int main(void)
 {
     test_BBMD_Header_BufferTooSmall();
     test_BBMD_Result();
     test_Execute_Virtual_Address_Resolution();
     test_Initiate_Original_Broadcast_NPDU();
+    test_VMAC_Table_Bound_And_LRU();
+    test_VMAC_Ageing();
+    test_Forwarded_NPDU_Flood_Bounded();
+    test_Forwarded_NPDU_Foreign_Device_Filter();
 
     VMAC_Cleanup();
 

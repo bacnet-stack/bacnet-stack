@@ -101,9 +101,8 @@ void bvlc6_maintenance_timer(uint16_t seconds)
             }
         }
     }
-#else
-    (void)seconds;
 #endif
+    VMAC_Maintenance_Timer(seconds);
 }
 
 /**
@@ -165,18 +164,19 @@ bbmd6_address_to_vmac(struct vmac_data *vmac, const BACNET_IP6_ADDRESS *addr)
  */
 static void bbmd6_add_vmac(uint32_t device_id, const BACNET_IP6_ADDRESS *addr)
 {
-    bool found = false;
     uint32_t list_device_id = 0;
     struct vmac_data *vmac;
     struct vmac_data new_vmac;
     unsigned i = 0;
 
     if (bbmd6_address_to_vmac(&new_vmac, addr)) {
+        vmac = VMAC_Find_By_Key(device_id);
+        if (vmac && VMAC_Match(vmac, &new_vmac)) {
+            /* valid VMAC entry already exists (and was refreshed). */
+            return;
+        }
         if (VMAC_Find_By_Data(&new_vmac, &list_device_id)) {
-            if (list_device_id == device_id) {
-                /* valid VMAC entry exists. */
-                found = true;
-            } else {
+            if (list_device_id != device_id) {
                 /* VMAC exists, but device ID changed */
                 VMAC_Delete(list_device_id);
                 PRINTF(
@@ -191,29 +191,24 @@ static void bbmd6_add_vmac(uint32_t device_id, const BACNET_IP6_ADDRESS *addr)
                     (unsigned long)list_device_id);
             }
         }
-        if (!found) {
-            vmac = VMAC_Find_By_Key(device_id);
-            if (vmac) {
-                /* device ID already exists. Update MAC. */
-                memmove(vmac, &new_vmac, sizeof(struct vmac_data));
-                PRINTF("BVLC6: VMAC for %u [", (unsigned int)device_id);
-                for (i = 0; i < new_vmac.mac_len; i++) {
-                    PRINTF("%02X", new_vmac.mac[i]);
-                }
-                PRINTF("]\n");
-                PRINTF(
-                    "BVLC6: Updated VMAC for %lu.\n", (unsigned long)device_id);
-            } else {
-                /* new entry - add it! */
-                VMAC_Add(device_id, &new_vmac);
-                PRINTF("BVLC6: VMAC for %u [", (unsigned int)device_id);
-                for (i = 0; i < new_vmac.mac_len; i++) {
-                    PRINTF("%02X", new_vmac.mac[i]);
-                }
-                PRINTF("]\n");
-                PRINTF(
-                    "BVLC6: Added VMAC for %lu.\n", (unsigned long)device_id);
+        if (vmac) {
+            /* device ID already exists. Update MAC. */
+            memmove(vmac, &new_vmac, sizeof(struct vmac_data));
+            PRINTF("BVLC6: VMAC for %u [", (unsigned int)device_id);
+            for (i = 0; i < new_vmac.mac_len; i++) {
+                PRINTF("%02X", new_vmac.mac[i]);
             }
+            PRINTF("]\n");
+            PRINTF("BVLC6: Updated VMAC for %lu.\n", (unsigned long)device_id);
+        } else {
+            /* new entry - add it! */
+            VMAC_Add(device_id, &new_vmac);
+            PRINTF("BVLC6: VMAC for %u [", (unsigned int)device_id);
+            for (i = 0; i < new_vmac.mac_len; i++) {
+                PRINTF("%02X", new_vmac.mac[i]);
+            }
+            PRINTF("]\n");
+            PRINTF("BVLC6: Added VMAC for %lu.\n", (unsigned long)device_id);
         }
     }
 }
@@ -348,6 +343,29 @@ int bvlc6_send_pdu(
 }
 
 #if defined(BACDL_BIP6) && BBMD6_ENABLED
+/**
+ * Checks if an IPv6 address is in the Broadcast Distribution Table
+ *
+ * @param addr - IPv6 address to check
+ *
+ * @return true if the address matches a valid BDT entry
+ */
+static bool bbmd6_address_in_bdt(const BACNET_IP6_ADDRESS *addr)
+{
+    unsigned i = 0;
+
+    if (addr) {
+        for (i = 0; i < MAX_BBMD6_ENTRIES; i++) {
+            if (BBMD_Table[i].valid &&
+                !bvlc6_address_different(addr, &BBMD_Table[i].bip6_address)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 /**
  * The send function for Broadcast Distribution Table
  *
@@ -732,6 +750,12 @@ int bvlc6_bbmd_disabled_handler(
                 if (bbmd6_address_match_self(addr)) {
                     /* ignore messages from my IPv6 address */
                     PRINTF("BIP6: Forwarded-NPDU is me!\n");
+                } else if (
+                    Remote_BBMD.port &&
+                    bvlc6_address_different(&Remote_BBMD, addr)) {
+                    /* ignore Forwarded-NPDU from hosts other than our
+                       registered BBMD when operating as a foreign device */
+                    PRINTF("BIP6: Forwarded-NPDU not from Remote BBMD!\n");
                 } else {
                     function_len = bvlc6_decode_forwarded_npdu(
                         pdu, pdu_len, &vmac_src, &fwd_address, NULL, 0,
@@ -916,6 +940,10 @@ int bvlc6_bbmd_enabled_handler(
                 break;
             case BVLC6_FORWARDED_NPDU:
                 PRINTF("BIP6: Received Forwarded-NPDU.\n");
+                if (!bbmd6_address_in_bdt(addr)) {
+                    PRINTF("BIP6: Forwarded-NPDU not from BDT peer!\n");
+                    break;
+                }
                 function_len = bvlc6_decode_forwarded_npdu(
                     pdu, pdu_len, &vmac_src, &fwd_address, NULL, 0, &npdu_len);
                 if (function_len) {
