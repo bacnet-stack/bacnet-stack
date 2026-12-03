@@ -524,7 +524,9 @@ static int test_encode_confirmed_request_npdu(uint8_t *pdu, size_t pdu_size)
         0x01, 0x04, 0x00, 0x05, 0x22, 0x0C
     };
 
-    assert(pdu_size >= sizeof(confirmed_pdu));
+    if ((pdu == NULL) || (pdu_size < sizeof(confirmed_pdu))) {
+        return 0;
+    }
     memcpy(pdu, confirmed_pdu, sizeof(confirmed_pdu));
 
     return (int)sizeof(confirmed_pdu);
@@ -546,6 +548,7 @@ static void test_BBMD_Distribute_Broadcast_Requires_FDT(void)
     uint8_t mtu[MAX_APDU] = { 0 };
     int mtu_len = 0;
     int offset = 0;
+    int len = 0;
     BACNET_ADDRESS src = { 0 };
     BACNET_ADDRESS expected_src = { 0 };
     BACNET_IP_ADDRESS unregistered = { 0 };
@@ -597,10 +600,10 @@ static void test_BBMD_Distribute_Broadcast_Requires_FDT(void)
     assert(Test_Sent_Message_Count == 1);
     assert(Test_Sent_Message_Type == BVLC_RESULT);
     assert(!bvlc_address_different(&Test_Sent_Message_Dest, &unregistered));
-    assert(
-        bvlc_decode_result(
-            Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length,
-            &result_code) > 0);
+    len = bvlc_decode_result(
+        Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length,
+        &result_code);
+    assert(len > 0);
     assert(result_code == BVLC_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK);
 
     /* Case 2: Registered foreign device is forwarded to local broadcast,
@@ -624,10 +627,10 @@ static void test_BBMD_Distribute_Broadcast_Requires_FDT(void)
     assert(Test_Sent_Message_Count == 1);
     assert(Test_Sent_Message_Type == BVLC_RESULT);
     assert(!bvlc_address_different(&Test_Sent_Message_Dest, &fd_A));
-    assert(
-        bvlc_decode_result(
-            Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length,
-            &result_code) > 0);
+    len = bvlc_decode_result(
+        Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length,
+        &result_code);
+    assert(len > 0);
     assert(result_code == BVLC_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK);
 
     bvlc_bdt_list_clear();
