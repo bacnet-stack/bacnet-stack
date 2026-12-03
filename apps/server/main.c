@@ -191,12 +191,28 @@ static void Init_Service_Handlers(void)
         }
     }
 #if defined BACNET_BACKUP_RESTORE
+    /* restrict File object paths to dedicated directory(ies) */
+    {
+        const char *allowed_dirs = getenv("BACNET_FILE_ALLOWED_DIRS");
+        filename_allowed_dir_clear();
+        if (allowed_dirs && (allowed_dirs[0] != '\0')) {
+            if (filename_allowed_dirs_parse(allowed_dirs) == 0U) {
+                fprintf(
+                    stderr,
+                    "Warning: BACNET_FILE_ALLOWED_DIRS had no valid entries; "
+                    "defaulting to 'files'.\n");
+                filename_allowed_dir_add("files");
+            }
+        } else {
+            filename_allowed_dir_add("files");
+        }
+    }
     /* initialize the POSIX file object backend */
     bacfile_posix_init();
     /* file for backup and restore example */
     object_data.object_instance = bacfile_index_to_instance(0);
     if (object_data.object_instance < BACNET_MAX_INSTANCE) {
-        bacfile_pathname_set(object_data.object_instance, "backup_1.bin");
+        bacfile_pathname_set(object_data.object_instance, "files/backup_1.bin");
         Device_Configuration_File_Set(0, object_data.object_instance);
         printf(
             "Created %s-%u path=%s for backup and restore (%u files).\n",
@@ -309,6 +325,9 @@ static void print_help(const char *filename)
         "To simulate Device 123 named Fred, use following command:\n"
         "%s 123 Fred\n",
         filename);
+    printf("\nEnvironment variables:\n"
+           "BACNET_FILE_ALLOWED_DIRS: comma- or semicolon-separated list of\n"
+           "relative directories allowed for File objects (default: files).\n");
 }
 
 /** Main function of server demo.

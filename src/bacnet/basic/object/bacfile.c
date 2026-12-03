@@ -28,6 +28,7 @@
 #include "bacnet/basic/object/bacfile.h"
 #include "bacnet/basic/services.h"
 #include "bacnet/basic/sys/compare.h"
+#include "bacnet/basic/sys/filename.h"
 #include "bacnet/basic/sys/keylist.h"
 #include "bacnet/basic/tsm/tsm.h"
 /* BACnet Stack Objects */
@@ -760,6 +761,7 @@ static bool bacfile_description_write(
 {
     bool status = false;
     struct object_data *pObject;
+    char *pathname = NULL;
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
@@ -767,11 +769,19 @@ static bool bacfile_description_write(
             wp_data->error_class = ERROR_CLASS_PROPERTY;
             wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
         } else if (characterstring_utf8_valid(cstring)) {
-            status = bacnet_character_cstring_from_characterstring_strdup(
-                &pObject->Pathname, cstring);
-            if (!status) {
+            pathname = characterstring_utf8_strdup(cstring);
+            if (!pathname) {
                 wp_data->error_class = ERROR_CLASS_PROPERTY;
                 wp_data->error_code = ERROR_CODE_NO_SPACE_TO_WRITE_PROPERTY;
+            } else if (!filename_path_valid(pathname)) {
+                free(pathname);
+                wp_data->error_class = ERROR_CLASS_PROPERTY;
+                wp_data->error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
+            } else {
+                bacnet_character_cstring_free(&pObject->Pathname);
+                pObject->Pathname.buffer = pathname;
+                pObject->Pathname.buffer_allocated = true;
+                status = true;
             }
         } else {
             wp_data->error_class = ERROR_CLASS_PROPERTY;

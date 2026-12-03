@@ -11,6 +11,7 @@
  */
 #include <zephyr/ztest.h>
 #include <bacnet/basic/object/bacfile.h>
+#include <bacnet/basic/sys/filename.h>
 #include <property_test.h>
 
 /**
@@ -61,7 +62,7 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
     bool status = false;
     int len = 0;
     const char *test_name = "FILE-NAME-WP";
-    const char *test_description = "/tmp/file-object.txt";
+    const char *test_description = "files/file-object.txt";
     const char *test_file_type = "text/plain";
 
     bacfile_init();
@@ -120,6 +121,31 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
         wp_data.application_data, &char_string);
     status = bacfile_write_property(&wp_data);
     zassert_true(status, NULL);
+
+    /* invalid paths are rejected and do not overwrite Pathname */
+    status = characterstring_init_ansi(&char_string, "/tmp/file-object.txt");
+    zassert_true(status, NULL);
+    wp_data.object_property = PROP_DESCRIPTION;
+    wp_data.application_data_len = encode_application_character_string(
+        wp_data.application_data, &char_string);
+    status = bacfile_write_property(&wp_data);
+    zassert_false(status, NULL);
+    zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+
+    /* allowed directory list restricts Description writes */
+    filename_allowed_dir_clear();
+    zassert_true(filename_allowed_dir_add("files"), NULL);
+    status = characterstring_init_ansi(&char_string, "conf/secrets.ini");
+    zassert_true(status, NULL);
+    wp_data.object_property = PROP_DESCRIPTION;
+    wp_data.application_data_len = encode_application_character_string(
+        wp_data.application_data, &char_string);
+    status = bacfile_write_property(&wp_data);
+    zassert_false(status, NULL);
+    zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+    filename_allowed_dir_clear();
 
     rp_data.object_property = PROP_DESCRIPTION;
     rp_data.application_data = apdu;

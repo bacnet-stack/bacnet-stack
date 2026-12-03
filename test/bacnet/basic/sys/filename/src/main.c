@@ -84,7 +84,80 @@ static void testFilenameValid(void)
     valid = filename_path_valid(data_valid);
     zassert_true(valid, NULL);
 
+    /* additional lexical edge cases */
+    zassert_false(filename_path_valid("\\Windows\\win.ini"), NULL);
+    zassert_false(filename_path_valid("."), NULL);
+    zassert_false(filename_path_valid("./file.bin"), NULL);
+    zassert_false(filename_path_valid(".\\file.bin"), NULL);
+    zassert_false(filename_path_valid("files/."), NULL);
+    zassert_false(filename_path_valid("files\\."), NULL);
+    zassert_false(filename_path_valid("files/"), NULL);
+    zassert_false(filename_path_valid("files\\"), NULL);
+    zassert_false(filename_path_valid("files/\\a.bin"), NULL);
+    zassert_false(filename_path_valid("files\\/a.bin"), NULL);
+    zassert_false(filename_path_valid("files/bad\nname"), NULL);
+
     return;
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(filename_tests, testFilenameAllowedDirs)
+#else
+static void testFilenameAllowedDirs(void)
+#endif
+{
+    size_t added = 0U;
+
+    filename_allowed_dir_clear();
+    zassert_equal(filename_allowed_dir_count(), 0U, NULL);
+    zassert_true(filename_path_valid("conf/secrets.ini"), NULL);
+
+    /* invalid directory registrations are rejected */
+    zassert_false(filename_allowed_dir_add(NULL), NULL);
+    zassert_false(filename_allowed_dir_add(""), NULL);
+    zassert_false(filename_allowed_dir_add("/"), NULL);
+    zassert_false(filename_allowed_dir_add("\\"), NULL);
+    zassert_false(filename_allowed_dir_add("."), NULL);
+    zassert_false(filename_allowed_dir_add("./"), NULL);
+    zassert_false(filename_allowed_dir_add("../files"), NULL);
+    zassert_false(filename_allowed_dir_add("/var/files"), NULL);
+    zassert_false(filename_allowed_dir_add("C:\\files"), NULL);
+    zassert_equal(filename_allowed_dir_count(), 0U, NULL);
+
+    /* add multiple directories and verify deduplication */
+    zassert_true(filename_allowed_dir_add("files"), NULL);
+    zassert_true(filename_allowed_dir_add("files/"), NULL);
+    zassert_true(filename_allowed_dir_add("uploads\\"), NULL);
+    zassert_equal(filename_allowed_dir_count(), 2U, NULL);
+
+    /* allowed paths */
+    zassert_true(filename_path_valid("files/backup_1.bin"), NULL);
+    zassert_true(filename_path_valid("files\\backup_1.bin"), NULL);
+    zassert_true(filename_path_valid("files/sub/data.bin"), NULL);
+    zassert_true(filename_path_valid("uploads/report.txt"), NULL);
+
+    /* disallowed paths outside allowed dirs or prefix-boundary attacks */
+    zassert_false(filename_path_valid("backup_1.bin"), NULL);
+    zassert_false(filename_path_valid("conf/secrets.ini"), NULL);
+    zassert_false(filename_path_valid("bin/bacrp"), NULL);
+    zassert_false(filename_path_valid("files_secret/key.pem"), NULL);
+    zassert_false(filename_path_valid("files"), NULL);
+    zassert_false(filename_path_valid("files/"), NULL);
+    zassert_false(filename_path_valid("files/../bin/bacrp"), NULL);
+
+    /* parse delimited directory list */
+    filename_allowed_dir_clear();
+    added = filename_allowed_dirs_parse(
+        " files , uploads/; sub\\dir , ../bad , /abs , . ");
+    zassert_equal(added, 3U, NULL);
+    zassert_equal(filename_allowed_dir_count(), 3U, NULL);
+    zassert_true(filename_path_valid("files/a.bin"), NULL);
+    zassert_true(filename_path_valid("uploads/b.bin"), NULL);
+    zassert_true(filename_path_valid("sub/dir/c.bin"), NULL);
+    zassert_false(filename_path_valid("sub/other.bin"), NULL);
+
+    filename_allowed_dir_clear();
+    zassert_equal(filename_allowed_dir_count(), 0U, NULL);
 }
 
 /**
@@ -98,7 +171,8 @@ void test_main(void)
 {
     ztest_test_suite(
         filename_tests, ztest_unit_test(testFilename),
-        ztest_unit_test(testFilenameValid));
+        ztest_unit_test(testFilenameValid),
+        ztest_unit_test(testFilenameAllowedDirs));
 
     ztest_run_test_suite(filename_tests);
 }
