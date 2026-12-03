@@ -555,6 +555,17 @@ void Device_Read_Property_Proprietary_Callback_Set(read_property_function cb);
 BACNET_STACK_EXPORT
 void Device_Write_Property_Proprietary_Callback_Set(write_property_function cb);
 
+typedef void (*BACNET_WRITE_PROPERTY_NOTIFICATION)(
+    BACNET_OBJECT_TYPE object_type, uint32_t object_instance);
+
+BACNET_STACK_EXPORT
+void BACnet_Write_Property_Notification_Set(
+    BACNET_WRITE_PROPERTY_NOTIFICATION callback);
+
+BACNET_STACK_EXPORT
+void BACnet_Write_Property_Notification(
+    BACNET_OBJECT_TYPE object_type, uint32_t object_instance);
+
 #if defined(INTRINSIC_REPORTING)
 BACNET_STACK_EXPORT
 void Device_local_reporting(void);
