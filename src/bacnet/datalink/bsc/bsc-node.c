@@ -1311,9 +1311,22 @@ static void bsc_node_add_failed_request_info(
     const char *error_desc)
 {
     bsc_set_timestamp(&r->Timestamp);
-    memcpy(&r->Peer_Address, peer, sizeof(*peer));
-    memcpy(r->Peer_VMAC, &vmac->address[0], BVLC_SC_VMAC_SIZE);
-    memcpy(&r->Peer_UUID.uuid.uuid128[0], &uuid->uuid[0], BVLC_SC_UUID_SIZE);
+    if (peer) {
+        memcpy(&r->Peer_Address, peer, sizeof(*peer));
+    } else {
+        memset(&r->Peer_Address, 0, sizeof(r->Peer_Address));
+    }
+    if (vmac) {
+        memcpy(r->Peer_VMAC, &vmac->address[0], BVLC_SC_VMAC_SIZE);
+    } else {
+        memset(r->Peer_VMAC, 0, BVLC_SC_VMAC_SIZE);
+    }
+    if (uuid) {
+        memcpy(
+            &r->Peer_UUID.uuid.uuid128[0], &uuid->uuid[0], BVLC_SC_UUID_SIZE);
+    } else {
+        memset(&r->Peer_UUID.uuid.uuid128[0], 0, BVLC_SC_UUID_SIZE);
+    }
     r->Error = error;
     if (!error_desc) {
         r->Error_Details[0] = 0;
@@ -1342,6 +1355,10 @@ void bsc_node_store_failed_request_info(
     size_t i, j = 0;
     bool found = false;
     BACNET_DATE_TIME t;
+
+    if (!node || !node->failed) {
+        return;
+    }
 
     bws_dispatch_lock();
 
