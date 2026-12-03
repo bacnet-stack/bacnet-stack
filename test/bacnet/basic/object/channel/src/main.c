@@ -60,6 +60,17 @@ static bool Write_Property_Command_Busy(BACNET_WRITE_PROPERTY_DATA *wp_data)
     return true;
 }
 
+static unsigned Write_Property_Chain_Count;
+static bool Write_Property_Chain(BACNET_WRITE_PROPERTY_DATA *wp_data)
+{
+    Write_Property_Chain_Count++;
+    if (wp_data->object_type == OBJECT_CHANNEL) {
+        return Channel_Write_Property(wp_data);
+    }
+
+    return true;
+}
+
 static struct channel_write_property_notification Write_Property_Notification;
 static BACNET_WRITE_PROPERTY_DATA Write_Property_Notification_Data;
 static uint32_t Write_Property_Notification_Instance;
@@ -655,6 +666,101 @@ static void test_Channel_Command_Busy(void)
     zassert_true(Channel_Delete(channel), NULL);
     Channel_Cleanup();
 }
+
+/**
+ * @brief Test acyclic channel chain nesting depth limit and recovery.
+ */
+static void test_Channel_Chain_Depth_Limit(void)
+{
+    const uint32_t chain_base = 200;
+    const unsigned chain_len = 16;
+    const unsigned max_depth = 4;
+    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
+    BACNET_APPLICATION_DATA_VALUE value = { 0 };
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    BACNET_CHANNEL_VALUE *present_value = NULL;
+    unsigned i = 0;
+    bool status = false;
+
+    Channel_Init();
+    Channel_Write_Property_Internal_Callback_Set(Write_Property_Chain);
+
+    for (i = 0; i < chain_len; i++) {
+        zassert_equal(Channel_Create(chain_base + i), chain_base + i, NULL);
+    }
+
+    /* link C0 -> C1 -> ... -> C(chain_len-1) -> AO1 */
+    member.deviceIdentifier.type = OBJECT_DEVICE;
+    member.deviceIdentifier.instance = 0;
+    member.propertyIdentifier = PROP_PRESENT_VALUE;
+    member.arrayIndex = BACNET_ARRAY_ALL;
+    for (i = 0; i < chain_len; i++) {
+        if ((i + 1) < chain_len) {
+            member.objectIdentifier.type = OBJECT_CHANNEL;
+            member.objectIdentifier.instance = chain_base + i + 1;
+        } else {
+            member.objectIdentifier.type = OBJECT_ANALOG_OUTPUT;
+            member.objectIdentifier.instance = 1;
+        }
+        zassert_equal(
+            Channel_Reference_List_Member_Element_Add(chain_base + i, &member),
+            1, NULL);
+    }
+
+    wp_data.object_type = OBJECT_CHANNEL;
+    wp_data.object_instance = chain_base;
+    wp_data.object_property = PROP_PRESENT_VALUE;
+    wp_data.array_index = BACNET_ARRAY_ALL;
+    wp_data.priority = BACNET_MAX_PRIORITY;
+    value.tag = BACNET_APPLICATION_TAG_CHANNEL_VALUE;
+    value.type.Channel_Value.tag = BACNET_APPLICATION_TAG_REAL;
+    value.type.Channel_Value.type.Real = 1.0f;
+    wp_data.application_data_len =
+        bacapp_encode_application_data(wp_data.application_data, &value);
+
+    /* exceeding the nesting depth must return OBJECT/BUSY without recursing */
+    Write_Property_Chain_Count = 0;
+    status = Channel_Write_Property(&wp_data);
+    zassert_false(status, NULL);
+    zassert_equal(wp_data.error_class, ERROR_CLASS_OBJECT, NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_BUSY, NULL);
+    zassert_equal(Write_Property_Chain_Count, max_depth, NULL);
+    for (i = 0; i < max_depth; i++) {
+        zassert_equal(
+            Channel_Write_Status(chain_base + i), BACNET_WRITE_STATUS_FAILED,
+            NULL);
+    }
+    /* C(max_depth) was rejected before mutating Present_Value or Write_Status
+     */
+    zassert_equal(
+        Channel_Write_Status(chain_base + max_depth), BACNET_WRITE_STATUS_IDLE,
+        NULL);
+    present_value = Channel_Present_Value(chain_base + max_depth);
+    zassert_not_null(present_value, NULL);
+    zassert_equal(present_value->tag, BACNET_APPLICATION_TAG_EMPTYLIST, NULL);
+
+    /* writing a tail sub-chain of exact max_depth channels must succeed,
+       confirming Write_Members_Depth and Writeback_Active were unwound */
+    Write_Property_Chain_Count = 0;
+    wp_data.object_instance = chain_base + chain_len - max_depth;
+    wp_data.error_class = ERROR_CLASS_PROPERTY;
+    wp_data.error_code = ERROR_CODE_OTHER;
+    status = Channel_Write_Property(&wp_data);
+    zassert_true(status, NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_SUCCESS, NULL);
+    zassert_equal(Write_Property_Chain_Count, max_depth, NULL);
+    for (i = chain_len - max_depth; i < chain_len; i++) {
+        zassert_equal(
+            Channel_Write_Status(chain_base + i),
+            BACNET_WRITE_STATUS_SUCCESSFUL, NULL);
+    }
+
+    Channel_Write_Property_Internal_Callback_Set(NULL);
+    for (i = 0; i < chain_len; i++) {
+        zassert_true(Channel_Delete(chain_base + i), NULL);
+    }
+    Channel_Cleanup();
+}
 /**
  * @}
  */
@@ -664,7 +770,8 @@ void test_main(void)
     ztest_test_suite(
         channel_tests, ztest_unit_test(test_Channel_Property_Read_Write),
         ztest_unit_test(test_Channel_Recursive_Write),
-        ztest_unit_test(test_Channel_Command_Busy));
+        ztest_unit_test(test_Channel_Command_Busy),
+        ztest_unit_test(test_Channel_Chain_Depth_Limit));
 
     ztest_run_test_suite(channel_tests);
 }
