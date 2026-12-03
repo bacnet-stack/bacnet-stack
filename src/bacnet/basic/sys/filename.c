@@ -32,13 +32,17 @@ static char Allowed_Dirs[BACNET_FILE_ALLOWED_DIRS_MAX]
 static size_t Allowed_Dir_Count;
 
 /**
- * @brief Return true if character is a path separator ('/' or '\\').
+ * @brief Return true if character is a native path separator.
  * @param c Character to test.
  * @return true if path separator.
  */
 static bool is_path_sep(char c)
 {
+#if defined(_WIN32)
     return (c == '/') || (c == '\\');
+#else
+    return (c == '/');
+#endif
 }
 
 /**
@@ -98,6 +102,15 @@ static bool filename_path_lexical_valid(const char *pathname)
             pathname);
         return false;
     }
+#if !defined(_WIN32)
+    /* on POSIX, backslash is a literal filename character, not a separator */
+    if (strchr(pathname, '\\') != NULL) {
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "Backslashes in paths are prohibited on POSIX: %s\n", pathname);
+        return false;
+    }
+#endif
     /* check for Windows drive letters (should be relative paths only) */
     if ((path_len >= 2U) && (pathname[1] == ':')) {
         debug_log_fprintf(
@@ -259,6 +272,23 @@ size_t filename_allowed_dir_count(void)
 #else
     return 0U;
 #endif
+}
+
+/**
+ * @brief Return the normalized allowed directory at the given index.
+ * @param index Zero-based index into the allowed directory list.
+ * @return Pointer to the allowed directory string, or NULL if out of range.
+ */
+const char *filename_allowed_dir_get(size_t index)
+{
+#if BACNET_FILE_PATH_RESTRICTED
+    if (index < Allowed_Dir_Count) {
+        return Allowed_Dirs[index];
+    }
+#else
+    (void)index;
+#endif
+    return NULL;
 }
 
 /**

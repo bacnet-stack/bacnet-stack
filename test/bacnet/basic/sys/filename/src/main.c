@@ -127,14 +127,22 @@ static void testFilenameAllowedDirs(void)
     /* add multiple directories and verify deduplication */
     zassert_true(filename_allowed_dir_add("files"), NULL);
     zassert_true(filename_allowed_dir_add("files/"), NULL);
-    zassert_true(filename_allowed_dir_add("uploads\\"), NULL);
+    zassert_true(filename_allowed_dir_add("uploads/"), NULL);
     zassert_equal(filename_allowed_dir_count(), 2U, NULL);
+    zassert_equal(strcmp(filename_allowed_dir_get(0), "files"), 0, NULL);
+    zassert_equal(strcmp(filename_allowed_dir_get(1), "uploads"), 0, NULL);
+    zassert_is_null(filename_allowed_dir_get(2), NULL);
 
     /* allowed paths */
     zassert_true(filename_path_valid("files/backup_1.bin"), NULL);
-    zassert_true(filename_path_valid("files\\backup_1.bin"), NULL);
     zassert_true(filename_path_valid("files/sub/data.bin"), NULL);
     zassert_true(filename_path_valid("uploads/report.txt"), NULL);
+#if defined(_WIN32)
+    zassert_true(filename_path_valid("files\\backup_1.bin"), NULL);
+#else
+    /* on POSIX, backslash is a literal filename character, not a separator */
+    zassert_false(filename_path_valid("files\\outside.bin"), NULL);
+#endif
 
     /* disallowed paths outside allowed dirs or prefix-boundary attacks */
     zassert_false(filename_path_valid("backup_1.bin"), NULL);
@@ -148,7 +156,7 @@ static void testFilenameAllowedDirs(void)
     /* parse delimited directory list */
     filename_allowed_dir_clear();
     added = filename_allowed_dirs_parse(
-        " files , uploads/; sub\\dir , ../bad , /abs , . ");
+        " files , uploads/; sub/dir , ../bad , /abs , . ");
     zassert_equal(added, 3U, NULL);
     zassert_equal(filename_allowed_dir_count(), 3U, NULL);
     zassert_true(filename_path_valid("files/a.bin"), NULL);

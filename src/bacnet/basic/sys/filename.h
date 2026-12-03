@@ -29,6 +29,8 @@ void filename_allowed_dir_clear(void);
 BACNET_STACK_EXPORT
 size_t filename_allowed_dir_count(void);
 BACNET_STACK_EXPORT
+const char *filename_allowed_dir_get(size_t index);
+BACNET_STACK_EXPORT
 size_t filename_allowed_dirs_parse(const char *dirs);
 
 #ifdef __cplusplus
