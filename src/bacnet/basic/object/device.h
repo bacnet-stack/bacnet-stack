@@ -554,8 +554,7 @@ void BACnet_Write_Property_Notification_Set(
 
 BACNET_STACK_EXPORT
 void BACnet_Write_Property_Notification(
-    BACNET_OBJECT_TYPE object_type,
-    uint32_t object_instance);
+    BACNET_OBJECT_TYPE object_type, uint32_t object_instance);
 
 #if defined(INTRINSIC_REPORTING)
 BACNET_STACK_EXPORT
