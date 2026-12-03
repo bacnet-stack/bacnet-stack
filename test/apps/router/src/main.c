@@ -806,6 +806,181 @@ static void test_Is_Network_Msg(void)
     zassert_false(is_network_msg(&msg), NULL);
 }
 
+static MSG_DATA *alloc_test_msg_data(uint16_t pdu_len)
+{
+    MSG_DATA *data;
+
+    data = (MSG_DATA *)calloc(1, sizeof(*data));
+    zassert_not_null(data, NULL);
+    data->pdu = (uint8_t *)calloc(1, pdu_len);
+    zassert_not_null(data->pdu, NULL);
+    data->pdu_len = pdu_len;
+    data->dest.net = BACNET_BROADCAST_NETWORK;
+
+    return data;
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(router_tests, test_Broadcast_No_Eligible_Ports)
+#else
+static void test_Broadcast_No_Eligible_Ports(void)
+#endif
+{
+    ROUTER_PORT port_c;
+    MSGBOX_ID box_a = INVALID_MSGBOX_ID;
+    MSGBOX_ID box_b = INVALID_MSGBOX_ID;
+    MSGBOX_ID box_c = INVALID_MSGBOX_ID;
+    BACMSG msg = { 0 };
+    BACMSG rx = { 0 };
+    MSG_DATA *msg_data;
+    MSG_DATA *rx_data;
+    int sent;
+
+    reset_routes();
+    memset(&port_c, 0, sizeof(port_c));
+
+    box_a = create_msgbox();
+    box_b = create_msgbox();
+    box_c = create_msgbox();
+    zassert_true(box_a != INVALID_MSGBOX_ID, NULL);
+    zassert_true(box_b != INVALID_MSGBOX_ID, NULL);
+    zassert_true(box_c != INVALID_MSGBOX_ID, NULL);
+
+    /* Single-port router: only port is the source, so nothing is sent */
+    Test_Port.state = RUNNING;
+    Test_Port.port_id = box_a;
+    Test_Port.next = NULL;
+    port_count = 1;
+
+    msg_data = alloc_test_msg_data(8);
+    msg.type = DATA;
+    msg.origin = box_a;
+    msg.data = msg_data;
+    sent = send_to_ports(box_a, &msg, msg_data, true);
+    zassert_equal(sent, 0, "single-port broadcast has no eligible target");
+    zassert_is_null(recv_from_msgbox(box_a, &rx, IPC_NOWAIT), NULL);
+
+    /* Two-port degraded topology: only non-source port is FINISHED */
+    Test_Port.next = &Test_Port_B;
+    Test_Port_B.state = FINISHED;
+    Test_Port_B.port_id = box_b;
+    Test_Port_B.route_info.net = 2;
+    Test_Port_B.next = NULL;
+    port_count = 2;
+
+    msg_data = alloc_test_msg_data(8);
+    msg.data = msg_data;
+    sent = send_to_ports(box_a, &msg, msg_data, true);
+    zassert_equal(sent, 0, "FINISHED port must not receive broadcast");
+    zassert_is_null(recv_from_msgbox(box_a, &rx, IPC_NOWAIT), NULL);
+    zassert_is_null(recv_from_msgbox(box_b, &rx, IPC_NOWAIT), NULL);
+
+    /* Three-port topology: source RUNNING, port B RUNNING, port C FINISHED */
+    Test_Port_B.state = RUNNING;
+    Test_Port_B.next = &port_c;
+    port_c.state = FINISHED;
+    port_c.port_id = box_c;
+    port_c.route_info.net = 3;
+    port_c.next = NULL;
+    port_count = 3;
+
+    msg_data = alloc_test_msg_data(8);
+    msg.data = msg_data;
+    sent = send_to_ports(box_a, &msg, msg_data, true);
+    zassert_equal(sent, 1, "only the active non-source port receives it");
+    zassert_is_null(recv_from_msgbox(box_a, &rx, IPC_NOWAIT), NULL);
+    zassert_is_null(recv_from_msgbox(box_c, &rx, IPC_NOWAIT), NULL);
+    zassert_not_null(recv_from_msgbox(box_b, &rx, IPC_NOWAIT), NULL);
+    rx_data = (MSG_DATA *)rx.data;
+    zassert_equal(rx_data, msg_data, NULL);
+    zassert_equal(
+        rx_data->ref_count, 1,
+        "ref_count must match actual recipients, not port_count - 1");
+    check_data(rx_data);
+
+    /* Failed enqueue on an active port releases the message without leaking */
+    Test_Port_B.port_id = INVALID_MSGBOX_ID;
+    Test_Port_B.next = NULL;
+    port_count = 2;
+
+    msg_data = alloc_test_msg_data(8);
+    msg.data = msg_data;
+    sent = send_to_ports(box_a, &msg, msg_data, true);
+    zassert_equal(sent, 0, "failed enqueue must not count as sent");
+
+    del_msgbox(box_a);
+    del_msgbox(box_b);
+    del_msgbox(box_c);
+    Test_Port.next = NULL;
+    Test_Port_B.next = NULL;
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(router_tests, test_Send_Network_Message_No_Active_Ports)
+#else
+static void test_Send_Network_Message_No_Active_Ports(void)
+#endif
+{
+    MSGBOX_ID box_a = INVALID_MSGBOX_ID;
+    MSGBOX_ID box_b = INVALID_MSGBOX_ID;
+    BACMSG rx = { 0 };
+    MSG_DATA *data;
+    MSG_DATA *rx_data;
+    uint8_t *buff = NULL;
+    int rc;
+
+    reset_routes();
+    box_a = create_msgbox();
+    box_b = create_msgbox();
+    zassert_true(box_a != INVALID_MSGBOX_ID, NULL);
+    zassert_true(box_b != INVALID_MSGBOX_ID, NULL);
+
+    /* All ports FINISHED: caller-supplied data stays caller-owned */
+    Test_Port.state = FINISHED;
+    Test_Port.port_id = box_a;
+    Test_Port.next = NULL;
+    port_count = 1;
+
+    data = (MSG_DATA *)calloc(1, sizeof(*data));
+    zassert_not_null(data, NULL);
+    data->dest.net = BACNET_BROADCAST_NETWORK;
+    rc = send_network_message(
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, data, &buff, NULL);
+    zassert_true(rc < 0, NULL);
+    zassert_is_null(buff, NULL);
+    zassert_is_null(data->pdu, NULL);
+    free(data);
+
+    /* All ports FINISHED: internally allocated data is freed */
+    rc = send_network_message(
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, NULL, &buff, NULL);
+    zassert_true(rc < 0, NULL);
+    zassert_is_null(buff, NULL);
+
+    /* One RUNNING port, one FINISHED port: ref_count equals 1 */
+    Test_Port.state = RUNNING;
+    Test_Port.next = &Test_Port_B;
+    Test_Port_B.state = FINISHED;
+    Test_Port_B.port_id = box_b;
+    Test_Port_B.route_info.net = 2;
+    Test_Port_B.next = NULL;
+    port_count = 2;
+
+    rc = send_network_message(
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, NULL, &buff, NULL);
+    zassert_true(rc > 0, NULL);
+    zassert_is_null(recv_from_msgbox(box_b, &rx, IPC_NOWAIT), NULL);
+    zassert_not_null(recv_from_msgbox(box_a, &rx, IPC_NOWAIT), NULL);
+    rx_data = (MSG_DATA *)rx.data;
+    zassert_not_null(rx_data, NULL);
+    zassert_equal(rx_data->ref_count, 1, NULL);
+    check_data(rx_data);
+
+    del_msgbox(box_a);
+    del_msgbox(box_b);
+    Test_Port.next = NULL;
+}
+
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(router_tests, NULL, NULL, NULL, NULL, NULL);
 #else
@@ -825,7 +1000,9 @@ void test_main(void)
         ztest_unit_test(test_Process_Msg_Return_Code),
         ztest_unit_test(test_DNET_Refresh_On_Traffic),
         ztest_unit_test(test_Send_Failure_Keeps_Caller_Data),
-        ztest_unit_test(test_Is_Network_Msg));
+        ztest_unit_test(test_Is_Network_Msg),
+        ztest_unit_test(test_Broadcast_No_Eligible_Ports),
+        ztest_unit_test(test_Send_Network_Message_No_Active_Ports));
 
     ztest_run_test_suite(router_tests);
 }

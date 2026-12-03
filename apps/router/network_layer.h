@@ -40,6 +40,9 @@ int create_network_message(
     uint8_t **buff,
     void *val);
 
+int send_to_ports(
+    MSGBOX_ID exclude_port, BACMSG *msg, MSG_DATA *data, bool free_if_unsent);
+
 int send_network_message(
     BACNET_NETWORK_MESSAGE_TYPE network_message_type,
     MSG_DATA *data,
