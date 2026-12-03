@@ -13,10 +13,52 @@ The git repositories are hosted at the following sites:
 * <https://bacnet.sourceforge.net/>
 * <https://github.com/bacnet-stack/bacnet-stack/>
 
-## [unreleased] - 2026-11-24
+## [unreleased] - 2026-12-03
 
 ### Security
 
+* Secured bvlc_bbmd_enabled_handler() in h_bbmd.c to check that a
+  Distribute-Broadcast-To-Network sender is an active Foreign Device Table
+  entry. The handler returns BVLC_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK
+  when the table has no active entry for the sender. Both
+  bvlc_bbmd_enabled_handler() and bvlc_bbmd_disabled_handler() now discard
+  confirmed service requests in Distribute-Broadcast-To-Network and
+  Forwarded-NPDU messages. Both handlers drop Forwarded-NPDU frames from the
+  local BBMD address. The bvlc_bbmd_enabled_handler() function delivers valid
+  unconfirmed Distribute-Broadcast-To-Network NPDUs to the local application.
+  Added unit tests. (#1669)
+* Secured the Channel object to limit the nesting depth of chained member
+  writes. Added CHANNEL_WRITE_MEMBERS_DEPTH_MAX with a default of 4.
+  Channel_Write_Members(), Channel_Present_Value_Set(), and
+  Channel_Present_Value_Write() reject writes when the depth reaches the
+  limit. The object returns the error OBJECT, BUSY. Added a unit test.
+  (#1670)
+* Secured the BACnet/SC node switch to verify the peer VMAC in
+  Connect-Accept when bsc_node_switch_connect() requests an explicit
+  destination VMAC. The node switch disconnects the socket and drops
+  received PDUs when the peer VMAC does not match. URL-based connections
+  still accept the peer VMAC. Added unit tests. (#1667)
+* Secured node_alloc_address_resolution() in bsc-node.c to reset the VMAC,
+  URL count, used flag, and freshness timer on eviction. When the address
+  resolution table was full, eviction cleared only urls_num and kept the
+  evicted VMAC and timer. Added a unit test. (#1666)
+* Secured dynamic object creation with total and per-type object count
+  limits and an optional approval callback. Added
+  BACNET_CREATE_OBJECT_LIST_MAX (default 128),
+  BACNET_CREATE_OBJECT_TYPE_MAX (default 32), and
+  create_object_bounded_process(). Added limit getters, setters, and
+  Device_Create_Object_Callback_Set() to device.c, bacnet_device.c, and
+  apps/piface/device.c, and set limits in apps/server and
+  apps/server-basic. CreateObject now returns RESOURCES,
+  NO_SPACE_FOR_OBJECT when the count reaches a limit. Added unit tests.
+  (#1663)
+* Secured bsc_node_process_received() in bsc-node.c to check that
+  node->node_switch is not NULL and node_switch_enabled() returns true
+  before it calls bsc_node_switch_process_address_resolution(). Added a
+  NULL check for the handle in
+  bsc_node_switch_process_address_resolution(). A received
+  Address-Resolution-ACK with direct connections disabled previously caused
+  a NULL pointer dereference. Added a unit test. (#1665)
 * Secured the BACnet router application to limit the size of the network
   messages that it encodes to the BACnet PDU capacity. The router rejects an
   oversized send to a datalink. The router limits the number of learned DNET
@@ -34,11 +76,18 @@ The git repositories are hosted at the following sites:
   uses a private writeback flag as the recursion guard when it writes to its
   members. The object returns the error OBJECT, BUSY on re-entry. Added a unit
   test. (#1646)
+* Secured the lighting operation decoders to reject an out-of-range
+  enumerated value. The old check used a value that was always zero. Added
+  boundary tests. (#1645)
 * Secured the Network Port object Accept-URIs property of the BACnet/SC
   port. The code passed the byte size and not the element count to the URI
   split function. A value with two or more separators wrote past the end of
   a local index array. Moved the helpers to bacstr.c as bacnet_splite() and
   bacnet_subsstr(). Added argument checks and unit tests. (#1642)
+* Secured bacnet_primitive_value_application_decode() to reject each tag
+  that the value structure cannot store. The decoder accepted an
+  OCTET_STRING of zero length as a Time_Value that
+  bacnet_time_value_encode() cannot encode. Added unit tests. (#1635)
 * Secured the bacnet_array_encode() function to return an error when an
   element encoder returns a negative length. The function added the negative
   length to the total and to the APDU pointer. The next element then wrote
@@ -81,6 +130,12 @@ The git repositories are hosted at the following sites:
 
 ### Added
 
+* Added the BACNET_WRITE_PROPERTY_NOTIFICATION callback type to the Device
+  object API. Added BACnet_Write_Property_Notification_Set() to register or
+  clear the callback. Added BACnet_Write_Property_Notification() to call the
+  registered callback with an object type and instance. (#1658)
+* Added documentation for the external BACnet-Arduino library in
+  ports/Arduino/BACnet-Arduino.md. (#1657)
 * Added the dlmstp_send_pdu_queue_empty() and dlmstp_send_pdu_queue_full()
   functions to the Windows MS/TP ports. The ports protect the queue state
   with the mutex of the send and receive state machines. The dlmstp_cleanup()
@@ -127,6 +182,12 @@ The git repositories are hosted at the following sites:
 
 ### Changed
 
+* Changed Keylist_Next_Empty_Key() in keylist.c to use binary search for
+  the first key gap when the list has no duplicate keys. The function uses
+  one linear scan when duplicate keys exist. Changed CheckArraySize() to
+  double capacity with realloc() on growth and halve it at one quarter
+  capacity. Fixed KEY_LAST() in key.h to compare against KEY_ID_MASK. Added
+  unit tests. (#1664)
 * Changed the blink-warn of the Lighting Output object to stop after the
   configured number of blinks and to hold the level until the egress timer
   expires. The WARN_OFF and WARN_RELINQUISH callback runs only when the
@@ -148,14 +209,29 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the Linux and BSD receive functions for BACnet/IP, BACnet/IPv6,
+  Ethernet, ARCNET, and RS-485 to use poll() instead of select(). Applied
+  the same change to apps/router/ipmodule.c and
+  apps/modbus-gateway/modbus_rtu.c. FD_SET() wrote past the fd_set on the
+  stack for descriptor numbers at or above FD_SETSIZE. (#1668)
+* Fixed bws_cli_connect() in the BSD, Linux, and Windows BACnet/SC
+  WebSocket client ports to set cinfo.alpn to "http/1.1" instead of
+  "h2;http/1.1". (#1662)
+* Fixed bvlc-sc.c to encode and decode 16-bit BVLC-SC fields most
+  significant octet first with encode_unsigned16() and decode_unsigned16()
+  instead of memcpy(). This covers Message ID, Error Class, Error Code,
+  Max-BVLC-Length, Max-NPDU-Length, Vendor Identifier, and proprietary
+  option Header Length. Added a unit test. (#1656)
+* Fixed datalink_get_my_address() and datalink_get_broadcast_address() in
+  datalink.c to initialize the output BACNET_ADDRESS when the transport is
+  DATALINK_NONE. datalink_get_my_address() zeroes the address, and
+  datalink_get_broadcast_address() also sets net to
+  BACNET_BROADCAST_NETWORK. (#1653)
 * Fixed the handler_device_communication_control() function to check the
   password before it denies the deprecated DISABLE value. A DISABLE request
   without the valid password now gets the error SECURITY, PASSWORD_FAILURE.
   A DISABLE request with the valid password still gets the error SERVICES,
   SERVICE_REQUEST_DENIED. Added a unit test. (#1650)
-* Fixed the lighting operation decoders to reject an out-of-range
-  enumerated value. The old check used a value that was always zero. Added
-  boundary tests. (#1645)
 * Fixed the Network Port object BBMD-Broadcast-Distribution-Table property
   to write a BACnetLIST of ASN.1 entries. The old code wrote a fixed
   BACnetARRAY of BVLL entries. Made the BBMD-Foreign-Device-Table property
@@ -184,10 +260,6 @@ The git repositories are hosted at the following sites:
   dlmstp_send_pdu(). Added a unit test. (#1640)
 * Fixed MAX_BACNET_SERVICES_SUPPORTED for protocol revisions 22 and 23.
   (#1636)
-* Fixed bacnet_primitive_value_application_decode() to reject each tag that
-  the value structure cannot store. The decoder accepted an OCTET_STRING of
-  zero length as a Time_Value that bacnet_time_value_encode() cannot encode.
-  Added unit tests. (#1635)
 * Fixed the full array and full list writes to check each element before
   the write. Added the BACNET_STATUS_ERANGE status code. An element decode
   function returns it for a value that is out of range. The functions
