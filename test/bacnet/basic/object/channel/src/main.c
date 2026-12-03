@@ -71,6 +71,19 @@ static bool Write_Property_Chain(BACNET_WRITE_PROPERTY_DATA *wp_data)
     return true;
 }
 
+static BACNET_CHANNEL_VALUE Write_Property_Setter_Value;
+static bool Write_Property_Chain_Setter(BACNET_WRITE_PROPERTY_DATA *wp_data)
+{
+    Write_Property_Chain_Count++;
+    if (wp_data->object_type == OBJECT_CHANNEL) {
+        return Channel_Present_Value_Set(
+            wp_data->object_instance, wp_data->priority,
+            &Write_Property_Setter_Value);
+    }
+
+    return true;
+}
+
 static struct channel_write_property_notification Write_Property_Notification;
 static BACNET_WRITE_PROPERTY_DATA Write_Property_Notification_Data;
 static uint32_t Write_Property_Notification_Instance;
@@ -668,28 +681,25 @@ static void test_Channel_Command_Busy(void)
 }
 
 /**
- * @brief Test acyclic channel chain nesting depth limit and recovery.
+ * @brief Create a chain of channel objects
  */
-static void test_Channel_Chain_Depth_Limit(void)
+static void Chain_Create(uint32_t chain_base, unsigned chain_len)
 {
-    const uint32_t chain_base = 200;
-    const unsigned chain_len = 16;
-    const unsigned max_depth = 4;
-    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
-    BACNET_APPLICATION_DATA_VALUE value = { 0 };
-    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
-    BACNET_CHANNEL_VALUE *present_value = NULL;
     unsigned i = 0;
-    bool status = false;
-
-    Channel_Init();
-    Channel_Write_Property_Internal_Callback_Set(Write_Property_Chain);
 
     for (i = 0; i < chain_len; i++) {
         zassert_equal(Channel_Create(chain_base + i), chain_base + i, NULL);
     }
+}
 
-    /* link C0 -> C1 -> ... -> C(chain_len-1) -> AO1 */
+/**
+ * @brief Link C0 -> C1 -> ... -> C(chain_len-1) -> AO1
+ */
+static void Chain_Link(uint32_t chain_base, unsigned chain_len)
+{
+    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
+    unsigned i = 0;
+
     member.deviceIdentifier.type = OBJECT_DEVICE;
     member.deviceIdentifier.instance = 0;
     member.propertyIdentifier = PROP_PRESENT_VALUE;
@@ -706,6 +716,48 @@ static void test_Channel_Chain_Depth_Limit(void)
             Channel_Reference_List_Member_Element_Add(chain_base + i, &member),
             1, NULL);
     }
+}
+
+/**
+ * @brief Repoint the member of the last channel in a shortened chain
+ *  C0 -> ... -> C(chain_len-1) to AO1, so that the chain no longer
+ *  reaches the channel that was rejected at the depth limit.
+ */
+static void Chain_Shorten(uint32_t chain_base, unsigned chain_len)
+{
+    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
+
+    member.deviceIdentifier.type = OBJECT_DEVICE;
+    member.deviceIdentifier.instance = 0;
+    member.objectIdentifier.type = OBJECT_ANALOG_OUTPUT;
+    member.objectIdentifier.instance = 1;
+    member.propertyIdentifier = PROP_PRESENT_VALUE;
+    member.arrayIndex = BACNET_ARRAY_ALL;
+    zassert_true(
+        Channel_Reference_List_Member_Element_Set(
+            chain_base + chain_len - 1, 1, &member),
+        NULL);
+}
+
+/**
+ * @brief Test acyclic channel chain nesting depth limit and recovery.
+ */
+static void test_Channel_Chain_Depth_Limit(void)
+{
+    const uint32_t chain_base = 200;
+    const unsigned max_depth = 4;
+    const unsigned chain_len = max_depth + 1;
+    BACNET_APPLICATION_DATA_VALUE value = { 0 };
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    BACNET_CHANNEL_VALUE *present_value = NULL;
+    unsigned i = 0;
+    bool status = false;
+
+    Channel_Init();
+    Channel_Write_Property_Internal_Callback_Set(Write_Property_Chain);
+
+    Chain_Create(chain_base, chain_len);
+    Chain_Link(chain_base, chain_len);
 
     wp_data.object_type = OBJECT_CHANNEL;
     wp_data.object_instance = chain_base;
@@ -739,17 +791,79 @@ static void test_Channel_Chain_Depth_Limit(void)
     zassert_not_null(present_value, NULL);
     zassert_equal(present_value->tag, BACNET_APPLICATION_TAG_EMPTYLIST, NULL);
 
-    /* writing a tail sub-chain of exact max_depth channels must succeed,
-       confirming Write_Members_Depth and Writeback_Active were unwound */
+    /* shorten the chain to exactly max_depth channels and retry C0:
+       the previously failed channels must accept the write, confirming
+       Write_Members_Depth and each Writeback_Active were unwound */
+    Chain_Shorten(chain_base, max_depth);
     Write_Property_Chain_Count = 0;
-    wp_data.object_instance = chain_base + chain_len - max_depth;
     wp_data.error_class = ERROR_CLASS_PROPERTY;
     wp_data.error_code = ERROR_CODE_OTHER;
     status = Channel_Write_Property(&wp_data);
     zassert_true(status, NULL);
     zassert_equal(wp_data.error_code, ERROR_CODE_SUCCESS, NULL);
     zassert_equal(Write_Property_Chain_Count, max_depth, NULL);
-    for (i = chain_len - max_depth; i < chain_len; i++) {
+    for (i = 0; i < max_depth; i++) {
+        zassert_equal(
+            Channel_Write_Status(chain_base + i),
+            BACNET_WRITE_STATUS_SUCCESSFUL, NULL);
+    }
+
+    Channel_Write_Property_Internal_Callback_Set(NULL);
+    for (i = 0; i < chain_len; i++) {
+        zassert_true(Channel_Delete(chain_base + i), NULL);
+    }
+    Channel_Cleanup();
+}
+
+/**
+ * @brief Test the nesting depth limit when chained through the
+ *  Channel_Present_Value_Set setter, and recovery.
+ */
+static void test_Channel_Chain_Depth_Limit_Setter(void)
+{
+    const uint32_t chain_base = 200;
+    const unsigned max_depth = 4;
+    const unsigned chain_len = max_depth + 1;
+    BACNET_CHANNEL_VALUE *present_value = NULL;
+    unsigned i = 0;
+    bool status = false;
+
+    Channel_Init();
+    Channel_Write_Property_Internal_Callback_Set(Write_Property_Chain_Setter);
+    Chain_Create(chain_base, chain_len);
+    Chain_Link(chain_base, chain_len);
+    Write_Property_Setter_Value.tag = BACNET_APPLICATION_TAG_REAL;
+    Write_Property_Setter_Value.type.Real = 1.0f;
+
+    /* the setter must reject the write at max depth without
+       overwriting Present_Value of the rejected channel */
+    Write_Property_Chain_Count = 0;
+    status = Channel_Present_Value_Set(
+        chain_base, BACNET_MAX_PRIORITY, &Write_Property_Setter_Value);
+    zassert_false(status, NULL);
+    zassert_equal(Write_Property_Chain_Count, max_depth, NULL);
+    for (i = 0; i < max_depth; i++) {
+        zassert_equal(
+            Channel_Write_Status(chain_base + i), BACNET_WRITE_STATUS_FAILED,
+            NULL);
+    }
+    zassert_equal(
+        Channel_Write_Status(chain_base + max_depth), BACNET_WRITE_STATUS_IDLE,
+        NULL);
+    present_value = Channel_Present_Value(chain_base + max_depth);
+    zassert_not_null(present_value, NULL);
+    zassert_equal(present_value->tag, BACNET_APPLICATION_TAG_EMPTYLIST, NULL);
+
+    /* shorten the chain to exactly max_depth channels and retry C0:
+       the previously failed channels must accept the write, confirming
+       Write_Members_Depth and each Writeback_Active were unwound */
+    Chain_Shorten(chain_base, max_depth);
+    Write_Property_Chain_Count = 0;
+    status = Channel_Present_Value_Set(
+        chain_base, BACNET_MAX_PRIORITY, &Write_Property_Setter_Value);
+    zassert_true(status, NULL);
+    zassert_equal(Write_Property_Chain_Count, max_depth, NULL);
+    for (i = 0; i < max_depth; i++) {
         zassert_equal(
             Channel_Write_Status(chain_base + i),
             BACNET_WRITE_STATUS_SUCCESSFUL, NULL);
@@ -771,7 +885,8 @@ void test_main(void)
         channel_tests, ztest_unit_test(test_Channel_Property_Read_Write),
         ztest_unit_test(test_Channel_Recursive_Write),
         ztest_unit_test(test_Channel_Command_Busy),
-        ztest_unit_test(test_Channel_Chain_Depth_Limit));
+        ztest_unit_test(test_Channel_Chain_Depth_Limit),
+        ztest_unit_test(test_Channel_Chain_Depth_Limit_Setter));
 
     ztest_run_test_suite(channel_tests);
 }
