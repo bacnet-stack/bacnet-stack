@@ -52,6 +52,22 @@ static uint8_t BVLC6_Function_Code = BVLC6_RESULT;
 static BACNET_IP6_ADDRESS Remote_BBMD;
 /** if we are a foreign device, store the Time-To-Live Seconds here */
 static uint16_t Remote_BBMD_TTL_Seconds;
+#ifndef BVLC6_PENDING_PDU_MAX
+#define BVLC6_PENDING_PDU_MAX 4
+#endif
+#ifndef BVLC6_PENDING_PDU_TTL_SECONDS
+#define BVLC6_PENDING_PDU_TTL_SECONDS 5
+#endif
+#if (BVLC6_PENDING_PDU_MAX > 0)
+struct bvlc6_pending_pdu {
+    bool valid;
+    uint32_t vmac_dst;
+    uint16_t ttl_seconds;
+    uint16_t mtu_len;
+    uint8_t mtu[BIP6_MPDU_MAX];
+};
+static struct bvlc6_pending_pdu Pending_PDU_Table[BVLC6_PENDING_PDU_MAX];
+#endif
 #if defined(BACDL_BIP6) && BBMD6_ENABLED
 /* local buffer & length for sending */
 static uint8_t BVLC6_Buffer[BIP6_MPDU_MAX];
@@ -78,6 +94,107 @@ void bvlc6_debug_enable(void)
     VMAC_Debug_Enable();
 }
 
+/**
+ * @brief Queue a BVLC6 MTU awaiting VMAC address resolution
+ *
+ * @param vmac_dst - Target Virtual MAC address
+ * @param mtu - Encoded BVLC6 MTU bytes
+ * @param mtu_len - Length of the encoded MTU in bytes
+ */
+static void
+bbmd6_pending_pdu_add(uint32_t vmac_dst, const uint8_t *mtu, uint16_t mtu_len)
+{
+#if (BVLC6_PENDING_PDU_MAX > 0)
+    unsigned i = 0;
+    int slot = -1;
+    int oldest = 0;
+
+    if (!mtu || (mtu_len == 0) || (mtu_len > BIP6_MPDU_MAX)) {
+        return;
+    }
+    for (i = 0; i < BVLC6_PENDING_PDU_MAX; i++) {
+        if (Pending_PDU_Table[i].valid &&
+            (Pending_PDU_Table[i].vmac_dst == vmac_dst)) {
+            slot = (int)i;
+            break;
+        }
+        if (!Pending_PDU_Table[i].valid && (slot < 0)) {
+            slot = (int)i;
+        }
+        if (Pending_PDU_Table[i].ttl_seconds <
+            Pending_PDU_Table[oldest].ttl_seconds) {
+            oldest = (int)i;
+        }
+    }
+    if (slot < 0) {
+        slot = oldest;
+    }
+    Pending_PDU_Table[slot].valid = true;
+    Pending_PDU_Table[slot].vmac_dst = vmac_dst;
+    Pending_PDU_Table[slot].ttl_seconds = BVLC6_PENDING_PDU_TTL_SECONDS;
+    Pending_PDU_Table[slot].mtu_len = mtu_len;
+    memcpy(Pending_PDU_Table[slot].mtu, mtu, mtu_len);
+#else
+    (void)vmac_dst;
+    (void)mtu;
+    (void)mtu_len;
+#endif
+}
+
+/**
+ * @brief Transmit any queued BVLC6 MTU waiting for a resolved VMAC
+ *
+ * @param vmac_dst - Resolved Virtual MAC address
+ * @param addr - Resolved BACnet/IPv6 destination address
+ */
+static void
+bbmd6_pending_pdu_flush(uint32_t vmac_dst, const BACNET_IP6_ADDRESS *addr)
+{
+#if (BVLC6_PENDING_PDU_MAX > 0)
+    unsigned i = 0;
+
+    if (!addr) {
+        return;
+    }
+    for (i = 0; i < BVLC6_PENDING_PDU_MAX; i++) {
+        if (Pending_PDU_Table[i].valid &&
+            (Pending_PDU_Table[i].vmac_dst == vmac_dst)) {
+            Pending_PDU_Table[i].valid = false;
+            bip6_send_mpdu(
+                addr, Pending_PDU_Table[i].mtu, Pending_PDU_Table[i].mtu_len);
+        }
+    }
+#else
+    (void)vmac_dst;
+    (void)addr;
+#endif
+}
+
+/**
+ * @brief Age out pending BVLC6 MTUs whose address resolution timed out
+ *
+ * @param seconds - Elapsed seconds since the last timer tick
+ */
+static void bbmd6_pending_pdu_timer(uint16_t seconds)
+{
+#if (BVLC6_PENDING_PDU_MAX > 0)
+    unsigned i = 0;
+
+    for (i = 0; i < BVLC6_PENDING_PDU_MAX; i++) {
+        if (Pending_PDU_Table[i].valid) {
+            if (Pending_PDU_Table[i].ttl_seconds <= seconds) {
+                Pending_PDU_Table[i].ttl_seconds = 0;
+                Pending_PDU_Table[i].valid = false;
+            } else {
+                Pending_PDU_Table[i].ttl_seconds -= seconds;
+            }
+        }
+    }
+#else
+    (void)seconds;
+#endif
+}
+
 /** A timer function that is called about once a second.
  *
  * @param seconds - number of elapsed seconds since the last call
@@ -102,6 +219,7 @@ void bvlc6_maintenance_timer(uint16_t seconds)
         }
     }
 #endif
+    bbmd6_pending_pdu_timer(seconds);
     VMAC_Maintenance_Timer(seconds);
 }
 
@@ -173,6 +291,7 @@ static void bbmd6_add_vmac(uint32_t device_id, const BACNET_IP6_ADDRESS *addr)
         vmac = VMAC_Find_By_Key(device_id);
         if (vmac && VMAC_Match(vmac, &new_vmac)) {
             /* valid VMAC entry already exists (and was refreshed). */
+            bbmd6_pending_pdu_flush(device_id, addr);
             return;
         }
         if (VMAC_Find_By_Data(&new_vmac, &list_device_id)) {
@@ -210,6 +329,7 @@ static void bbmd6_add_vmac(uint32_t device_id, const BACNET_IP6_ADDRESS *addr)
             PRINTF("]\n");
             PRINTF("BVLC6: Added VMAC for %lu.\n", (unsigned long)device_id);
         }
+        bbmd6_pending_pdu_flush(device_id, addr);
     }
 }
 
@@ -251,23 +371,50 @@ static bool bbmd6_address_from_bacnet_address(
     bool status = false;
     uint32_t device_id = 0;
 
-    if (addr && baddr) {
-        status = bvlc6_vmac_address_get(baddr, &device_id);
-        if (status) {
-            vmac = VMAC_Find_By_Key(device_id);
-            if (vmac) {
-                PRINTF(
-                    "BVLC6: Found VMAC %lu (len=%u).\n",
-                    (unsigned long)device_id, (unsigned)vmac->mac_len);
-                status = bbmd6_address_from_vmac(addr, vmac);
-                if (vmac_src) {
-                    *vmac_src = device_id;
-                }
-            }
+    if (addr && baddr && bvlc6_vmac_address_get(baddr, &device_id)) {
+        if (vmac_src) {
+            *vmac_src = device_id;
+        }
+        vmac = VMAC_Find_By_Key(device_id);
+        if (vmac) {
+            PRINTF(
+                "BVLC6: Found VMAC %lu (len=%u).\n", (unsigned long)device_id,
+                (unsigned)vmac->mac_len);
+            status = bbmd6_address_from_vmac(addr, vmac);
         }
     }
 
     return status;
+}
+
+/**
+ * The Address Resolution send function for BACnet/IPv6 application layer
+ *
+ * @param vmac_src - Source-Virtual-Address
+ * @param vmac_target - Target-Virtual-Address
+ *
+ * @return Upon successful completion, returns the number of bytes sent.
+ *  Otherwise, -1 shall be returned to indicate the error.
+ */
+static int
+bvlc6_send_address_resolution(uint32_t vmac_src, uint32_t vmac_target)
+{
+    BACNET_IP6_ADDRESS bvlc_dest = { 0 };
+    uint8_t mtu[BIP6_MPDU_MAX] = { 0 };
+    uint16_t mtu_len = 0;
+
+    if (Remote_BBMD.port) {
+        bvlc6_address_copy(&bvlc_dest, &Remote_BBMD);
+    } else {
+        bip6_get_broadcast_addr(&bvlc_dest);
+    }
+    mtu_len = bvlc6_encode_address_resolution(
+        &mtu[0], sizeof(mtu), vmac_src, vmac_target);
+    if (mtu_len == 0) {
+        return -1;
+    }
+
+    return bip6_send_mpdu(&bvlc_dest, mtu, mtu_len);
 }
 
 /**
@@ -293,6 +440,7 @@ int bvlc6_send_pdu(
     uint16_t mtu_len = 0;
     uint32_t vmac_src = 0;
     uint32_t vmac_dst = 0;
+    bool found = false;
 
     /* this datalink doesn't need to know the npdu data */
     (void)npdu_data;
@@ -316,23 +464,44 @@ int bvlc6_send_pdu(
         }
     } else if ((dest->net > 0) && (dest->len == 0)) {
         /* net > 0 and net < 65535 are network specific broadcast if len = 0 */
-        if (dest->mac_len == 3) {
-            /* network specific broadcast to address */
-            bbmd6_address_from_bacnet_address(&bvlc_dest, &vmac_dst, dest);
-        } else {
-            bip6_get_broadcast_addr(&bvlc_dest);
-        }
         vmac_src = Device_Object_Instance_Number();
         mtu_len = bvlc6_encode_original_broadcast(
             mtu, sizeof(mtu), vmac_src, pdu, pdu_len);
+        if (mtu_len == 0) {
+            return -1;
+        }
+        if (dest->mac_len == 3) {
+            /* network specific broadcast to address */
+            found =
+                bbmd6_address_from_bacnet_address(&bvlc_dest, &vmac_dst, dest);
+            if (!found) {
+                bbmd6_pending_pdu_add(vmac_dst, mtu, mtu_len);
+                PRINTF(
+                    "BVLC6: VMAC %lu not found, sending Address-Resolution.\n",
+                    (unsigned long)vmac_dst);
+                return bvlc6_send_address_resolution(vmac_src, vmac_dst);
+            }
+        } else {
+            bip6_get_broadcast_addr(&bvlc_dest);
+        }
         PRINTF("BVLC6: Sent Original-Broadcast-NPDU.\n");
     } else if (dest->mac_len == 3) {
         /* valid unicast */
-        bbmd6_address_from_bacnet_address(&bvlc_dest, &vmac_dst, dest);
-        PRINTF("BVLC6: Sending to VMAC %lu.\n", (unsigned long)vmac_dst);
+        found = bbmd6_address_from_bacnet_address(&bvlc_dest, &vmac_dst, dest);
         vmac_src = Device_Object_Instance_Number();
         mtu_len = bvlc6_encode_original_unicast(
             mtu, sizeof(mtu), vmac_src, vmac_dst, pdu, pdu_len);
+        if (mtu_len == 0) {
+            return -1;
+        }
+        if (!found) {
+            bbmd6_pending_pdu_add(vmac_dst, mtu, mtu_len);
+            PRINTF(
+                "BVLC6: VMAC %lu not found, sending Address-Resolution.\n",
+                (unsigned long)vmac_dst);
+            return bvlc6_send_address_resolution(vmac_src, vmac_dst);
+        }
+        PRINTF("BVLC6: Sending to VMAC %lu.\n", (unsigned long)vmac_dst);
         PRINTF("BVLC6: Sent Original-Unicast-NPDU.\n");
     } else {
         PRINTF("BVLC6: Send failure. Invalid Address.\n");
@@ -1113,6 +1282,9 @@ uint8_t bvlc6_get_function_code(void)
  */
 void bvlc6_cleanup(void)
 {
+#if (BVLC6_PENDING_PDU_MAX > 0)
+    memset(Pending_PDU_Table, 0, sizeof(Pending_PDU_Table));
+#endif
     VMAC_Cleanup();
 }
 
@@ -1122,10 +1294,15 @@ void bvlc6_cleanup(void)
 void bvlc6_init(void)
 {
     VMAC_Init();
+#if (BVLC6_PENDING_PDU_MAX > 0)
+    memset(Pending_PDU_Table, 0, sizeof(Pending_PDU_Table));
+#endif
     BVLC6_Result_Code = BVLC6_RESULT_SUCCESSFUL_COMPLETION;
     BVLC6_Function_Code = BVLC6_RESULT;
     bvlc6_address_set(
         &Remote_BBMD, 0, 0, 0, 0, 0, 0, 0, BIP6_MULTICAST_GROUP_ID);
+    Remote_BBMD.port = 0;
+    Remote_BBMD_TTL_Seconds = 0;
 #if defined(BACDL_BIP6) && BBMD6_ENABLED
     memset(&BBMD_Table, 0, sizeof(BBMD_Table));
     bvlc6_broadcast_distribution_table_link_array(
