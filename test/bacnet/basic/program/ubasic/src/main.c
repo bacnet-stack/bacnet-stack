@@ -115,7 +115,7 @@ struct test_bacnet_object {
     uint8_t priority;
     char *object_name;
 };
-static struct test_bacnet_object Test_BACnet_Object[5];
+static struct test_bacnet_object Test_BACnet_Object[8];
 
 static void
 bacnet_create_object(uint16_t object_type, uint32_t instance, char *object_name)
@@ -248,10 +248,17 @@ static void test_ubasic_bacnet(void)
         "p = 10;"
         "bac_write(2, 3, 85, 77, p);"
         "bac_write(0, 4, 85, 99, -1);"
+        "bac_write(0, 5, 85, 100, 255);"
+        "bac_write(0, 6, 85, 101, 256);"
+        "bac_write(0, 7, 85, 102, 257);"
         "a = bac_read(0, 1, 85);"
         "println 'bac_read 0, 1, 85 = ' a;"
         "end;";
     UBASIC_VARIABLE_TYPE value = 0;
+    size_t i = 0;
+    for (i = 0; i < ARRAY_SIZE(Test_BACnet_Object); i++) {
+        Test_BACnet_Object[i].priority = 1;
+    }
     data.mstimer_now = tick_now;
     data.serial_write = serial_write;
     data.bacnet_create_object = bacnet_create_object;
@@ -299,6 +306,15 @@ static void test_ubasic_bacnet(void)
     zassert_equal(
         Test_BACnet_Object[4].priority, BACNET_NO_PRIORITY,
         "bacnet out-of-range priority=%u", Test_BACnet_Object[4].priority);
+    zassert_equal(
+        Test_BACnet_Object[5].priority, UINT8_MAX,
+        "bacnet max uint8 priority=%u", Test_BACnet_Object[5].priority);
+    zassert_equal(
+        Test_BACnet_Object[6].priority, BACNET_NO_PRIORITY,
+        "bacnet overflow priority 256=%u", Test_BACnet_Object[6].priority);
+    zassert_equal(
+        Test_BACnet_Object[7].priority, BACNET_NO_PRIORITY,
+        "bacnet overflow priority 257=%u", Test_BACnet_Object[7].priority);
     zassert_equal(
         strcmp(Test_BACnet_Object[1].object_name, "Object1"), 0,
         "bacnet object name=%s", Test_BACnet_Object[1].object_name);
