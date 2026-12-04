@@ -433,12 +433,14 @@ bacnet_create_object(uint16_t object_type, uint32_t instance, char *object_name)
  * @param instance Object instance
  * @param property_id Property ID
  * @param value Property value
+ * @param priority Write priority (1..16)
  */
 static void bacnet_write_property(
     uint16_t object_type,
     uint32_t instance,
     uint32_t property_id,
-    UBASIC_VARIABLE_TYPE value)
+    UBASIC_VARIABLE_TYPE value,
+    uint8_t priority)
 {
     BACNET_BINARY_PV value_binary = BINARY_INACTIVE;
 
@@ -452,13 +454,13 @@ static void bacnet_write_property(
         case OBJECT_ANALOG_OUTPUT:
             if (property_id == PROP_PRESENT_VALUE) {
                 Analog_Output_Present_Value_Set(
-                    instance, fixedpt_tofloat(value), BACNET_MAX_PRIORITY);
+                    instance, fixedpt_tofloat(value), priority);
             }
             break;
         case OBJECT_ANALOG_VALUE:
             if (property_id == PROP_PRESENT_VALUE) {
                 Analog_Value_Present_Value_Set(
-                    instance, fixedpt_tofloat(value), BACNET_MAX_PRIORITY);
+                    instance, fixedpt_tofloat(value), priority);
             }
             break;
         case OBJECT_BINARY_INPUT:
@@ -475,7 +477,7 @@ static void bacnet_write_property(
                     value_binary = BINARY_ACTIVE;
                 }
                 Binary_Output_Present_Value_Set(
-                    instance, value_binary, BACNET_MAX_PRIORITY);
+                    instance, value_binary, priority);
             }
             break;
         case OBJECT_BINARY_VALUE:
@@ -495,7 +497,7 @@ static void bacnet_write_property(
         case OBJECT_MULTI_STATE_OUTPUT:
             if (property_id == PROP_PRESENT_VALUE) {
                 Multistate_Output_Present_Value_Set(
-                    instance, fixedpt_toint(value), BACNET_MAX_PRIORITY);
+                    instance, fixedpt_toint(value), priority);
             }
             break;
         case OBJECT_MULTI_STATE_VALUE:

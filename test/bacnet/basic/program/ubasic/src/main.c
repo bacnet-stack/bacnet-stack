@@ -112,6 +112,7 @@ struct test_bacnet_object {
     uint32_t object_instance;
     uint32_t property_id;
     UBASIC_VARIABLE_TYPE property_value;
+    uint8_t priority;
     char *object_name;
 };
 static struct test_bacnet_object Test_BACnet_Object[5];
@@ -130,13 +131,15 @@ static void bacnet_write_property(
     uint16_t object_type,
     uint32_t instance,
     uint32_t property_id,
-    UBASIC_VARIABLE_TYPE value)
+    UBASIC_VARIABLE_TYPE value,
+    uint8_t priority)
 {
     if (instance < ARRAY_SIZE(Test_BACnet_Object)) {
         Test_BACnet_Object[instance].object_type = object_type;
         Test_BACnet_Object[instance].object_instance = instance;
         Test_BACnet_Object[instance].property_id = property_id;
         Test_BACnet_Object[instance].property_value = value;
+        Test_BACnet_Object[instance].priority = priority;
     }
 }
 
@@ -237,10 +240,14 @@ static void test_ubasic_bacnet(void)
            note: indentation is not required */
         "println 'Demo - BACnet';"
         "bac_create(0, 1, 'Object1');"
-        "bac_create(0, 2, 'Object2');"
-        "bac_create(0, 3, 'Object3');"
+        "bac_create(1, 2, 'Object2');"
+        "bac_create(2, 3, 'Object3');"
         "bac_create(0, 4, 'Object4');"
         "bac_write(0, 1, 85, 42);"
+        "bac_write(1, 2, 85, 55, 8);"
+        "p = 10;"
+        "bac_write(2, 3, 85, 77, p);"
+        "bac_write(0, 4, 85, 99, -1);"
         "a = bac_read(0, 1, 85);"
         "println 'bac_read 0, 1, 85 = ' a;"
         "end;";
@@ -272,6 +279,26 @@ static void test_ubasic_bacnet(void)
     zassert_equal(
         Test_BACnet_Object[1].property_id, 85, "bacnet object property ID=%d",
         Test_BACnet_Object[1].property_id);
+    zassert_equal(
+        Test_BACnet_Object[1].priority, BACNET_MAX_PRIORITY,
+        "bacnet default priority=%u", Test_BACnet_Object[1].priority);
+    zassert_equal(
+        fixedpt_toint(Test_BACnet_Object[2].property_value), 55,
+        "bacnet write value=%d",
+        fixedpt_toint(Test_BACnet_Object[2].property_value));
+    zassert_equal(
+        Test_BACnet_Object[2].priority, 8, "bacnet priority=%u",
+        Test_BACnet_Object[2].priority);
+    zassert_equal(
+        fixedpt_toint(Test_BACnet_Object[3].property_value), 77,
+        "bacnet write value=%d",
+        fixedpt_toint(Test_BACnet_Object[3].property_value));
+    zassert_equal(
+        Test_BACnet_Object[3].priority, 10, "bacnet priority=%u",
+        Test_BACnet_Object[3].priority);
+    zassert_equal(
+        Test_BACnet_Object[4].priority, BACNET_NO_PRIORITY,
+        "bacnet out-of-range priority=%u", Test_BACnet_Object[4].priority);
     zassert_equal(
         strcmp(Test_BACnet_Object[1].object_name, "Object1"), 0,
         "bacnet object name=%s", Test_BACnet_Object[1].object_name);

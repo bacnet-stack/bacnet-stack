@@ -305,10 +305,12 @@ static void bacnet_write_property(
     uint16_t object_type,
     uint32_t instance,
     uint32_t property_id,
-    UBASIC_VARIABLE_TYPE value)
+    UBASIC_VARIABLE_TYPE value,
+    uint8_t priority)
 {
     if (data->bacnet_write_property) {
-        data->bacnet_write_property(object_type, instance, property_id, value);
+        data->bacnet_write_property(
+            object_type, instance, property_id, value, priority);
     }
 }
 static UBASIC_VARIABLE_TYPE bacnet_read_property(
@@ -1822,7 +1824,8 @@ static void bac_create_statement(struct ubasic_data *data)
 
 static void bac_write_statement(struct ubasic_data *data)
 {
-    UBASIC_VARIABLE_TYPE t, id, p, v;
+    UBASIC_VARIABLE_TYPE t, id, p, v, prio;
+    uint8_t priority = BACNET_MAX_PRIORITY;
     struct ubasic_tokenizer *tree = &data->tree;
 
     accept(data, UBASIC_TOKENIZER_BACNET_WRITE_PROPERTY);
@@ -1850,8 +1853,22 @@ static void bac_write_statement(struct ubasic_data *data)
     accept(data, UBASIC_TOKENIZER_COMMA);
     /* value */
     v = relation(data);
+    /* optional priority: 1..16 (defaults to BACNET_MAX_PRIORITY) */
+    if (tokenizer_token(tree) == UBASIC_TOKENIZER_COMMA) {
+        accept(data, UBASIC_TOKENIZER_COMMA);
+        prio = relation(data);
+#if defined(UBASIC_VARIABLE_TYPE_FLOAT_AS_FIXEDPT_24_8) || \
+    defined(UBASIC_VARIABLE_TYPE_FLOAT_AS_FIXEDPT_22_10)
+        prio = fixedpt_toint(prio);
+#endif
+        if ((prio >= 0) && (prio <= UINT8_MAX)) {
+            priority = (uint8_t)prio;
+        } else {
+            priority = BACNET_NO_PRIORITY;
+        }
+    }
     bacnet_write_property(
-        data, (uint16_t)t, (uint32_t)id, (uint32_t)p, (int32_t)v);
+        data, (uint16_t)t, (uint32_t)id, (uint32_t)p, (int32_t)v, priority);
     accept(data, UBASIC_TOKENIZER_RIGHTPAREN);
     accept_cr(tree);
 }

@@ -246,7 +246,7 @@ first line of the script.
   bac_write(0, 1, 85, a)
   ```
 
-- *bac_write(type, instance, property, value)*
+- *bac_write(type, instance, property, value[, priority])*
 
   Write a variable *property* *value* to the object *type* and *instance*.
   The *property* is a number matching the BACnetPropertyIdentifier
@@ -255,10 +255,13 @@ first line of the script.
   from the BACnet Standard (0=analog input, etc).
   The *instance* can be any value from 0 to 4194302.
   The *value* is a variable type.
+  The optional *priority* is a BACnet command priority from 1 to 16.
+  When omitted, it defaults to 16 (lowest priority, `BACNET_MAX_PRIORITY`).
 
   ```
   a = aread(1)
   bac_write(2, 1, 85, floor(a))
+  bac_write(1, 1, 85, 50, 8)
   ```
 
 ## uBASIC+BACnet SCRIPT EXAMPLES
@@ -599,7 +602,8 @@ as small or large as the implementation allows or requires.
             uint16_t object_type,
             uint32_t instance,
             uint32_t property_id,
-            UBASIC_VARIABLE_TYPE value);
+            UBASIC_VARIABLE_TYPE value,
+            uint8_t priority);
         UBASIC_VARIABLE_TYPE(*bacnet_read_property)
         (uint16_t object_type, uint32_t instance, uint32_t property_id);
     #endif
