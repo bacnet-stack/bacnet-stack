@@ -691,7 +691,7 @@ int send_to_ports(
             continue;
         }
         pthread_mutex_lock(&msg_lock);
-        if (data->ref_count == UINT8_MAX) {
+        if (data->ref_count == UINT32_MAX) {
             pthread_mutex_unlock(&msg_lock);
             break;
         }

@@ -982,6 +982,80 @@ static void test_Send_Network_Message_No_Active_Ports(void)
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(router_tests, test_Broadcast_Many_Ports)
+#else
+static void test_Broadcast_Many_Ports(void)
+#endif
+{
+    ROUTER_PORT ports[255];
+    MSGBOX_ID box_a = INVALID_MSGBOX_ID;
+    MSGBOX_ID box_b = INVALID_MSGBOX_ID;
+    MSGBOX_ID box_c = INVALID_MSGBOX_ID;
+    BACMSG msg = { 0 };
+    BACMSG rx = { 0 };
+    MSG_DATA *msg_data;
+    int sent;
+    int i;
+
+    reset_routes();
+    memset(ports, 0, sizeof(ports));
+
+    box_a = create_msgbox();
+    box_b = create_msgbox();
+    box_c = create_msgbox();
+    zassert_true(box_a != INVALID_MSGBOX_ID, NULL);
+    zassert_true(box_b != INVALID_MSGBOX_ID, NULL);
+    zassert_true(box_c != INVALID_MSGBOX_ID, NULL);
+
+    Test_Port.state = RUNNING;
+    Test_Port.port_id = box_a;
+    Test_Port.next = &ports[0];
+    for (i = 0; i < 255; i++) {
+        ports[i].state = RUNNING;
+        if ((i % 2) == 0) {
+            ports[i].port_id = box_b;
+        } else {
+            ports[i].port_id = box_c;
+        }
+        ports[i].route_info.net = (uint16_t)(i + 2);
+        if ((i + 1) < 255) {
+            ports[i].next = &ports[i + 1];
+        } else {
+            ports[i].next = NULL;
+        }
+    }
+    port_count = 256;
+
+    msg_data = alloc_test_msg_data(8);
+    msg.type = DATA;
+    msg.origin = box_a;
+    msg.data = msg_data;
+    sent = send_to_ports(box_a, &msg, msg_data, true);
+    zassert_equal(
+        sent, 255, "all 255 eligible ports must receive the broadcast");
+    zassert_equal(msg_data->ref_count, 255U, NULL);
+    zassert_is_null(recv_from_msgbox(box_a, &rx, IPC_NOWAIT), NULL);
+
+    for (i = 0; i < 128; i++) {
+        zassert_not_null(recv_from_msgbox(box_b, &rx, IPC_NOWAIT), NULL);
+        zassert_equal(rx.data, msg_data, NULL);
+        check_data((MSG_DATA *)rx.data);
+    }
+    for (i = 0; i < 127; i++) {
+        zassert_not_null(recv_from_msgbox(box_c, &rx, IPC_NOWAIT), NULL);
+        zassert_equal(rx.data, msg_data, NULL);
+        check_data((MSG_DATA *)rx.data);
+    }
+    zassert_is_null(recv_from_msgbox(box_b, &rx, IPC_NOWAIT), NULL);
+    zassert_is_null(recv_from_msgbox(box_c, &rx, IPC_NOWAIT), NULL);
+
+    del_msgbox(box_a);
+    del_msgbox(box_b);
+    del_msgbox(box_c);
+    Test_Port.next = NULL;
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(router_tests, NULL, NULL, NULL, NULL, NULL);
 #else
 void test_main(void)
@@ -1002,7 +1076,8 @@ void test_main(void)
         ztest_unit_test(test_Send_Failure_Keeps_Caller_Data),
         ztest_unit_test(test_Is_Network_Msg),
         ztest_unit_test(test_Broadcast_No_Eligible_Ports),
-        ztest_unit_test(test_Send_Network_Message_No_Active_Ports));
+        ztest_unit_test(test_Send_Network_Message_No_Active_Ports),
+        ztest_unit_test(test_Broadcast_Many_Ports));
 
     ztest_run_test_suite(router_tests);
 }
