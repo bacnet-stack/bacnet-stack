@@ -45,7 +45,7 @@ typedef struct _msg_data {
     BACNET_ADDRESS src;
     uint8_t *pdu;
     uint16_t pdu_len;
-    uint8_t ref_count;
+    uint32_t ref_count;
 } MSG_DATA;
 
 MSGBOX_ID create_msgbox(void);

@@ -655,6 +655,69 @@ int create_network_message(
 }
 
 /**
+ * @brief Queue a message to every active port except @p exclude_port.
+ *
+ * Holds a temporary reference on @p data while queueing so port threads
+ * cannot free @p data before the loop completes, and releases any reference
+ * whose enqueue fails.
+ *
+ * @param exclude_port - port message box to skip, or INVALID_MSGBOX_ID
+ *  to send to all active ports
+ * @param msg - message envelope whose @c data points to @p data
+ * @param data - message payload whose @c ref_count is managed here
+ * @param free_if_unsent - when true and no port receives the message,
+ *  release @p data with free_data(); when false, leave @p data owned
+ *  by the caller
+ * @return number of ports the message was queued to
+ */
+int send_to_ports(
+    MSGBOX_ID exclude_port, BACMSG *msg, MSG_DATA *data, bool free_if_unsent)
+{
+    ROUTER_PORT *port;
+    int sent = 0;
+
+    if (!msg || !data) {
+        return 0;
+    }
+
+    /* Hold one reference for this loop so consumers cannot free data early */
+    data->ref_count = 1;
+    for (port = head; port != NULL; port = port->next) {
+        if (port->state == FINISHED) {
+            continue;
+        }
+        if ((exclude_port != INVALID_MSGBOX_ID) &&
+            (port->port_id == exclude_port)) {
+            continue;
+        }
+        pthread_mutex_lock(&msg_lock);
+        if (data->ref_count == UINT32_MAX) {
+            pthread_mutex_unlock(&msg_lock);
+            break;
+        }
+        data->ref_count++;
+        pthread_mutex_unlock(&msg_lock);
+        if (!send_to_msgbox(port->port_id, msg)) {
+            check_data(data);
+        } else {
+            sent++;
+        }
+    }
+
+    if (sent == 0) {
+        data->ref_count = 0;
+        if (free_if_unsent) {
+            free_data(data);
+        }
+    } else {
+        /* Release the loop's temporary reference */
+        check_data(data);
+    }
+
+    return sent;
+}
+
+/**
  * @brief Build a network message and queue it to every active port.
  * @return positive length of the queued PDU, or -1 when it was not sent.
  *  On failure the caller still owns @p data when it supplied that pointer.
@@ -666,8 +729,7 @@ int send_network_message(
     uint8_t **buff,
     void *val)
 {
-    BACMSG msg;
-    ROUTER_PORT *port = head;
+    BACMSG msg = { 0 };
     int buff_len;
     bool allocated_data = false;
 
@@ -675,6 +737,9 @@ int send_network_message(
         return -1;
     }
     *buff = NULL;
+    if (!head) {
+        return -1;
+    }
     if (!data) {
         data = (MSG_DATA *)malloc(sizeof(MSG_DATA));
         if (!data) {
@@ -701,14 +766,15 @@ int send_network_message(
     msg.type = DATA;
     msg.data = data;
 
-    data->ref_count = port_count;
-    while (port != NULL) {
-        if (port->state == FINISHED) {
-            port = port->next;
-            continue;
+    if (send_to_ports(INVALID_MSGBOX_ID, &msg, data, false) == 0) {
+        free(*buff);
+        *buff = NULL;
+        data->pdu = NULL;
+        data->pdu_len = 0;
+        if (allocated_data) {
+            free(data);
         }
-        send_to_msgbox(port->port_id, &msg);
-        port = port->next;
+        return -1;
     }
 
     return buff_len;
