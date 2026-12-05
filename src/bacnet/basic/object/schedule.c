@@ -2336,6 +2336,12 @@ bool Schedule_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data)
                 wp_data->application_data, wp_data->application_data_len);
             if (wp_data->error_code == ERROR_CODE_SUCCESS) {
                 status = true;
+            } else if (wp_data->error_code == ERROR_CODE_VALUE_OUT_OF_RANGE) {
+                /* 135-2024 12.24.8: a calendarReference that does not name
+                   a Calendar object is outside the range defined for this
+                   property, as is an event priority outside 1..16.
+                   Device_Write_Property_Object presets the class to OBJECT. */
+                wp_data->error_class = ERROR_CLASS_PROPERTY;
             }
             break;
 #endif

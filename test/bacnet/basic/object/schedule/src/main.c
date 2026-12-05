@@ -727,6 +727,79 @@ static void testScheduleExceptionScheduleCalendarReferenceType(void)
 }
 
 /**
+ * @brief Test that WriteProperty of an Exception_Schedule calendar
+ *  reference that names a non-Calendar object returns error class
+ *  PROPERTY and code VALUE_OUT_OF_RANGE, and leaves the stored entry
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(schedule_tests, testScheduleExceptionScheduleCalendarReferenceWrite)
+#else
+static void testScheduleExceptionScheduleCalendarReferenceWrite(void)
+#endif
+{
+#if BACNET_EXCEPTION_SCHEDULE_SIZE
+    uint32_t object_instance;
+    BACNET_DAILY_SCHEDULE_ENTRY test_entry = { 0 };
+    BACNET_SPECIAL_EVENT_ENTRY good = { 0 };
+    BACNET_SPECIAL_EVENT_ENTRY bad = { 0 };
+    BACNET_SPECIAL_EVENT_ENTRY test_event = { 0 };
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    size_t test_count = 0;
+    bool status;
+
+    object_instance = Schedule_Create(BACNET_MAX_INSTANCE);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    good.periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE;
+    good.period.calendarReference.type = OBJECT_CALENDAR;
+    good.period.calendarReference.instance = 5;
+    good.priority = 3;
+    good.timeValues = NULL;
+    bad = good;
+    bad.period.calendarReference.type = OBJECT_CHARACTERSTRING_VALUE;
+    bad.period.calendarReference.instance = 9;
+
+    wp_data.object_type = OBJECT_SCHEDULE;
+    wp_data.object_instance = object_instance;
+    wp_data.object_property = PROP_EXCEPTION_SCHEDULE;
+    wp_data.array_index = 0;
+    wp_data.application_data_len =
+        encode_application_unsigned(wp_data.application_data, 1);
+    zassert_true(wp_data.application_data_len > 0, NULL);
+    status = Schedule_Write_Property(&wp_data);
+    zassert_true(status, NULL);
+    zassert_equal(Schedule_Exception_Schedule_Count(object_instance), 1, NULL);
+
+    wp_data.array_index = 1;
+    wp_data.application_data_len =
+        bacnet_special_event_entry_encode(wp_data.application_data, &good);
+    zassert_true(wp_data.application_data_len > 0, NULL);
+    status = Schedule_Write_Property(&wp_data);
+    zassert_true(status, NULL);
+
+    /* Device_Write_Property_Object presets the class to OBJECT */
+    wp_data.error_class = ERROR_CLASS_OBJECT;
+    wp_data.error_code = ERROR_CODE_SUCCESS;
+    wp_data.application_data_len =
+        bacnet_special_event_entry_encode(wp_data.application_data, &bad);
+    zassert_true(wp_data.application_data_len > 0, NULL);
+    status = Schedule_Write_Property(&wp_data);
+    zassert_false(status, NULL);
+    zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+    status = Schedule_Exception_Schedule(
+        object_instance, 0, &test_event, &test_entry, 1, &test_count);
+    zassert_true(status, NULL);
+    zassert_true(bacnet_special_event_entry_same(&good, &test_event), NULL);
+    zassert_equal(
+        test_event.period.calendarReference.type, OBJECT_CALENDAR, NULL);
+    zassert_equal(test_event.period.calendarReference.instance, 5, NULL);
+
+    status = Schedule_Delete(object_instance);
+    zassert_true(status, NULL);
+#endif
+}
+
+/**
  * @brief Test that Schedule_Timer() skips recalculation when the local
  *  clock cannot be read, even if stale valid date/time values are left in
  *  the outputs.
@@ -1453,6 +1526,7 @@ void test_main(void)
         schedule_tests, ztest_unit_test(testSchedule),
         ztest_unit_test(testScheduleCalendarPresentValueUpdate),
         ztest_unit_test(testScheduleExceptionScheduleCalendarReferenceType),
+        ztest_unit_test(testScheduleExceptionScheduleCalendarReferenceWrite),
         ztest_unit_test(testScheduleTimerSkipsWhenClockReadFails),
         ztest_unit_test(testScheduleTimerEffectivePeriod),
         ztest_unit_test(testScheduleWriteMembersOnValueChange),

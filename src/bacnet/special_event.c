@@ -451,9 +451,11 @@ int bacnet_special_event_entry_decode(
             return BACNET_STATUS_ERROR;
         }
         if (object_type != OBJECT_CALENDAR) {
-            /* only a Calendar object can be referenced
-               (INVALID_DATA_ENCODING) */
-            return BACNET_STATUS_ERROR;
+            /* 135-2024 12.24.8: calendarReference shall name a Calendar
+               object. The identifier is well formed, and the object type
+               is outside the range defined for this property
+               (VALUE_OUT_OF_RANGE). */
+            return BACNET_STATUS_ERANGE;
         }
         if (value) {
             value->periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE;

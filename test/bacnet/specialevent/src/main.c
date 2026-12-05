@@ -556,7 +556,8 @@ static void test_BACnetSpecialEventEntry(void)
     zassert_equal(
         bacnet_special_event_entry_decode(apdu, len, &out, NULL, NULL), 0,
         NULL);
-    /* a calendar reference must name a Calendar object */
+    /* a calendar reference must name a Calendar object. The identifier
+       is well formed, so the object type is out of range. */
     other = in;
     other.periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE;
     other.period.calendarReference.type = OBJECT_CHARACTERSTRING_VALUE;
@@ -565,8 +566,14 @@ static void test_BACnetSpecialEventEntry(void)
     memset(&out, 0, sizeof(out));
     zassert_equal(
         bacnet_special_event_entry_decode(apdu, len, &out, NULL, NULL),
-        BACNET_STATUS_ERROR, NULL);
+        BACNET_STATUS_ERANGE, NULL);
     zassert_equal(out.periodTag, 0, NULL);
+    /* context decode passes the range error through */
+    len = bacnet_special_event_entry_context_encode(apdu, tag_number, &other);
+    zassert_equal(
+        bacnet_special_event_entry_context_decode(
+            apdu, len, tag_number, &out, NULL, NULL),
+        BACNET_STATUS_ERANGE, NULL);
     len = bacnet_special_event_entry_encode(apdu, &in);
     /* priority out of range */
     in.priority = 0;
