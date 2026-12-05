@@ -67,7 +67,7 @@ static const BACNET_APPLICATION_TAG tag_list[] = {
     /* BACnetFDTEntry */
     BACNET_APPLICATION_TAG_FDT_ENTRY,
     /* BACnetActionCommand */
-    BACNET_APPLICATION_TAG_ACTION_COMMAND,
+    BACNET_APPLICATION_TAG_ACTION_LIST_ENTRY,
     /* BACnetScale */
     BACNET_APPLICATION_TAG_SCALE,
     /* BACnetShedLevel */

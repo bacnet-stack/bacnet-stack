@@ -28,6 +28,12 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the encoding of the Command object Action property. Each array
+  element is now a BACnetActionList with the [0] opening and closing tags.
+  Before, each element was a flat sequence of BACnetActionCommand. The
+  Command object on this branch stores one command in each array slot.
+  WriteProperty of the Action property stays denied. (#1629)
+
 * Fixed Protocol_Object_Types_Supported to set the bit of a standard object
   type that has a CreateObject function, even when it has no instances. The
   fix applies to both Device implementations, the client Device, and the

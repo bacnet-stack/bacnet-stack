@@ -1675,8 +1675,8 @@ typedef enum {
     BACNET_APPLICATION_TAG_BDT_ENTRY,
     /* BACnetFDTEntry */
     BACNET_APPLICATION_TAG_FDT_ENTRY,
-    /* BACnetActionCommand */
-    BACNET_APPLICATION_TAG_ACTION_COMMAND,
+    /* BACnetActionList entry: one BACnetActionCommand */
+    BACNET_APPLICATION_TAG_ACTION_LIST_ENTRY,
     /* BACnetScale */
     BACNET_APPLICATION_TAG_SCALE,
     /* BACnetShedLevel */
@@ -1696,6 +1696,10 @@ typedef enum {
     /* ABSTRACT-SYNTAX - constructed value */
     BACNET_APPLICATION_TAG_ABSTRACT_SYNTAX
 } BACNET_APPLICATION_TAG;
+
+/* 1.4 name for the same tag. The value is a BACnetActionList entry. */
+#define BACNET_APPLICATION_TAG_ACTION_COMMAND \
+    BACNET_APPLICATION_TAG_ACTION_LIST_ENTRY
 
 /* note: these are not the real values, */
 /* but are shifted left for easy encoding */

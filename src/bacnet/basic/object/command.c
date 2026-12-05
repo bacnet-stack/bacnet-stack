@@ -362,10 +362,15 @@ static int Command_Action_List_Encode(
 {
     int apdu_len = BACNET_STATUS_ERROR;
     COMMAND_DESCR *pObject;
+    BACNET_ACTION_LIST_ENTRY entry = { 0 };
 
     pObject = Object_Data(object_instance);
     if (pObject && (index < MAX_COMMAND_ACTIONS)) {
-        apdu_len = bacnet_action_command_encode(apdu, &pObject->Action[index]);
+        /* One command is one BACnetActionList element. Has_Previous and
+         * Has_Next stay false, so the encoder writes the opening and
+         * closing context tag [0] around that command. */
+        entry.Command = pObject->Action[index];
+        apdu_len = bacnet_action_list_entry_encode(apdu, &entry);
     }
 
     return apdu_len;
