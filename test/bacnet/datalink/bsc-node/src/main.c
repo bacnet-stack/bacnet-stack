@@ -4020,6 +4020,155 @@ static void test_node_address_resolution_ack_no_switch(void)
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(node_test_10, test_node_failed_request_null_vmac_uuid)
+#else
+static void test_node_failed_request_null_vmac_uuid(void)
+#endif
+{
+    BACNET_SC_UUID node_uuid;
+    BACNET_SC_VMAC_ADDRESS node_vmac;
+    BACNET_SC_UUID peer_uuid;
+    BACNET_SC_VMAC_ADDRESS peer_vmac;
+    uint8_t zero_vmac[BVLC_SC_VMAC_SIZE];
+    uint8_t zero_uuid[BVLC_SC_UUID_SIZE];
+    BACNET_HOST_N_PORT_DATA peer;
+    BACNET_HOST_N_PORT_DATA peer_partial;
+    BSC_NODE_CONF conf;
+    BSC_NODE *node = NULL;
+    BSC_SC_RET ret;
+    BACNET_SC_FAILED_CONNECTION_REQUEST *failed = NULL;
+    size_t cnt = 0;
+    size_t i;
+    bool found_both_null = false;
+    bool found_partial = false;
+
+    memset(&node_uuid, 0x1, sizeof(node_uuid));
+    memset(&node_vmac, 0x2, sizeof(node_vmac));
+    memset(&peer_uuid, 0x3, sizeof(peer_uuid));
+    memset(&peer_vmac, 0x4, sizeof(peer_vmac));
+    memset(zero_vmac, 0, sizeof(zero_vmac));
+    memset(zero_uuid, 0, sizeof(zero_uuid));
+    memset(&conf, 0, sizeof(conf));
+
+    conf.ca_cert_chain = ca_cert;
+    conf.ca_cert_chain_size = sizeof(ca_cert);
+    conf.cert_chain = node_cert;
+    conf.cert_chain_size = sizeof(node_cert);
+    conf.key = node_key;
+    conf.key_size = sizeof(node_key);
+    conf.local_uuid = &node_uuid;
+    conf.local_vmac = node_vmac;
+    conf.max_local_bvlc_len = MAX_BVLC_LEN;
+    conf.max_local_npdu_len = MAX_NDPU_LEN;
+    conf.connect_timeout_s = BACNET_TIMEOUT;
+    conf.heartbeat_timeout_s = BACNET_TIMEOUT;
+    conf.disconnect_timeout_s = BACNET_TIMEOUT;
+    conf.reconnnect_timeout_s = BACNET_TIMEOUT;
+    conf.address_resolution_timeout_s = BACNET_TIMEOUT;
+    conf.address_resolution_freshness_timeout_s = BACNET_TIMEOUT;
+    conf.primaryURL = NULL;
+    conf.failoverURL = NULL;
+    conf.hub_server_port = BACNET_NODE_LOCAL_HUB_PORT;
+    conf.direct_server_port = BACNET_NODE_LOCAL_DIRECT_PORT;
+    conf.hub_iface = BSC_NETWORK_IFACE;
+    conf.direct_iface = BSC_NETWORK_IFACE;
+    conf.direct_connect_accept_enable = false;
+    conf.direct_connect_initiate_enable = false;
+    conf.hub_function_enabled = true;
+    conf.direct_connection_accept_uris = NULL;
+    conf.direct_connection_accept_uris_len = 0;
+    conf.event_func = node_event;
+
+    init_node_ev(&node_ev);
+
+    ret = bsc_node_init(&conf, &node);
+    zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+    zassert_not_null(node, NULL);
+
+    ret = bsc_node_start(node);
+    zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+    zassert_equal(
+        wait_node_ev(&node_ev, BSC_NODE_EVENT_STARTED, node), true, NULL);
+
+    /*
+     * Regression test for GHSA-xgh8-vq3f-3jrf:
+     * bsc_process_srv_awaiting_request() passes NULL vmac and NULL uuid when
+     * the first BVLC-SC message on a new connection fails to decode.
+     */
+    memset(&peer, 0, sizeof(peer));
+    peer.type = BACNET_HOST_N_PORT_IP;
+    snprintf(peer.host, sizeof(peer.host), "192.0.2.99");
+    peer.port = 4443;
+
+    bsc_node_store_failed_request_info(
+        node, &peer, NULL, NULL, ERROR_CODE_BVLC_FUNCTION_UNKNOWN,
+        "malformed message");
+
+    /* Also verify partial NULL (only uuid NULL) and NULL error_desc */
+    memset(&peer_partial, 0, sizeof(peer_partial));
+    peer_partial.type = BACNET_HOST_N_PORT_IP;
+    snprintf(peer_partial.host, sizeof(peer_partial.host), "192.0.2.100");
+    peer_partial.port = 4444;
+
+    bsc_node_store_failed_request_info(
+        node, &peer_partial, &peer_vmac, NULL,
+        ERROR_CODE_ABORT_OUT_OF_RESOURCES, NULL);
+
+    /* Defense-in-depth: NULL node pointer should be ignored safely */
+    bsc_node_store_failed_request_info(
+        NULL, &peer, &peer_vmac, &peer_uuid, ERROR_CODE_OTHER, NULL);
+
+    failed = bsc_node_failed_requests_status(node, &cnt);
+    zassert_not_null(failed, NULL);
+    zassert_true(cnt > 0, NULL);
+
+    for (i = 0; i < cnt; i++) {
+        if (memcmp(&failed[i].Peer_Address, &peer, sizeof(peer)) == 0) {
+            found_both_null = true;
+            zassert_equal(
+                memcmp(failed[i].Peer_VMAC, zero_vmac, BVLC_SC_VMAC_SIZE), 0,
+                NULL);
+            zassert_equal(
+                memcmp(
+                    failed[i].Peer_UUID.uuid.uuid128, zero_uuid,
+                    BVLC_SC_UUID_SIZE),
+                0, NULL);
+            zassert_equal(
+                failed[i].Error, ERROR_CODE_BVLC_FUNCTION_UNKNOWN, NULL);
+            zassert_equal(
+                strcmp(failed[i].Error_Details, "malformed message"), 0, NULL);
+        } else if (
+            memcmp(
+                &failed[i].Peer_Address, &peer_partial, sizeof(peer_partial)) ==
+            0) {
+            found_partial = true;
+            zassert_equal(
+                memcmp(
+                    failed[i].Peer_VMAC, peer_vmac.address, BVLC_SC_VMAC_SIZE),
+                0, NULL);
+            zassert_equal(
+                memcmp(
+                    failed[i].Peer_UUID.uuid.uuid128, zero_uuid,
+                    BVLC_SC_UUID_SIZE),
+                0, NULL);
+            zassert_equal(
+                failed[i].Error, ERROR_CODE_ABORT_OUT_OF_RESOURCES, NULL);
+            zassert_equal(failed[i].Error_Details[0], '\0', NULL);
+        }
+    }
+    zassert_true(found_both_null, NULL);
+    zassert_true(found_partial, NULL);
+
+    bsc_node_stop(node);
+    zassert_equal(
+        wait_node_ev(&node_ev, BSC_NODE_EVENT_STOPPED, node), true, NULL);
+
+    ret = bsc_node_deinit(node);
+    zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+    deinit_node_ev(&node_ev);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
 static void *suite_setup(void)
 {
     setbuf(stdout, NULL);
@@ -4059,6 +4208,7 @@ void test_main(void)
     ztest_test_suite(
         node_test_10,
         ztest_unit_test(test_node_address_resolution_ack_no_switch),
+        ztest_unit_test(test_node_failed_request_null_vmac_uuid),
         ztest_unit_test(test_node_switch_connect_accept_vmac),
         ztest_unit_test(test_node_switch_initiator_handshake_vmac));
     ztest_run_test_suite(node_test_1);

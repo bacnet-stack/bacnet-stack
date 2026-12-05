@@ -210,7 +210,8 @@ struct ubasic_data {
         uint16_t object_type,
         uint32_t instance,
         uint32_t property_id,
-        UBASIC_VARIABLE_TYPE value);
+        UBASIC_VARIABLE_TYPE value,
+        uint8_t priority);
     UBASIC_VARIABLE_TYPE(*bacnet_read_property)
     (uint16_t object_type, uint32_t instance, uint32_t property_id);
 #endif
