@@ -53,6 +53,11 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the Linux MS/TP port to define the dlmstp_send_pdu_queue_empty()
+  and dlmstp_send_pdu_queue_full() functions. An application that called
+  them did not link. The functions read the queue under the mutex of
+  dlmstp_send_pdu(). Added a unit test. (#1640)
+
 * Fixed MAX_BACNET_SERVICES_SUPPORTED for protocol revisions 22 and 23.
   (#1636)
 
