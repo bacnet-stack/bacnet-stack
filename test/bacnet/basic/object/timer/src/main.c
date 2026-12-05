@@ -795,6 +795,84 @@ static void test_Timer_Self_Reference_Reentrant_Write(void)
     Timer_Cleanup();
     Timer_Write_Property_Internal_Callback_Set(NULL);
 }
+
+/**
+ * @brief Regression test for acyclic chain of Timer objects writeback depth
+ *  limit and recovery.
+ */
+static void test_Timer_Chain_Reentrant_Write(void)
+{
+    const uint32_t chain_base = 200;
+    const unsigned max_depth = Timer_Write_Members_Depth_Max();
+    const unsigned chain_len = max_depth + 2;
+    unsigned i = 0;
+    bool status = false;
+    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
+    BACNET_TIMER_STATE_CHANGE_VALUE *value = NULL;
+
+    Timer_Init();
+    Timer_Write_Property_Internal_Callback_Set(
+        Reentrant_Write_Property_Internal);
+
+    for (i = 0; i < chain_len; i++) {
+        zassert_equal(Timer_Create(chain_base + i), chain_base + i, NULL);
+        value = Timer_State_Change_Value(
+            chain_base + i, TIMER_TRANSITION_IDLE_TO_RUNNING);
+        zassert_not_null(value, NULL);
+        value->tag = BACNET_APPLICATION_TAG_BOOLEAN;
+        value->type.Boolean = true;
+        value = Timer_State_Change_Value(
+            chain_base + i, TIMER_TRANSITION_RUNNING_TO_RUNNING);
+        zassert_not_null(value, NULL);
+        value->tag = BACNET_APPLICATION_TAG_BOOLEAN;
+        value->type.Boolean = true;
+        if ((i + 1) < chain_len) {
+            member.deviceIdentifier.type = OBJECT_DEVICE;
+            member.deviceIdentifier.instance = 0;
+            member.objectIdentifier.type = OBJECT_TIMER;
+            member.objectIdentifier.instance = chain_base + i + 1;
+            member.propertyIdentifier = PROP_TIMER_RUNNING;
+            member.arrayIndex = BACNET_ARRAY_ALL;
+            status = Timer_Reference_List_Member_Element_Set(
+                chain_base + i, 0, &member);
+            zassert_true(status, NULL);
+        }
+    }
+
+    /* Starting T0 propagates at most max_depth member writes;
+       T(max_depth) stops before T(max_depth + 1). */
+    Reentrant_Write_Count = 0;
+    status = Timer_Running_Set(chain_base, true);
+    zassert_true(status, NULL);
+    zassert_equal(Reentrant_Write_Count, max_depth, NULL);
+    for (i = 0; i <= max_depth; i++) {
+        zassert_equal(Timer_State(chain_base + i), TIMER_STATE_RUNNING, NULL);
+    }
+    zassert_equal(
+        Timer_State(chain_base + max_depth + 1), TIMER_STATE_IDLE, NULL);
+
+    /* A subsequent outer write on T(max_depth) must propagate to
+       T(max_depth + 1) when max_depth > 0, confirming that the nesting depth
+       counter and per-object guards were unwound. */
+    Reentrant_Write_Count = 0;
+    status = Timer_Running_Set(chain_base + max_depth, true);
+    zassert_true(status, NULL);
+    if (max_depth > 0) {
+        zassert_equal(Reentrant_Write_Count, 1, NULL);
+        zassert_equal(
+            Timer_State(chain_base + max_depth + 1), TIMER_STATE_RUNNING, NULL);
+    } else {
+        zassert_equal(Reentrant_Write_Count, 0, NULL);
+        zassert_equal(
+            Timer_State(chain_base + max_depth + 1), TIMER_STATE_IDLE, NULL);
+    }
+
+    Timer_Write_Property_Internal_Callback_Set(NULL);
+    for (i = 0; i < chain_len; i++) {
+        zassert_true(Timer_Delete(chain_base + i), NULL);
+    }
+    Timer_Cleanup();
+}
 /**
  * @}
  */
@@ -804,7 +882,8 @@ void test_main(void)
     ztest_test_suite(
         timer_tests, ztest_unit_test(test_Timer_Read_Write),
         ztest_unit_test(test_Timer_Operation),
-        ztest_unit_test(test_Timer_Self_Reference_Reentrant_Write));
+        ztest_unit_test(test_Timer_Self_Reference_Reentrant_Write),
+        ztest_unit_test(test_Timer_Chain_Reentrant_Write));
 
     ztest_run_test_suite(timer_tests);
 }

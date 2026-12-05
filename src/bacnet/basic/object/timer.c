@@ -34,11 +34,18 @@
 #define BACNET_TIMER_MANIPULATED_PROPERTIES_MAX 8
 #endif
 
+/* maximum nesting depth for chained Timer_Write_Members() calls */
+#ifndef BACNET_TIMER_WRITE_MEMBERS_DEPTH_MAX
+#define BACNET_TIMER_WRITE_MEMBERS_DEPTH_MAX 4
+#endif
+
 /* Key List for storing the object data sorted by instance number  */
 static OS_Keylist Object_List = NULL;
 /* common object type */
 static const BACNET_OBJECT_TYPE Object_Type = OBJECT_TIMER;
 static write_property_function Write_Property_Internal_Callback;
+/* Current nesting depth for Timer_Write_Members() */
+static unsigned Write_Members_Depth;
 
 struct object_data {
     uint32_t Present_Value;
@@ -504,10 +511,12 @@ static bool Timer_Write_Members(
     const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *pMember = NULL;
 
     if (pObject && value) {
-        if (pObject->Writeback_Active) {
+        if (pObject->Writeback_Active ||
+            (Write_Members_Depth >= BACNET_TIMER_WRITE_MEMBERS_DEPTH_MAX)) {
             /* Prevent recursive writeback */
             return false;
         }
+        Write_Members_Depth++;
         pObject->Writeback_Active = true;
         for (i = 0; i < BACNET_TIMER_MANIPULATED_PROPERTIES_MAX; i++) {
             pMember = &pObject->Manipulated_Properties[i];
@@ -536,6 +545,7 @@ static bool Timer_Write_Members(
             }
         }
         pObject->Writeback_Active = false;
+        Write_Members_Depth--;
     }
 
     return status;
@@ -2106,6 +2116,15 @@ void Timer_Context_Set(uint32_t object_instance, void *context)
     if (pObject) {
         pObject->Context = context;
     }
+}
+
+/**
+ * @brief Get the maximum nesting depth for chained Timer member writes
+ * @return maximum nesting depth
+ */
+unsigned Timer_Write_Members_Depth_Max(void)
+{
+    return BACNET_TIMER_WRITE_MEMBERS_DEPTH_MAX;
 }
 
 /**
