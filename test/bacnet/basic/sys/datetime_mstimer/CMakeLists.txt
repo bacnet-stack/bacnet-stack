@@ -39,16 +39,10 @@ add_executable(${PROJECT_NAME}
     ${SRC_DIR}/bacnet/bacreal.c
     ${SRC_DIR}/bacnet/bacstr.c
     ${SRC_DIR}/bacnet/basic/sys/bigend.c
-<<<<<<< HEAD:test/bacnet/basic/sys/datetime_mstimer/CMakeLists.txt
     ${SRC_DIR}/bacnet/basic/sys/days.c
     ${SRC_DIR}/bacnet/basic/sys/dst.c
     ${SRC_DIR}/bacnet/basic/sys/mstimer.c
     ${SRC_DIR}/bacnet/datetime.c
-=======
-    ${SRC_DIR}/bacnet/basic/sys/debug.c
-    ${SRC_DIR}/bacnet/indtext.c
-    ${SRC_DIR}/bacnet/npdu.c
->>>>>>> bd93798cb (bacnet: basic: npdu: send what-is-network-number to local network only (#1637)):test/bacnet/basic/npdu/h_npdu/CMakeLists.txt
     # Test and test library files
     ./src/main.c
     ${ZTST_DIR}/ztest_mock.c
