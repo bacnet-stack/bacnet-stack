@@ -13,10 +13,49 @@ The git repositories are hosted at the following sites:
 * <https://bacnet.sourceforge.net/>
 * <https://github.com/bacnet-stack/bacnet-stack/>
 
-## [unreleased] - 2026-12-03
+## [unreleased] - 2026-12-04
 
 ### Security
 
+* Secured filename_path_valid() with a cross-platform allowed directory list
+  and stricter lexical path checks that reject leading backslashes,
+  single-dot segments, trailing separators, mixed consecutive separators, and
+  control characters. File object Description writes now validate paths with
+  filename_path_valid() and return VALUE_OUT_OF_RANGE for disallowed paths.
+  Configured bacserv to restrict File object paths to the files directory by
+  default (configurable via BACNET_FILE_ALLOWED_DIRS), store the default
+  backup file at files/backup_1.bin, and create /opt/bacnet/files in the
+  Dockerfile. Added unit tests. (#1676)
+* Secured Device_Write_Property() in device.c and bacnet_device.c to limit
+  nested property writes across Channel, Timer, and mixed object chains.
+  Added BACNET_WRITE_PROPERTY_NESTING_MAX with a default of 5.
+  Device_Write_Property() returns the error OBJECT, BUSY when the nesting
+  depth reaches the limit. Replaced the per-object depth limits in Channel
+  and Timer. Added a unit test. (#1679)
+* Secured the BACnet router application (apps/router) to fix MSG_DATA
+  reference counting and free unsent broadcast and network messages. Added
+  send_to_ports() in network_layer.c to track queued recipients, release
+  references on failed sends, and free messages when no port receives them.
+  Guarded free_data() against NULL input and freed failed single-target
+  sends in main(). Added unit tests. (#1673)
+* Secured the BACnet/IPv6 VMAC table to limit entries to VMAC_TABLE_SIZE_MAX
+  (default 512) with least-recently-used eviction and TTL ageing via
+  VMAC_Maintenance_Timer() in bvlc6_maintenance_timer(). Updated
+  bbmd6_add_vmac() to look up known neighbors by key before scanning by data.
+  Rejected Forwarded-NPDU messages from hosts other than Remote_BBMD when
+  registered as a foreign device, and from hosts not in the BDT when
+  BBMD6_ENABLED is active. Added unit tests. (#1677)
+* Secured bsc_node_add_failed_request_info() in bsc-node.c to guard NULL
+  peer, VMAC, and UUID pointers and zero-fill absent fields, preventing a
+  NULL pointer dereference when the first BVLC-SC message on a new connection
+  fails to decode. Added a NULL node check in
+  bsc_node_store_failed_request_info() and a unit test. (#1675)
+* Secured bacfile_ramfs_write_record_data() in bramfs.c to remove an extra
+  byte from the buffer size calculation when replacing an existing record.
+  The extra byte left uninitialized realloc() memory at the end of the file,
+  grew the file size without limit, corrupted the record count, and exposed
+  uninitialized heap memory to AtomicReadFile requests. Added a unit test.
+  (#1672)
 * Secured bvlc_bbmd_enabled_handler() in h_bbmd.c to check that a
   Distribute-Broadcast-To-Network sender is an active Foreign Device Table
   entry. The handler returns BVLC_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK
@@ -27,12 +66,6 @@ The git repositories are hosted at the following sites:
   local BBMD address. The bvlc_bbmd_enabled_handler() function delivers valid
   unconfirmed Distribute-Broadcast-To-Network NPDUs to the local application.
   Added unit tests. (#1669)
-* Secured the Channel object to limit the nesting depth of chained member
-  writes. Added CHANNEL_WRITE_MEMBERS_DEPTH_MAX with a default of 4.
-  Channel_Write_Members(), Channel_Present_Value_Set(), and
-  Channel_Present_Value_Write() reject writes when the depth reaches the
-  limit. The object returns the error OBJECT, BUSY. Added a unit test.
-  (#1670)
 * Secured the BACnet/SC node switch to verify the peer VMAC in
   Connect-Accept when bsc_node_switch_connect() requests an explicit
   destination VMAC. The node switch disconnects the socket and drops
@@ -130,6 +163,16 @@ The git repositories are hosted at the following sites:
 
 ### Added
 
+* Added BACNET_APPLICATION_TAG_VMAC_ENTRY (BACAPP_VMAC_ENTRY) support to
+  bacapp to decode the Virtual_MAC_Address_Table property as
+  BACnetVMACEntry. Added bacnet_vmac_entry_same() and
+  bacnet_vmac_entry_to_ascii() to compare and format entries as
+  "{VMAC,native}" in hexadecimal, and added a unit test. (#1654)
+* Added an optional fifth priority parameter to the uBASIC bac_write
+  statement and the bacnet_write_property callback, defaulting to
+  BACNET_MAX_PRIORITY (16) and clamping out-of-range values to
+  BACNET_NO_PRIORITY (0). Updated the stm32f4xx uBASIC port, README, and
+  unit tests. (#1678)
 * Added the BACNET_WRITE_PROPERTY_NOTIFICATION callback type to the Device
   object API. Added BACnet_Write_Property_Notification_Set() to register or
   clear the callback. Added BACnet_Write_Property_Notification() to call the
@@ -209,6 +252,17 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed BVLC-SC header option validation in bvlc-sc.c and bsc-socket.c to
+  accept and skip unsupported received header options by their Header Length
+  instead of rejecting every option except Secure Path and Proprietary with
+  HEADER_ENCODING_ERROR. Added the 135-2024 BVLC-SC option types (Hello,
+  Identity, Hint, Token) to BVLC_SC_OPTION_TYPE and added a unit test.
+  (#1655)
+* Fixed the Linux MS/TP datalink in ports/linux/dlmstp.c to use the process
+  RLIMIT_RTPRIO limit when it is set below 99 instead of always requesting
+  SCHED_FIFO priority 99. Added dlmstp_thread_priority() so unprivileged
+  processes with a lower realtime priority limit still receive realtime
+  scheduling. (#1671)
 * Fixed the Linux and BSD receive functions for BACnet/IP, BACnet/IPv6,
   Ethernet, ARCNET, and RS-485 to use poll() instead of select(). Applied
   the same change to apps/router/ipmodule.c and
