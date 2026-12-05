@@ -28,6 +28,12 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed Protocol_Object_Types_Supported to set a bit only for an object type
+  that is less than MAX_ASHRAE_OBJECT_TYPE. A proprietary object type no
+  longer sets the bit of a standard type. The fix applies to the Device
+  objects, the piface application, and the at91sam7s, bdk-atxx4-mstp,
+  stm32f10x, stm32f4xx, and xplained ports. Added unit tests. (#1618)
+
 * Fixed bacnet_basic_task() to keep the elapsed time of the object timer.
   The task calls Device_Timer() once for each interval that passed and keeps
   the partial interval. Limited the interval to 1 through UINT16_MAX
