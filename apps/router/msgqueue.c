@@ -62,14 +62,14 @@ void del_msgbox(MSGBOX_ID msgboxid)
 
 void free_data(MSG_DATA *data)
 {
+    if (!data) {
+        return;
+    }
     if (data->pdu) {
         free(data->pdu);
         data->pdu = NULL;
     }
-    if (data) {
-        free(data);
-        data = NULL;
-    }
+    free(data);
 }
 
 void check_data(MSG_DATA *data)
