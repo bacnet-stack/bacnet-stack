@@ -47,6 +47,7 @@ RUN set -euxo pipefail; \
 FROM ubuntu:focal AS bacnet
 WORKDIR /opt/bacnet
 COPY --from=builder /build/bin/* /opt/bacnet/bin/
+RUN mkdir -p /opt/bacnet/files
 EXPOSE 47808/udp
 ENTRYPOINT ["/opt/bacnet/bin/bacserv"]
 CMD ["1234", "test_server"]

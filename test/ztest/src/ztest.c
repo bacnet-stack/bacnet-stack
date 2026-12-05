@@ -223,6 +223,15 @@ static jmp_buf stack_fail;
 
 void ztest_test_fail(void)
 {
+#if !defined(_WIN32)
+	sigset_t set;
+
+	/* longjmp from the SIGABRT handler does not restore the signal mask.
+	   Unblock SIGABRT so a later assertion can fail the test. */
+	sigemptyset(&set);
+	sigaddset(&set, SIGABRT);
+	sigprocmask(SIG_UNBLOCK, &set, NULL);
+#endif
 	raise(SIGABRT);
 }
 
@@ -259,8 +268,20 @@ static void handle_signal(int sig)
 
 static void init_testing(void)
 {
+#if !defined(_WIN32)
+	struct sigaction action;
+
+	memset(&action, 0, sizeof(action));
+	action.sa_handler = handle_signal;
+	sigemptyset(&action.sa_mask);
+	/* Do not block the signal in its handler. longjmp skips the restore. */
+	action.sa_flags = SA_NODEFER;
+	sigaction(SIGABRT, &action, NULL);
+	sigaction(SIGSEGV, &action, NULL);
+#else
 	signal(SIGABRT, handle_signal);
 	signal(SIGSEGV, handle_signal);
+#endif
 
 	if (setjmp(stack_fail)) {
 		PRINT("Test suite crashed.");
