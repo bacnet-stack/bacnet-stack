@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+BACnet/SC: NULL pointer dereference crashes a hub or node on a malformed first message
+[GHSA-xgh8-vq3f-3jrf](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-xgh8-vq3f-3jrf)
+Patched versions: 1.4.8
+Pull Request: [#1675](https://github.com/bacnet-stack/bacnet-stack/pull/1675).
+
 RAMFS record replace over-allocates by one byte per AtomicWriteFile, exposing uninitialized heap memory and growing the file without bound
 [GHSA-ffxr-qj4m-7v9w](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-ffxr-qj4m-7v9w)
 Patched versions: 1.4.8
