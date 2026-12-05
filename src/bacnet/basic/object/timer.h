@@ -163,8 +163,6 @@ BACNET_STACK_EXPORT
 void Timer_Task(uint32_t object_instance, uint16_t milliseconds);
 
 BACNET_STACK_EXPORT
-unsigned Timer_Write_Members_Depth_Max(void);
-BACNET_STACK_EXPORT
 void Timer_Write_Property_Internal_Callback_Set(write_property_function cb);
 
 BACNET_STACK_EXPORT

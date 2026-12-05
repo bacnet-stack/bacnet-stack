@@ -181,6 +181,13 @@
 #define MAX_ADDRESS_CACHE 255
 #endif
 
+/* Maximum nesting depth of Device_Write_Property() when objects write to
+   other objects, such as a Channel or Timer writing to its members.
+   The first level is the WriteProperty request itself. */
+#if !defined(BACNET_WRITE_PROPERTY_NESTING_MAX)
+#define BACNET_WRITE_PROPERTY_NESTING_MAX 5
+#endif
+
 /* some modules have debugging enabled using PRINT_ENABLED */
 #if !defined(PRINT_ENABLED)
 #define PRINT_ENABLED 0

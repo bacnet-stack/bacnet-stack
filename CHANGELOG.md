@@ -16,6 +16,13 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured Device_Write_Property() in device.c and bacnet_device.c to limit
+  nested property writes across Channel, Timer, and mixed object chains.
+  Added BACNET_WRITE_PROPERTY_NESTING_MAX with a default of 5.
+  Device_Write_Property() returns the error OBJECT, BUSY when the nesting
+  depth reaches the limit. Replaced the per-object depth limits in Channel
+  and Timer. (#1679)
+
 * Secured the BACnet router application (apps/router) to fix MSG_DATA
   reference counting and free unsent broadcast and network messages. Added
   send_to_ports() in network_layer.c to track queued recipients, release

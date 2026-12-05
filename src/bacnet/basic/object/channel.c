@@ -37,11 +37,6 @@
 #define CHANNEL_MEMBERS_MAX 8
 #endif
 
-/* maximum nesting depth for chained Channel_Write_Members() calls */
-#ifndef CHANNEL_WRITE_MEMBERS_DEPTH_MAX
-#define CHANNEL_WRITE_MEMBERS_DEPTH_MAX 4
-#endif
-
 struct object_data {
     bool Out_Of_Service : 1;
     bool Writeback_Active : 1;
@@ -60,8 +55,6 @@ struct object_data {
 static OS_Keylist Object_List;
 
 static write_property_function Write_Property_Internal_Callback;
-/* Current nesting depth for Channel_Write_Members() */
-static unsigned Write_Members_Depth;
 
 /* These arrays are used by the ReadPropertyMultiple handler
    property-list property (as of protocol-revision 14) */
@@ -706,14 +699,12 @@ static bool Channel_Write_Members(
     if (!value) {
         return false;
     }
-    if (pObject->Writeback_Active ||
-        (Write_Members_Depth >= CHANNEL_WRITE_MEMBERS_DEPTH_MAX)) {
+    if (pObject->Writeback_Active) {
         if (busy) {
             *busy = true;
         }
         return false;
     }
-    Write_Members_Depth++;
     pObject->Writeback_Active = true;
     pObject->Write_Status = BACNET_WRITE_STATUS_IN_PROGRESS;
     debug_printf(
@@ -822,7 +813,6 @@ static bool Channel_Write_Members(
         pObject->Write_Status = BACNET_WRITE_STATUS_SUCCESSFUL;
     }
     pObject->Writeback_Active = false;
-    Write_Members_Depth--;
     if (member_busy) {
         /* a later member must not hide a BUSY error from a previous member */
         status = false;
@@ -853,8 +843,7 @@ bool Channel_Present_Value_Set(
     pObject = Object_Data(object_instance);
     if (pObject) {
         if ((priority > 0) && (priority <= BACNET_MAX_PRIORITY)) {
-            if (!pObject->Writeback_Active &&
-                (Write_Members_Depth < CHANNEL_WRITE_MEMBERS_DEPTH_MAX)) {
+            if (!pObject->Writeback_Active) {
                 bacnet_channel_value_copy(&pObject->Present_Value, value);
                 status = Channel_Write_Members(
                     pObject, object_instance, value, priority, NULL);
@@ -876,8 +865,7 @@ bool Channel_Present_Value_Set(
  * @param value - application value
  * @return true if the write request is accepted, even if a member write
  *  failed (see Write_Status); false with OBJECT/BUSY if a write is already
- *  in progress or maximum nesting depth is exceeded, or with a PROPERTY
- *  error if priority is invalid.
+ *  in progress, or with a PROPERTY error if priority is invalid.
  */
 static bool Channel_Present_Value_Write(
     BACNET_WRITE_PROPERTY_DATA *wp_data, const BACNET_CHANNEL_VALUE *value)
@@ -891,8 +879,7 @@ static bool Channel_Present_Value_Write(
         if ((wp_data->priority > 0) &&
             (wp_data->priority <= BACNET_MAX_PRIORITY)) {
             if (wp_data->priority != 6 /* reserved */) {
-                if (pObject->Writeback_Active ||
-                    (Write_Members_Depth >= CHANNEL_WRITE_MEMBERS_DEPTH_MAX)) {
+                if (pObject->Writeback_Active) {
                     wp_data->error_class = ERROR_CLASS_OBJECT;
                     wp_data->error_code = ERROR_CODE_BUSY;
                     status = false;
