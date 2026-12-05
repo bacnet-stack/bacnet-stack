@@ -16,6 +16,12 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the BACnet router application to limit the size of the network
+  messages that it encodes to the BACnet PDU capacity. The router rejects an
+  oversized send to a datalink. The router limits the number of learned DNET
+  entries, refreshes an existing entry, and expires a stale route. This
+  prevents unbounded memory growth. Added unit tests. (#1649)
+
 * Secured the POSIX and RAM file backends to limit how much a remote device
   can grow a stream File object. The bacfile_posix_file_size_set() and
   bacfile_ramfs_file_size_set() functions accept only a size of zero or the

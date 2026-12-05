@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+apps/router route-table reply overflows a fixed 128-byte heap buffer
+[GHSA-j9h4-9vcx-6hm5](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-j9h4-9vcx-6hm5)
+Patched versions: 1.4.8
+Pull Request: [#1649](https://github.com/bacnet-stack/bacnet-stack/pull/1649).
+
 Unauthenticated File_Size write can synchronously exhaust the server filesystem
 [GHSA-v7gr-pjhv-q2x7](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-v7gr-pjhv-q2x7)
 Patched versions: 1.4.8
