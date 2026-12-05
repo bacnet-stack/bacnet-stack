@@ -28,6 +28,11 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the Database_Revision to increment after a successful Object_Name
+  write of a child object in both Device implementations. A write of the
+  same name or a rejected write leaves the revision unchanged. Added unit
+  tests. (#1612)
+
 * Fixed the required and optional property lists for the conformance tests
   135.1-9.20.1.8 and 135.1-9.20.1.9. Moved Maintenance_Required to the
   optional list of the Life Safety Zone object. Removed Description and
