@@ -28,6 +28,14 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the required and optional property lists for the conformance tests
+  135.1-9.20.1.8 and 135.1-9.20.1.9. Moved Maintenance_Required to the
+  optional list of the Life Safety Zone object. Removed Description and
+  Notification_Class from the optional list of the Notification Class object.
+  Added Current_Command_Priority to the Access Door object. Fixed the Access
+  Door Present_Value, Priority_Array, and unknown-object handling. Added a
+  unit test. (#1605)
+
 ## [1.4.7] - 2026-11-04
 
 ### Security
