@@ -116,6 +116,14 @@ static void test_BACnetSpecialEvent_CalendarRef(void)
         out.timeValues.Time_Values[1].Value.type.Unsigned_Int, NULL);
 
     zassert_equal(in.priority, out.priority, NULL);
+
+    /* a calendar reference must name a Calendar object */
+    in.period.calendarReference.type = OBJECT_DEVICE;
+    len = bacnet_special_event_encode(apdu, &in);
+    memset(&out, 0, sizeof(out));
+    apdu_len = bacnet_special_event_decode(apdu, len, &out);
+    zassert_equal(apdu_len, BACNET_STATUS_ERROR, NULL);
+    zassert_equal(out.periodTag, 0, NULL);
 }
 
 /**

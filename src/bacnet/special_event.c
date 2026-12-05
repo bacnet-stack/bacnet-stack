@@ -35,6 +35,8 @@ int bacnet_special_event_decode(
     int apdu_len = 0;
     BACNET_UNSIGNED_INTEGER priority = 0;
     BACNET_TAG tag = { 0 };
+    BACNET_OBJECT_TYPE object_type = OBJECT_NONE;
+    uint32_t object_instance = 0;
 
     if (!apdu || !value) {
         return BACNET_STATUS_ERROR;
@@ -57,15 +59,20 @@ int bacnet_special_event_decode(
     } else if (
         tag.context &&
         (tag.number == BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE)) {
-        value->periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE;
         len = bacnet_object_id_context_decode(
             &apdu[apdu_len], apdu_size - apdu_len,
-            BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE,
-            &value->period.calendarReference.type,
-            &value->period.calendarReference.instance);
-        if (len < 0) {
+            BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE, &object_type,
+            &object_instance);
+        if (len <= 0) {
             return BACNET_STATUS_ERROR;
         }
+        /* only a Calendar object can be referenced */
+        if (object_type != OBJECT_CALENDAR) {
+            return BACNET_STATUS_ERROR;
+        }
+        value->periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE;
+        value->period.calendarReference.type = object_type;
+        value->period.calendarReference.instance = object_instance;
         apdu_len += len;
     } else {
         return BACNET_STATUS_ERROR;

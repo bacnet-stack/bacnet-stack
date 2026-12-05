@@ -16,6 +16,10 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the special-event decoder to reject a CALENDAR-REFERENCE period
+  that names an object type other than Calendar. This branch does not read
+  that Present_Value into an 8-byte stack buffer. Added a unit test. (#1632)
+
 * Secured the router application (apps/router) against a read past the end
   of a received network layer message. The router checks the length of each
   network layer message and discards a message that is too short or
