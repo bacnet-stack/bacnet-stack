@@ -654,7 +654,7 @@ BSC_WEBSOCKET_RET bws_cli_connect(
     cinfo.port = port;
     cinfo.path = path;
     cinfo.pwsi = &bws_cli_conn[h].ws;
-    cinfo.alpn = "h2;http/1.1";
+    cinfo.alpn = "http/1.1";
     bws_retry.secs_since_valid_ping = 3;
     bws_retry.secs_since_valid_hangup = 10;
     cinfo.retry_and_idle_policy = &bws_retry;
