@@ -35,6 +35,31 @@ extern void bsc_node_test_process_received(
     BVLC_SC_DECODED_MESSAGE *decoded_pdu);
 extern BSC_NODE_SWITCH_HANDLE bsc_node_test_node_switch(BSC_NODE *node);
 
+/* Test-only shims defined at the bottom of bsc-node-switch.c under CONFIG_ZTEST
+ */
+extern int bsc_node_switch_test_slot_count(void);
+extern void bsc_node_switch_test_set_slot_vmac(
+    BSC_NODE_SWITCH_HANDLE h,
+    int index,
+    const BACNET_SC_VMAC_ADDRESS *vmac,
+    bool dest_explicit);
+extern bool bsc_node_switch_test_vmac_acceptable(
+    BSC_NODE_SWITCH_HANDLE h, int index, BACNET_SC_VMAC_ADDRESS *vmac);
+extern bool bsc_node_switch_test_slot_is_explicit(
+    BSC_NODE_SWITCH_HANDLE h, int index, BACNET_SC_VMAC_ADDRESS *out_vmac);
+extern void bsc_node_switch_test_arm_socket(
+    BSC_NODE_SWITCH_HANDLE h,
+    int index,
+    const BACNET_SC_VMAC_ADDRESS *peer_vmac);
+extern void bsc_node_switch_test_socket_event(
+    BSC_NODE_SWITCH_HANDLE h,
+    int index,
+    BSC_SOCKET_EVENT ev,
+    uint8_t *pdu,
+    size_t pdu_len);
+extern const char *bsc_node_switch_test_slot_state(
+    BSC_NODE_SWITCH_HANDLE h, int index, int *socket_state);
+
 unsigned char ca_key[] = {
     0x2d, 0x2d, 0x2d, 0x2d, 0x2d, 0x42, 0x45, 0x47, 0x49, 0x4e, 0x20, 0x52,
     0x53, 0x41, 0x20, 0x50, 0x52, 0x49, 0x56, 0x41, 0x54, 0x45, 0x20, 0x4b,
@@ -3532,6 +3557,302 @@ static void test_node_parse_urls(void)
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(node_test_10, test_node_switch_connect_accept_vmac)
+#else
+static void test_node_switch_connect_accept_vmac(void)
+#endif
+{
+    BACNET_SC_UUID node_uuid;
+    BACNET_SC_VMAC_ADDRESS local_vmac;
+    BACNET_SC_VMAC_ADDRESS requested_vmac;
+    BACNET_SC_VMAC_ADDRESS other_vmac;
+    BACNET_SC_VMAC_ADDRESS slot_vmac;
+    BSC_NODE_SWITCH_HANDLE sh = NULL;
+    BSC_SC_RET ret;
+    char url_buf[128];
+    char *urls[1];
+    int slot_count;
+    int i;
+    bool found = false;
+
+    memset(&node_uuid, 0x01, sizeof(node_uuid));
+    memset(&local_vmac, 0x02, sizeof(local_vmac));
+    memset(&requested_vmac, 0x11, sizeof(requested_vmac));
+    memset(&other_vmac, 0x22, sizeof(other_vmac));
+    memset(&slot_vmac, 0, sizeof(slot_vmac));
+    snprintf(
+        url_buf, sizeof(url_buf), "wss://%s:%d", BACNET_LOCALHOST,
+        BACNET_CLOSED_PORT);
+    urls[0] = url_buf;
+
+    ret = bsc_node_switch_start(
+        ca_cert, sizeof(ca_cert), node_cert, sizeof(node_cert), NODE_KEY,
+        sizeof(NODE_KEY), BACNET_NODE_LOCAL_DIRECT_PORT, NULL, &node_uuid,
+        &local_vmac, MAX_BVLC_LEN, MAX_NDPU_LEN, BACNET_TIMEOUT, BACNET_TIMEOUT,
+        BACNET_TIMEOUT, BACNET_TIMEOUT, BACNET_TIMEOUT, false, true,
+        node_switch_event, NULL, &sh);
+    zassert_equal(ret == BSC_SC_SUCCESS, true, NULL);
+    zassert_not_equal(sh, NULL, NULL);
+
+    /* URL-based slot (dest_explicit == false) accepts any peer VMAC */
+    bsc_node_switch_test_set_slot_vmac(sh, 0, NULL, false);
+    zassert_equal(
+        bsc_node_switch_test_vmac_acceptable(sh, 0, &requested_vmac), true,
+        NULL);
+    zassert_equal(
+        bsc_node_switch_test_vmac_acceptable(sh, 0, &other_vmac), true, NULL);
+
+    /* Explicit-VMAC slot accepts only the matching VMAC */
+    bsc_node_switch_test_set_slot_vmac(sh, 0, &requested_vmac, true);
+    zassert_equal(
+        bsc_node_switch_test_vmac_acceptable(sh, 0, &requested_vmac), true,
+        NULL);
+    zassert_equal(
+        bsc_node_switch_test_vmac_acceptable(sh, 0, &other_vmac), false, NULL);
+
+    /* Clear slot 0 before testing public bsc_node_switch_connect() */
+    bsc_node_switch_test_set_slot_vmac(sh, 0, NULL, false);
+
+    /* Explicit VMAC connect records dest_vmac and rejects mismatched VMACs */
+    ret = bsc_node_switch_connect(sh, &requested_vmac, NULL, 0);
+    zassert_equal(ret == BSC_SC_SUCCESS, true, NULL);
+
+    slot_count = bsc_node_switch_test_slot_count();
+    for (i = 0; i < slot_count; i++) {
+        if (bsc_node_switch_test_slot_is_explicit(sh, i, &slot_vmac) &&
+            (memcmp(
+                 &slot_vmac.address[0], &requested_vmac.address[0],
+                 BVLC_SC_VMAC_SIZE) == 0)) {
+            found = true;
+            zassert_equal(
+                bsc_node_switch_test_vmac_acceptable(sh, i, &requested_vmac),
+                true, NULL);
+            zassert_equal(
+                bsc_node_switch_test_vmac_acceptable(sh, i, &other_vmac), false,
+                NULL);
+            break;
+        }
+    }
+    zassert_equal(found, true, NULL);
+
+    /* Disconnect clears explicit state on the slot */
+    bsc_node_switch_disconnect(sh, &requested_vmac);
+    zassert_equal(
+        bsc_node_switch_test_slot_is_explicit(sh, i, NULL), false, NULL);
+
+    /* URL-based connect leaves dest_explicit false so any VMAC is accepted */
+    ret = bsc_node_switch_connect(sh, NULL, urls, 1);
+    zassert_equal(ret == BSC_SC_SUCCESS, true, NULL);
+    for (i = 0; i < slot_count; i++) {
+        zassert_equal(
+            bsc_node_switch_test_slot_is_explicit(sh, i, NULL), false, NULL);
+    }
+
+    bsc_node_switch_stop(sh);
+    for (i = 0; i < BACNET_TIMEOUT && !bsc_node_switch_stopped(sh); i++) {
+        bsc_wait(1);
+    }
+    zassert_equal(bsc_node_switch_stopped(sh), true, NULL);
+}
+
+static struct {
+    int started;
+    int connected;
+    int disconnected;
+    int received;
+    BACNET_SC_VMAC_ADDRESS last_connected_vmac;
+} ns_events;
+
+static void node_switch_recording_event(
+    BSC_NODE_SWITCH_EVENT ev,
+    BSC_NODE_SWITCH_HANDLE h,
+    void *user_arg,
+    BACNET_SC_VMAC_ADDRESS *dest,
+    uint8_t *pdu,
+    size_t pdu_len,
+    BVLC_SC_DECODED_MESSAGE *decoded_pdu)
+{
+    (void)h;
+    (void)user_arg;
+    (void)pdu;
+    (void)pdu_len;
+    (void)decoded_pdu;
+    switch (ev) {
+        case BSC_NODE_SWITCH_EVENT_STARTED:
+            ns_events.started++;
+            break;
+        case BSC_NODE_SWITCH_EVENT_CONNECTED:
+            ns_events.connected++;
+            if (dest) {
+                ns_events.last_connected_vmac = *dest;
+            }
+            break;
+        case BSC_NODE_SWITCH_EVENT_DISCONNECTED:
+            ns_events.disconnected++;
+            break;
+        case BSC_NODE_SWITCH_EVENT_RECEIVED:
+            ns_events.received++;
+            break;
+        default:
+            break;
+    }
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(node_test_10, test_node_switch_initiator_handshake_vmac)
+#else
+static void test_node_switch_initiator_handshake_vmac(void)
+#endif
+{
+    BACNET_SC_UUID node_uuid;
+    BACNET_SC_VMAC_ADDRESS local_vmac;
+    BACNET_SC_VMAC_ADDRESS requested_vmac;
+    BACNET_SC_VMAC_ADDRESS other_vmac;
+    BACNET_SC_VMAC_ADDRESS slot_vmac;
+    BSC_NODE_SWITCH_HANDLE sh = NULL;
+    BSC_SC_RET ret;
+    uint8_t npdu[] = { 0x01, 0x00 };
+    uint8_t pdu[64];
+    size_t pdu_len;
+    int sock_state = 0;
+    int i;
+
+    memset(&node_uuid, 0x01, sizeof(node_uuid));
+    memset(&local_vmac, 0x02, sizeof(local_vmac));
+    memset(&requested_vmac, 0x11, sizeof(requested_vmac));
+    memset(&other_vmac, 0x22, sizeof(other_vmac));
+    memset(&ns_events, 0, sizeof(ns_events));
+    pdu_len = bvlc_sc_encode_encapsulated_npdu(
+        pdu, sizeof(pdu), 1, NULL, NULL, npdu, sizeof(npdu));
+    zassert_not_equal(pdu_len, 0, NULL);
+
+    ret = bsc_node_switch_start(
+        ca_cert, sizeof(ca_cert), node_cert, sizeof(node_cert), NODE_KEY,
+        sizeof(NODE_KEY), BACNET_NODE_LOCAL_DIRECT_PORT, NULL, &node_uuid,
+        &local_vmac, MAX_BVLC_LEN, MAX_NDPU_LEN, BACNET_TIMEOUT, BACNET_TIMEOUT,
+        BACNET_TIMEOUT, BACNET_TIMEOUT, BACNET_TIMEOUT, false, true,
+        node_switch_recording_event, NULL, &sh);
+    zassert_equal(ret == BSC_SC_SUCCESS, true, NULL);
+    for (i = 0; i < BACNET_TIMEOUT && !bsc_node_switch_started(sh); i++) {
+        bsc_wait(1);
+    }
+    zassert_equal(bsc_node_switch_started(sh), true, NULL);
+
+    /* explicit slot, matching Connect-Accept VMAC: connected, PDUs pass */
+    bsc_node_switch_test_set_slot_vmac(sh, 0, &requested_vmac, true);
+    bsc_node_switch_test_arm_socket(sh, 0, &requested_vmac);
+    bsc_node_switch_test_socket_event(
+        sh, 0, BSC_SOCKET_EVENT_CONNECTED, NULL, 0);
+    zassert_equal(ns_events.connected, 1, NULL);
+    zassert_equal(
+        strcmp(
+            bsc_node_switch_test_slot_state(sh, 0, &sock_state), "CONNECTED"),
+        0, NULL);
+    zassert_equal(sock_state, BSC_SOCK_STATE_CONNECTED, NULL);
+    bsc_node_switch_test_socket_event(
+        sh, 0, BSC_SOCKET_EVENT_RECEIVED, pdu, pdu_len);
+    zassert_equal(ns_events.received, 1, NULL);
+    bsc_node_switch_test_arm_socket(sh, 0, NULL);
+
+    /* explicit slot, mismatched Connect-Accept VMAC: torn down, no events,
+       requested VMAC kept, late PDUs dropped */
+    memset(&ns_events, 0, sizeof(ns_events));
+    bsc_node_switch_test_set_slot_vmac(sh, 0, &requested_vmac, true);
+    bsc_node_switch_test_arm_socket(sh, 0, &other_vmac);
+    bsc_node_switch_test_socket_event(
+        sh, 0, BSC_SOCKET_EVENT_CONNECTED, NULL, 0);
+    zassert_equal(ns_events.connected, 0, NULL);
+    zassert_equal(
+        strcmp(
+            bsc_node_switch_test_slot_state(sh, 0, &sock_state),
+            "WAIT_CONNECTION"),
+        0, NULL);
+    zassert_equal(sock_state, BSC_SOCK_STATE_DISCONNECTING, NULL);
+    bsc_node_switch_test_socket_event(
+        sh, 0, BSC_SOCKET_EVENT_RECEIVED, pdu, pdu_len);
+    zassert_equal(ns_events.received, 0, NULL);
+    bsc_node_switch_test_socket_event(
+        sh, 0, BSC_SOCKET_EVENT_DISCONNECTED, NULL, 0);
+    zassert_equal(ns_events.connected, 0, NULL);
+    zassert_equal(ns_events.disconnected, 0, NULL);
+    zassert_equal(
+        strcmp(bsc_node_switch_test_slot_state(sh, 0, NULL), "DELAYING"), 0,
+        NULL);
+    zassert_equal(
+        bsc_node_switch_test_slot_is_explicit(sh, 0, &slot_vmac), true, NULL);
+    zassert_equal(
+        memcmp(
+            &slot_vmac.address[0], &requested_vmac.address[0],
+            BVLC_SC_VMAC_SIZE),
+        0, NULL);
+    bsc_node_switch_test_arm_socket(sh, 0, NULL);
+
+    /* URL-based slot accepts any VMAC and records the peer VMAC */
+    memset(&ns_events, 0, sizeof(ns_events));
+    bsc_node_switch_test_set_slot_vmac(sh, 0, NULL, false);
+    bsc_node_switch_test_arm_socket(sh, 0, &other_vmac);
+    bsc_node_switch_test_socket_event(
+        sh, 0, BSC_SOCKET_EVENT_CONNECTED, NULL, 0);
+    zassert_equal(ns_events.connected, 1, NULL);
+    zassert_equal(
+        memcmp(
+            &ns_events.last_connected_vmac.address[0], &other_vmac.address[0],
+            BVLC_SC_VMAC_SIZE),
+        0, NULL);
+    bsc_node_switch_test_socket_event(
+        sh, 0, BSC_SOCKET_EVENT_RECEIVED, pdu, pdu_len);
+    zassert_equal(ns_events.received, 1, NULL);
+    bsc_node_switch_test_arm_socket(sh, 0, NULL);
+
+    /* An explicit connect matching an established URL-based slot makes the
+       slot explicit: a reconnect with another VMAC is rejected */
+    memset(&ns_events, 0, sizeof(ns_events));
+    bsc_node_switch_test_set_slot_vmac(sh, 0, NULL, false);
+    bsc_node_switch_test_arm_socket(sh, 0, &requested_vmac);
+    bsc_node_switch_test_socket_event(
+        sh, 0, BSC_SOCKET_EVENT_CONNECTED, NULL, 0);
+    zassert_equal(ns_events.connected, 1, NULL);
+    zassert_equal(
+        bsc_node_switch_test_slot_is_explicit(sh, 0, NULL), false, NULL);
+    ret = bsc_node_switch_connect(sh, &requested_vmac, NULL, 0);
+    zassert_equal(ret == BSC_SC_SUCCESS, true, NULL);
+    zassert_equal(
+        bsc_node_switch_test_slot_is_explicit(sh, 0, &slot_vmac), true, NULL);
+    zassert_equal(
+        memcmp(
+            &slot_vmac.address[0], &requested_vmac.address[0],
+            BVLC_SC_VMAC_SIZE),
+        0, NULL);
+    bsc_node_switch_test_socket_event(
+        sh, 0, BSC_SOCKET_EVENT_DISCONNECTED, NULL, 0);
+    zassert_equal(ns_events.disconnected, 1, NULL);
+    bsc_node_switch_test_arm_socket(sh, 0, &other_vmac);
+    bsc_node_switch_test_socket_event(
+        sh, 0, BSC_SOCKET_EVENT_CONNECTED, NULL, 0);
+    zassert_equal(ns_events.connected, 1, NULL);
+    zassert_equal(
+        strcmp(
+            bsc_node_switch_test_slot_state(sh, 0, &sock_state),
+            "WAIT_CONNECTION"),
+        0, NULL);
+    zassert_equal(sock_state, BSC_SOCK_STATE_DISCONNECTING, NULL);
+    zassert_equal(
+        bsc_node_switch_test_slot_is_explicit(sh, 0, &slot_vmac), true, NULL);
+    zassert_equal(
+        memcmp(
+            &slot_vmac.address[0], &requested_vmac.address[0],
+            BVLC_SC_VMAC_SIZE),
+        0, NULL);
+    bsc_node_switch_test_arm_socket(sh, 0, NULL);
+
+    bsc_node_switch_stop(sh);
+    for (i = 0; i < BACNET_TIMEOUT && !bsc_node_switch_stopped(sh); i++) {
+        bsc_wait(1);
+    }
+    zassert_equal(bsc_node_switch_stopped(sh), true, NULL);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
 ZTEST(node_test_9, test_node_address_resolution_eviction)
 #else
 static void test_node_address_resolution_eviction(void)
@@ -3737,7 +4058,9 @@ void test_main(void)
         node_test_9, ztest_unit_test(test_node_address_resolution_eviction));
     ztest_test_suite(
         node_test_10,
-        ztest_unit_test(test_node_address_resolution_ack_no_switch));
+        ztest_unit_test(test_node_address_resolution_ack_no_switch),
+        ztest_unit_test(test_node_switch_connect_accept_vmac),
+        ztest_unit_test(test_node_switch_initiator_handshake_vmac));
     ztest_run_test_suite(node_test_1);
     ztest_run_test_suite(node_test_2);
     ztest_run_test_suite(node_test_3);

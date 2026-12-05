@@ -100,6 +100,7 @@ typedef struct BSC_Node_Switch_Initiator {
     BSC_NODE_SWITCH_CONNECTION_STATE
     sock_state[BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM];
     BACNET_SC_VMAC_ADDRESS dest_vmac[BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM];
+    bool dest_explicit[BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM];
     struct mstimer t[BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM];
     BSC_NODE_SWITCH_URLS urls[BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM];
     BSC_NODE_SWITCH_STATE state;
@@ -699,6 +700,24 @@ void bsc_node_switch_maintenance_timer(uint16_t seconds)
 }
 
 /**
+ * @brief Check if a Connect-Accept VMAC is acceptable for an initiator slot
+ * @param ns - pointer to the node switch context
+ * @param index - initiator socket slot index
+ * @param vmac - VMAC advertised in the Connect-Accept message
+ * @return true if the VMAC is acceptable, false if it must be rejected
+ */
+static bool node_switch_initiator_vmac_acceptable(
+    BSC_NODE_SWITCH_CTX *ns, int index, BACNET_SC_VMAC_ADDRESS *vmac)
+{
+    if (!ns->initiator.dest_explicit[index]) {
+        return true;
+    }
+    return memcmp(
+               &ns->initiator.dest_vmac[index].address[0], &vmac->address[0],
+               BVLC_SC_VMAC_SIZE) == 0;
+}
+
+/**
  * @brief Handle a node switch initiator socket event
  * @param c - pointer to the socket
  * @param ev - event
@@ -734,13 +753,19 @@ static void node_switch_initiator_socket_event(
     ns = (BSC_NODE_SWITCH_CTX *)c->ctx->user_arg;
 
     if (ns->initiator.state == BSC_NODE_SWITCH_STATE_STARTED) {
+        index = node_switch_initiator_get_index(ns, c);
+
         if (ev == BSC_SOCKET_EVENT_DISCONNECTED &&
             disconnect_reason == ERROR_CODE_NODE_DUPLICATE_VMAC) {
             ns->event_func(
                 BSC_NODE_SWITCH_EVENT_DUPLICATED_VMAC, ns, ns->user_arg, NULL,
                 NULL, 0, NULL);
         } else if (ev == BSC_SOCKET_EVENT_RECEIVED) {
-            if (bsc_socket_get_global_buf_size() >= pdu_len) {
+            /* a mismatched peer may still deliver PDUs while the socket
+               is being disconnected: drop them */
+            if (index > -1 &&
+                node_switch_initiator_vmac_acceptable(ns, index, &c->vmac) &&
+                bsc_socket_get_global_buf_size() >= pdu_len) {
                 p_pdu = bsc_socket_get_global_buf();
                 memcpy(p_pdu, pdu, pdu_len);
                 pdu_len = bvlc_sc_set_orig(&p_pdu, pdu_len, &c->vmac);
@@ -755,8 +780,6 @@ static void node_switch_initiator_socket_event(
             }
         }
 
-        index = node_switch_initiator_get_index(ns, c);
-
         if (index > -1) {
             elem = ns->initiator.urls[index].url_elem - 1;
             if (elem < 0 || elem >= ns->initiator.urls[index].urls_cnt) {
@@ -765,25 +788,36 @@ static void node_switch_initiator_socket_event(
             if (ns->initiator.sock_state[index] ==
                 BSC_NODE_SWITCH_CONNECTION_STATE_WAIT_CONNECTION) {
                 if (ev == BSC_SOCKET_EVENT_CONNECTED) {
-                    ns->initiator.sock_state[index] =
-                        BSC_NODE_SWITCH_CONNECTION_STATE_CONNECTED;
-                    /* if user provides url instead of dest in */
-                    /* bsc_node_switch_connect() ns->initiator.dest_vmac[index]
-                     */
-                    /* is unset. that's why we always set it from socket */
-                    /* descriptor */
-                    memcpy(
-                        &ns->initiator.dest_vmac[index].address[0],
-                        &c->vmac.address[0], sizeof(c->vmac.address));
-                    node_switch_update_status(
-                        ns, true, false,
-                        elem == -1 ? NULL
-                                   : (const char *)&ns->initiator.urls[index]
-                                         .utf8_urls[elem][0],
-                        c, ev, ERROR_CODE_DEFAULT, NULL);
-                    ns->event_func(
-                        BSC_NODE_SWITCH_EVENT_CONNECTED, ns, ns->user_arg,
-                        &ns->initiator.dest_vmac[index], NULL, 0, NULL);
+                    if (!node_switch_initiator_vmac_acceptable(
+                            ns, index, &c->vmac)) {
+                        DEBUG_PRINTF(
+                            "node_switch_initiator_socket_event() "
+                            "Connect-Accept VMAC %s does not match the "
+                            "requested VMAC, disconnecting\n",
+                            bsc_vmac_to_string(&c->vmac));
+                        bsc_disconnect(c);
+                    } else {
+                        ns->initiator.sock_state[index] =
+                            BSC_NODE_SWITCH_CONNECTION_STATE_CONNECTED;
+                        /* if user provides url instead of dest in */
+                        /* bsc_node_switch_connect()
+                         * ns->initiator.dest_vmac[index] */
+                        /* is unset. that's why we always set it from socket */
+                        /* descriptor */
+                        memcpy(
+                            &ns->initiator.dest_vmac[index].address[0],
+                            &c->vmac.address[0], sizeof(c->vmac.address));
+                        node_switch_update_status(
+                            ns, true, false,
+                            elem == -1
+                                ? NULL
+                                : (const char *)&ns->initiator.urls[index]
+                                      .utf8_urls[elem][0],
+                            c, ev, ERROR_CODE_DEFAULT, NULL);
+                        ns->event_func(
+                            BSC_NODE_SWITCH_EVENT_CONNECTED, ns, ns->user_arg,
+                            &ns->initiator.dest_vmac[index], NULL, 0, NULL);
+                    }
                 } else if (ev == BSC_SOCKET_EVENT_DISCONNECTED) {
                     node_switch_update_status(
                         ns, true, true,
@@ -821,6 +855,7 @@ static void node_switch_initiator_socket_event(
                         c, ev, ERROR_CODE_SUCCESS, NULL);
                     ns->initiator.sock_state[index] =
                         BSC_NODE_SWITCH_CONNECTION_STATE_IDLE;
+                    ns->initiator.dest_explicit[index] = false;
                     ns->event_func(
                         BSC_NODE_SWITCH_EVENT_DISCONNECTED, ns, ns->user_arg,
                         &ns->initiator.dest_vmac[index], NULL, 0, NULL);
@@ -856,9 +891,12 @@ node_switch_initiator_context_event(BSC_SOCKET_CTX *ctx, BSC_CTX_EVENT ev)
                 BSC_NODE_SWITCH_CONNECTION_STATE_CONNECTED) {
                 ns->initiator.sock_state[i] =
                     BSC_NODE_SWITCH_CONNECTION_STATE_IDLE;
+                ns->initiator.dest_explicit[i] = false;
                 ns->event_func(
                     BSC_NODE_SWITCH_EVENT_DISCONNECTED, ns, ns->user_arg,
                     &ns->initiator.dest_vmac[i], NULL, 0, NULL);
+            } else {
+                ns->initiator.dest_explicit[i] = false;
             }
         }
         ns->initiator.state = BSC_NODE_SWITCH_STATE_IDLE;
@@ -1134,12 +1172,20 @@ BSC_SC_RET bsc_node_switch_connect(
             } else {
                 copy_urls2(ns, i, urls, urls_cnt);
                 ns->initiator.urls[i].url_elem = 0;
+                /* clear stale VMAC left by a previous connection in this
+                   slot so VMAC lookup cannot match it */
+                memset(
+                    &ns->initiator.dest_vmac[i], 0,
+                    sizeof(BACNET_SC_VMAC_ADDRESS));
+                ns->initiator.dest_explicit[i] = false;
                 node_switch_connect_or_delay(ns, NULL, i);
                 ret = BSC_SC_SUCCESS;
             }
         } else {
             i = node_switch_initiator_find_connection_index_for_vmac(dest, ns);
             if (i != -1) {
+                /* existing slot matched by VMAC: enforce it on reconnects */
+                ns->initiator.dest_explicit[i] = true;
                 ret = BSC_SC_SUCCESS;
             } else {
                 i = node_switch_initiator_alloc_sock(ns);
@@ -1147,6 +1193,10 @@ BSC_SC_RET bsc_node_switch_connect(
                     ret = BSC_SC_NO_RESOURCES;
                 } else {
                     ns->initiator.urls[i].urls_cnt = 0;
+                    memcpy(
+                        &ns->initiator.dest_vmac[i].address[0],
+                        &dest->address[0], BVLC_SC_VMAC_SIZE);
+                    ns->initiator.dest_explicit[i] = true;
                     node_switch_connect_or_delay(ns, dest, i);
                     ret = BSC_SC_SUCCESS;
                 }
@@ -1225,6 +1275,7 @@ void bsc_node_switch_disconnect(
                 } else {
                     ns->initiator.sock_state[i] =
                         BSC_NODE_SWITCH_CONNECTION_STATE_IDLE;
+                    ns->initiator.dest_explicit[i] = false;
                     ns->event_func(
                         BSC_NODE_SWITCH_EVENT_DISCONNECTED, ns, ns->user_arg,
                         &ns->initiator.dest_vmac[i], NULL, 0, NULL);
@@ -1361,3 +1412,174 @@ bool bsc_node_switch_connected(
     bws_dispatch_unlock();
     return ret;
 }
+
+#if defined(CONFIG_ZTEST)
+/**
+ * @brief Test-only shim returning the number of initiator connection slots.
+ */
+int bsc_node_switch_test_slot_count(void)
+{
+    return BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM;
+}
+
+/**
+ * @brief Test-only shim to configure an initiator slot's destination VMAC
+ *        and explicit flag.
+ */
+void bsc_node_switch_test_set_slot_vmac(
+    BSC_NODE_SWITCH_HANDLE h,
+    int index,
+    const BACNET_SC_VMAC_ADDRESS *vmac,
+    bool dest_explicit)
+{
+    BSC_NODE_SWITCH_CTX *ns = (BSC_NODE_SWITCH_CTX *)h;
+
+    if ((!ns) || (index < 0) ||
+        (index >= BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM)) {
+        return;
+    }
+    if (vmac) {
+        memcpy(
+            &ns->initiator.dest_vmac[index].address[0], &vmac->address[0],
+            BVLC_SC_VMAC_SIZE);
+    } else {
+        memset(
+            &ns->initiator.dest_vmac[index], 0, sizeof(BACNET_SC_VMAC_ADDRESS));
+    }
+    ns->initiator.dest_explicit[index] = dest_explicit;
+}
+
+/**
+ * @brief Test-only shim exposing node_switch_initiator_vmac_acceptable().
+ */
+bool bsc_node_switch_test_vmac_acceptable(
+    BSC_NODE_SWITCH_HANDLE h, int index, BACNET_SC_VMAC_ADDRESS *vmac)
+{
+    BSC_NODE_SWITCH_CTX *ns = (BSC_NODE_SWITCH_CTX *)h;
+
+    if ((!ns) || (!vmac) || (index < 0) ||
+        (index >= BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM)) {
+        return false;
+    }
+    return node_switch_initiator_vmac_acceptable(ns, index, vmac);
+}
+
+/**
+ * @brief Test-only shim to inspect whether an initiator slot is active and
+ *        configured with an explicit destination VMAC.
+ */
+bool bsc_node_switch_test_slot_is_explicit(
+    BSC_NODE_SWITCH_HANDLE h, int index, BACNET_SC_VMAC_ADDRESS *out_vmac)
+{
+    BSC_NODE_SWITCH_CTX *ns = (BSC_NODE_SWITCH_CTX *)h;
+
+    if ((!ns) || (index < 0) ||
+        (index >= BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM)) {
+        return false;
+    }
+    if ((ns->initiator.sock_state[index] ==
+         BSC_NODE_SWITCH_CONNECTION_STATE_IDLE) ||
+        (!ns->initiator.dest_explicit[index])) {
+        return false;
+    }
+    if (out_vmac) {
+        memcpy(
+            &out_vmac->address[0], &ns->initiator.dest_vmac[index].address[0],
+            BVLC_SC_VMAC_SIZE);
+    }
+    return true;
+}
+
+/**
+ * @brief Test-only shim to emulate an initiator socket that is waiting for
+ *        a Connect-Accept from a peer (peer_vmac != NULL), or to release
+ *        the slot and its socket (peer_vmac == NULL). The destination VMAC
+ *        and explicit flag of the slot are not modified.
+ */
+void bsc_node_switch_test_arm_socket(
+    BSC_NODE_SWITCH_HANDLE h,
+    int index,
+    const BACNET_SC_VMAC_ADDRESS *peer_vmac)
+{
+    BSC_NODE_SWITCH_CTX *ns = (BSC_NODE_SWITCH_CTX *)h;
+    BSC_SOCKET *c;
+
+    if ((!ns) || (index < 0) ||
+        (index >= BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM)) {
+        return;
+    }
+    c = &ns->initiator.sock[index];
+    c->tx_buf_size = 0;
+    c->wh = BSC_WEBSOCKET_INVALID_HANDLE;
+    if (peer_vmac) {
+        c->ctx = &ns->initiator.ctx;
+        c->state = BSC_SOCK_STATE_CONNECTED;
+        memcpy(&c->vmac.address[0], &peer_vmac->address[0], BVLC_SC_VMAC_SIZE);
+        ns->initiator.sock_state[index] =
+            BSC_NODE_SWITCH_CONNECTION_STATE_WAIT_CONNECTION;
+    } else {
+        c->state = BSC_SOCK_STATE_IDLE;
+        ns->initiator.sock_state[index] = BSC_NODE_SWITCH_CONNECTION_STATE_IDLE;
+        ns->initiator.dest_explicit[index] = false;
+    }
+}
+
+/**
+ * @brief Test-only shim delivering a socket event to the initiator socket
+ *        event handler for the socket of the given slot.
+ */
+void bsc_node_switch_test_socket_event(
+    BSC_NODE_SWITCH_HANDLE h,
+    int index,
+    BSC_SOCKET_EVENT ev,
+    uint8_t *pdu,
+    size_t pdu_len)
+{
+    BSC_NODE_SWITCH_CTX *ns = (BSC_NODE_SWITCH_CTX *)h;
+    BVLC_SC_DECODED_MESSAGE decoded_pdu;
+
+    if ((!ns) || (index < 0) ||
+        (index >= BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM)) {
+        return;
+    }
+    memset(&decoded_pdu, 0, sizeof(decoded_pdu));
+    node_switch_initiator_socket_event(
+        &ns->initiator.sock[index], ev, ERROR_CODE_SUCCESS, NULL, pdu, pdu_len,
+        &decoded_pdu);
+}
+
+/**
+ * @brief Test-only shim returning the node switch state of an initiator slot
+ *        and, optionally, the state of its socket.
+ */
+const char *bsc_node_switch_test_slot_state(
+    BSC_NODE_SWITCH_HANDLE h, int index, int *socket_state)
+{
+    BSC_NODE_SWITCH_CTX *ns = (BSC_NODE_SWITCH_CTX *)h;
+
+    if ((!ns) || (index < 0) ||
+        (index >= BSC_CONF_NODE_SWITCH_CONNECTIONS_NUM)) {
+        return "INVALID";
+    }
+    if (socket_state) {
+        *socket_state = (int)ns->initiator.sock[index].state;
+    }
+    switch (ns->initiator.sock_state[index]) {
+        case BSC_NODE_SWITCH_CONNECTION_STATE_IDLE:
+            return "IDLE";
+        case BSC_NODE_SWITCH_CONNECTION_STATE_WAIT_CONNECTION:
+            return "WAIT_CONNECTION";
+        case BSC_NODE_SWITCH_CONNECTION_STATE_WAIT_RESOLUTION:
+            return "WAIT_RESOLUTION";
+        case BSC_NODE_SWITCH_CONNECTION_STATE_CONNECTED:
+            return "CONNECTED";
+        case BSC_NODE_SWITCH_CONNECTION_STATE_DELAYING:
+            return "DELAYING";
+        case BSC_NODE_SWITCH_CONNECTION_STATE_LOCAL_DISCONNECT:
+            return "LOCAL_DISCONNECT";
+        default:
+            break;
+    }
+    return "UNKNOWN";
+}
+#endif /* CONFIG_ZTEST */
