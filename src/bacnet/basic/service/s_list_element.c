@@ -204,22 +204,21 @@ uint8_t Send_Add_List_Element_Request(
     uint32_t array_index)
 {
     uint8_t application_data[MAX_APDU] = { 0 };
-    int apdu_len = 0, len = 0;
+    int apdu_len = 0;
+    BACNET_APPLICATION_DATA_VALUE *value = object_value;
 
-    while (object_value) {
+    while (value) {
         debug_printf(
             "AddListElement service: "
             "%s tag=%d\n",
-            (object_value->context_specific ? "context" : "application"),
-            (int)(object_value->context_specific ? object_value->context_tag
-                                                 : object_value->tag));
-        len = bacapp_encode_data(&application_data[apdu_len], object_value);
-        if ((len + apdu_len) < MAX_APDU) {
-            apdu_len += len;
-        } else {
-            return 0;
-        }
-        object_value = object_value->next;
+            (value->context_specific ? "context" : "application"),
+            (int)(value->context_specific ? value->context_tag : value->tag));
+        value = value->next;
+    }
+    apdu_len = bacapp_encode_data_bounded(
+        application_data, (int)sizeof(application_data), object_value);
+    if (apdu_len < 0) {
+        return 0;
     }
 
     return Send_Add_List_Element_Request_Data(
@@ -249,23 +248,22 @@ uint8_t Send_Remove_List_Element_Request(
     uint32_t array_index)
 {
     uint8_t application_data[MAX_APDU] = { 0 };
-    int apdu_len = 0, len = 0;
+    int apdu_len = 0;
+    BACNET_APPLICATION_DATA_VALUE *value = object_value;
 
-    while (object_value) {
+    while (value) {
         debug_log_fprintf(
             DEBUG_LOG_DEBUG, stderr,
             "RemoveListElement service: "
             "%s tag=%d\n",
-            (object_value->context_specific ? "context" : "application"),
-            (int)(object_value->context_specific ? object_value->context_tag
-                                                 : object_value->tag));
-        len = bacapp_encode_data(&application_data[apdu_len], object_value);
-        if ((len + apdu_len) < MAX_APDU) {
-            apdu_len += len;
-        } else {
-            return 0;
-        }
-        object_value = object_value->next;
+            (value->context_specific ? "context" : "application"),
+            (int)(value->context_specific ? value->context_tag : value->tag));
+        value = value->next;
+    }
+    apdu_len = bacapp_encode_data_bounded(
+        application_data, (int)sizeof(application_data), object_value);
+    if (apdu_len < 0) {
+        return 0;
     }
 
     return Send_Remove_List_Element_Request_Data(

@@ -331,12 +331,31 @@ int main(int argc, char *argv[])
         }
         if (!sent_message) {
             if (found) {
-                len = bacapp_encode_data(
-                    &Service_Parameters[0], &Target_Object_Property_Value[0]);
+                len = bacapp_encode_data_bounded(
+                    Service_Parameters, (int)sizeof(Service_Parameters),
+                    &Target_Object_Property_Value[0]);
+                if (len < 0) {
+                    fprintf(
+                        stderr,
+                        "Error: service parameters do not fit in %u bytes.\n",
+                        (unsigned)sizeof(Service_Parameters));
+                    Error_Detected = true;
+                    break;
+                }
                 private_data.serviceParameters = &Service_Parameters[0];
                 private_data.serviceParametersLen = len;
                 private_data.vendorID = Target_Vendor_Identifier;
                 private_data.serviceNumber = Target_Service_Number;
+                /* NPDU plus this APDU must fit in Handler_Transmit_Buffer. */
+                len = uptransfer_encode_apdu(NULL, &private_data);
+                if ((len <= 0) || (len > MAX_APDU)) {
+                    fprintf(
+                        stderr,
+                        "Error: UnconfirmedPrivateTransfer exceeds the "
+                        "maximum APDU.\n");
+                    Error_Detected = true;
+                    break;
+                }
                 Send_UnconfirmedPrivateTransfer(&Target_Address, &private_data);
                 printf("Sent PrivateTransfer.");
                 if (timeout_seconds) {

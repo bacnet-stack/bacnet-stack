@@ -1959,6 +1959,70 @@ static void test_bacapp_encode_data_list(void)
 }
 
 /**
+ * @brief A value list that does not fit is rejected before the buffer ends.
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacapp_tests, test_bacapp_encode_data_bounded)
+#else
+static void test_bacapp_encode_data_bounded(void)
+#endif
+{
+    uint8_t apdu[MAX_APDU + 32];
+    uint8_t expected[16] = { 0 };
+    BACNET_APPLICATION_DATA_VALUE v0 = { 0 };
+    BACNET_APPLICATION_DATA_VALUE v1 = { 0 };
+    BACNET_APPLICATION_DATA_VALUE strings[2] = { 0 };
+    char text[1001];
+    int len = 0;
+    int list_len = 0;
+    unsigned i = 0;
+
+    zassert_equal(
+        bacapp_encode_data_bounded(apdu, (int)sizeof(apdu), NULL), 0, NULL);
+    v0.tag = BACNET_APPLICATION_TAG_NULL;
+    zassert_equal(
+        bacapp_encode_data_bounded(NULL, 16, &v0), BACNET_STATUS_ERROR, NULL);
+    zassert_equal(
+        bacapp_encode_data_bounded(apdu, 0, &v0), BACNET_STATUS_ERROR, NULL);
+
+    v0.next = &v1;
+    v1.tag = BACNET_APPLICATION_TAG_BOOLEAN;
+    v1.type.Boolean = true;
+    list_len = bacapp_encode_data_list(expected, &v0);
+    zassert_true(list_len > 1, NULL);
+    memset(apdu, 0xA5, sizeof(apdu));
+    len = bacapp_encode_data_bounded(apdu, list_len, &v0);
+    zassert_equal(len, list_len, NULL);
+    zassert_mem_equal(apdu, expected, list_len, NULL);
+    zassert_equal(apdu[list_len], 0xA5, NULL);
+
+    /* one byte too small: nothing is stored at or past the limit */
+    memset(apdu, 0xA5, sizeof(apdu));
+    len = bacapp_encode_data_bounded(apdu, list_len - 1, &v0);
+    zassert_equal(len, BACNET_STATUS_ERROR, NULL);
+    for (i = (unsigned)(list_len - 1); i < sizeof(apdu); i++) {
+        zassert_equal(apdu[i], 0xA5, "wrote past buffer at %u", i);
+    }
+
+    /* two 1000-octet character strings do not fit in MAX_APDU */
+    memset(text, 'x', 1000);
+    text[1000] = '\0';
+    for (i = 0; i < 2; i++) {
+        strings[i].tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
+        zassert_true(
+            characterstring_init_ansi(&strings[i].type.Character_String, text),
+            NULL);
+    }
+    strings[0].next = &strings[1];
+    memset(apdu, 0xA5, sizeof(apdu));
+    len = bacapp_encode_data_bounded(apdu, MAX_APDU, &strings[0]);
+    zassert_equal(len, BACNET_STATUS_ERROR, NULL);
+    for (i = MAX_APDU; i < sizeof(apdu); i++) {
+        zassert_equal(apdu[i], 0xA5, "wrote past MAX_APDU at %u", i);
+    }
+}
+
+/**
  * @brief Test that decoding an empty Setpoint_Reference does not leave a
  *  stale reference that is later encoded by bacapp_encode_known_property()
  */
@@ -2126,6 +2190,7 @@ void test_main(void)
         ztest_unit_test(test_bacapp_same_value),
         ztest_unit_test(test_bacapp_data),
         ztest_unit_test(test_bacapp_encode_data_list),
+        ztest_unit_test(test_bacapp_encode_data_bounded),
         ztest_unit_test(test_bacapp_setpoint_reference_empty),
         ztest_unit_test(test_bacapp_action_list_entry),
         ztest_unit_test(test_bacapp_sprintf_epics),

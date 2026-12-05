@@ -1839,6 +1839,47 @@ int bacapp_encode_data_list(
 }
 
 /**
+ * @brief Encode a list of values into a fixed buffer.
+ * Each value is measured with bacapp_encode_data(NULL, ...) before it is
+ * written, so a value that does not fit does not run past apdu_size.
+ * @param apdu Buffer to store the encoded data. Must be non-NULL when
+ * object_value is non-NULL.
+ * @param apdu_size Number of bytes available at apdu.
+ * @param object_value Head of the value list, or NULL.
+ * @return Encoded length in bytes, 0 when object_value is NULL, or
+ * BACNET_STATUS_ERROR when the list does not fit or encoding fails.
+ */
+int bacapp_encode_data_bounded(
+    uint8_t *apdu,
+    int apdu_size,
+    const BACNET_APPLICATION_DATA_VALUE *object_value)
+{
+    int apdu_len = 0;
+    int len = 0;
+
+    if (!object_value) {
+        return 0;
+    }
+    if (!apdu || (apdu_size <= 0)) {
+        return BACNET_STATUS_ERROR;
+    }
+    while (object_value) {
+        len = bacapp_encode_data(NULL, object_value);
+        if ((len < 0) || (len > (apdu_size - apdu_len))) {
+            return BACNET_STATUS_ERROR;
+        }
+        len = bacapp_encode_data(&apdu[apdu_len], object_value);
+        if ((len < 0) || (len > (apdu_size - apdu_len))) {
+            return BACNET_STATUS_ERROR;
+        }
+        apdu_len += len;
+        object_value = object_value->next;
+    }
+
+    return apdu_len;
+}
+
+/**
  * @brief Encode the data and store it into apdu.
  * @param apdu  Buffer to store the encoded data, or NULL for length only
  * @param value  Pointer to the application value structure with tag set
