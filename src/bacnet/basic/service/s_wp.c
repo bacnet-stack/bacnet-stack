@@ -53,6 +53,10 @@ uint8_t Send_Write_Property_Request_Data_Address(
     if (!dcc_communication_enabled()) {
         return 0;
     }
+    if ((application_data_len < 0) ||
+        ((size_t)application_data_len > sizeof(data.application_data))) {
+        return 0;
+    }
 
     invoke_id = tsm_next_free_invokeID();
     if (invoke_id) {
@@ -67,36 +71,51 @@ uint8_t Send_Write_Property_Request_Data_Address(
         data.object_property = object_property;
         data.array_index = array_index;
         data.application_data_len = application_data_len;
-        memcpy(
-            &data.application_data[0], &application_data[0],
-            application_data_len);
+        if (application_data_len > 0) {
+            memcpy(
+                &data.application_data[0], &application_data[0],
+                application_data_len);
+        }
         data.priority = priority;
-        len =
-            wp_encode_apdu(&Handler_Transmit_Buffer[pdu_len], invoke_id, &data);
-        pdu_len += len;
-        /* will it fit in the sender?
-           note: if there is a bottleneck router in between
-           us and the destination, we won't know unless
-           we have a way to check for that and update the
-           max_apdu in the address binding table. */
-        if ((unsigned)pdu_len < max_apdu) {
-            tsm_set_confirmed_unsegmented_transaction(
-                invoke_id, dest, &npdu_data, &Handler_Transmit_Buffer[0],
-                (uint16_t)pdu_len);
-            bytes_sent = datalink_send_pdu(
-                dest, &npdu_data, &Handler_Transmit_Buffer[0], pdu_len);
-            if (bytes_sent <= 0) {
-                debug_log_fprintf(
-                    DEBUG_LOG_ERROR, stderr,
-                    "Failed to Send WriteProperty Request\n");
-            }
-        } else {
+        len = wp_encode_apdu(NULL, invoke_id, &data);
+        if ((pdu_len < 0) || (len <= 0) ||
+            ((size_t)pdu_len > sizeof(Handler_Transmit_Buffer)) ||
+            ((size_t)len >
+             (sizeof(Handler_Transmit_Buffer) - (size_t)pdu_len))) {
             tsm_free_invoke_id(invoke_id);
             invoke_id = 0;
             debug_log_fprintf(
                 DEBUG_LOG_ERROR, stderr,
                 "Failed to Send WriteProperty Request "
-                "(exceeds destination maximum APDU)!\n");
+                "(exceeds transmit buffer size)!\n");
+        } else {
+            len = wp_encode_apdu(
+                &Handler_Transmit_Buffer[pdu_len], invoke_id, &data);
+            pdu_len += len;
+            /* will it fit in the sender?
+               note: if there is a bottleneck router in between
+               us and the destination, we won't know unless
+               we have a way to check for that and update the
+               max_apdu in the address binding table. */
+            if ((unsigned)pdu_len < max_apdu) {
+                tsm_set_confirmed_unsegmented_transaction(
+                    invoke_id, dest, &npdu_data, &Handler_Transmit_Buffer[0],
+                    (uint16_t)pdu_len);
+                bytes_sent = datalink_send_pdu(
+                    dest, &npdu_data, &Handler_Transmit_Buffer[0], pdu_len);
+                if (bytes_sent <= 0) {
+                    debug_log_fprintf(
+                        DEBUG_LOG_ERROR, stderr,
+                        "Failed to Send WriteProperty Request\n");
+                }
+            } else {
+                tsm_free_invoke_id(invoke_id);
+                invoke_id = 0;
+                debug_log_fprintf(
+                    DEBUG_LOG_ERROR, stderr,
+                    "Failed to Send WriteProperty Request "
+                    "(exceeds destination maximum APDU)!\n");
+            }
         }
     }
 

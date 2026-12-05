@@ -870,6 +870,9 @@ int bacapp_encode_context_data_value(
                     apdu += len;
                 }
                 len = bacapp_encode_application_data(apdu, value);
+                if (len < 0) {
+                    return len;
+                }
                 apdu_len += len;
                 if (apdu) {
                     apdu += len;

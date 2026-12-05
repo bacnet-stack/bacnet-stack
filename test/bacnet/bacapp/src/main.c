@@ -1972,9 +1972,13 @@ static void test_bacapp_encode_data_bounded(void)
     BACNET_APPLICATION_DATA_VALUE v0 = { 0 };
     BACNET_APPLICATION_DATA_VALUE v1 = { 0 };
     BACNET_APPLICATION_DATA_VALUE strings[2] = { 0 };
-    char text[1001];
+    char text[MAX_CHARACTER_STRING_BYTES];
+    size_t text_len = sizeof(text) - 1;
     int len = 0;
     int list_len = 0;
+    int single_len = 0;
+    int combined_len = 0;
+    int limit = 0;
     unsigned i = 0;
 
     zassert_equal(
@@ -2004,22 +2008,55 @@ static void test_bacapp_encode_data_bounded(void)
         zassert_equal(apdu[i], 0xA5, "wrote past buffer at %u", i);
     }
 
-    /* two 1000-octet character strings do not fit in MAX_APDU */
-    memset(text, 'x', 1000);
-    text[1000] = '\0';
+    /* two max-capacity character strings do not fit within the buffer limit */
+    memset(text, 'x', text_len);
+    text[text_len] = '\0';
     for (i = 0; i < 2; i++) {
         strings[i].tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
         zassert_true(
             characterstring_init_ansi(&strings[i].type.Character_String, text),
             NULL);
     }
+    single_len = bacapp_encode_data(NULL, &strings[0]);
+    zassert_true(single_len > 0, NULL);
+    combined_len = single_len * 2;
+    if (combined_len > MAX_APDU) {
+        limit = MAX_APDU;
+    } else {
+        limit = combined_len - 1;
+    }
+    zassert_true((limit > 0) && (limit < combined_len), NULL);
+    zassert_true(limit < (int)sizeof(apdu), NULL);
     strings[0].next = &strings[1];
     memset(apdu, 0xA5, sizeof(apdu));
-    len = bacapp_encode_data_bounded(apdu, MAX_APDU, &strings[0]);
+    len = bacapp_encode_data_bounded(apdu, limit, &strings[0]);
     zassert_equal(len, BACNET_STATUS_ERROR, NULL);
-    for (i = MAX_APDU; i < sizeof(apdu); i++) {
-        zassert_equal(apdu[i], 0xA5, "wrote past MAX_APDU at %u", i);
+    for (i = (unsigned)limit; i < sizeof(apdu); i++) {
+        zassert_equal(apdu[i], 0xA5, "wrote past buffer limit at %u", i);
     }
+
+#if defined(BACAPP_WEEKLY_SCHEDULE)
+    {
+        BACNET_APPLICATION_DATA_VALUE bad_ws = { 0 };
+
+        /* malformed context-tagged weekly schedule must propagate error */
+        bad_ws.context_specific = true;
+        bad_ws.context_tag = 0;
+        bad_ws.tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
+        bad_ws.type.Weekly_Schedule.singleDay = false;
+        bad_ws.type.Weekly_Schedule.weeklySchedule[0].TV_Count = 0;
+        bad_ws.type.Weekly_Schedule.weeklySchedule[1].TV_Count =
+            BACNET_DAILY_SCHEDULE_TIME_VALUES_SIZE + 1;
+        zassert_equal(
+            bacapp_encode_data(NULL, &bad_ws), BACNET_STATUS_ERROR, NULL);
+        memset(apdu, 0xA5, sizeof(apdu));
+        len = bacapp_encode_data_bounded(apdu, 1, &bad_ws);
+        zassert_equal(len, BACNET_STATUS_ERROR, NULL);
+        for (i = 0; i < sizeof(apdu); i++) {
+            zassert_equal(apdu[i], 0xA5, "wrote past buffer at %u", i);
+        }
+    }
+#endif
 }
 
 /**
