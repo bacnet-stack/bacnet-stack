@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <sys/resource.h>
 #include <sys/time.h>
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
@@ -1087,6 +1088,30 @@ const char *dlmstp_get_interface(void)
 }
 
 /**
+ * @brief Get the SCHED_FIFO priority for the MS/TP thread
+ *
+ * The thread asks for the highest priority, 99. If the process has a lower
+ * RLIMIT_RTPRIO limit (for example LimitRTPRIO= of a systemd service), it asks
+ * for that priority instead: an unprivileged process may use realtime
+ * priorities up to the limit, but the request fails if it is higher, and the
+ * thread would then run without realtime priority at all.
+ *
+ * @return the SCHED_FIFO priority to request
+ */
+static int dlmstp_thread_priority(void)
+{
+    const int max_priority = 99;
+    struct rlimit limit = { 0 };
+
+    if ((getrlimit(RLIMIT_RTPRIO, &limit) == 0) && (limit.rlim_cur > 0) &&
+        (limit.rlim_cur < (rlim_t)max_priority)) {
+        return (int)limit.rlim_cur;
+    }
+
+    return max_priority;
+}
+
+/**
  * @brief Initialize this MS/TP datalink
  * @param ifname user data structure
  * @return true if the MSTP datalink is initialized
@@ -1210,7 +1235,10 @@ bool dlmstp_init(char *ifname)
             iface_name);
         exit(1);
     }
-    sch_param.sched_priority = 99;
+    sch_param.sched_priority = dlmstp_thread_priority();
+    debug_fprintf(
+        stderr, "MS/TP thread priority: SCHED_FIFO %d\n",
+        sch_param.sched_priority);
     rv = pthread_attr_setschedparam(&thread_attr, &sch_param);
     if (rv != 0) {
         fprintf(
