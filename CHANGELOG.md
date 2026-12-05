@@ -28,6 +28,11 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed bacnet_basic_task() to keep the elapsed time of the object timer.
+  The task calls Device_Timer() once for each interval that passed and keeps
+  the partial interval. Limited the interval to 1 through UINT16_MAX
+  milliseconds. Added bacnet_basic_task_object_timer_milliseconds(). (#1617)
+
 * Fixed the Database_Revision to increment after a successful Object_Name
   write of a child object in both Device implementations. A write of the
   same name or a rejected write leaves the revision unchanged. Added unit
