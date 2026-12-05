@@ -445,6 +445,50 @@ static void bsc_process_socket_disconnecting(
 }
 
 /**
+ * @brief Header options the socket does not understand (AB.3.1.4): a
+ *  message the socket processes itself, with a destination option whose
+ *  'Must Understand' flag is set, is not processed, and a unicast request
+ *  is answered with a BVLC-Result NAK of HEADER_NOT_UNDERSTOOD. The socket
+ *  supports no destination option; one whose flag is cleared, such as
+ *  Hello, is ignored.
+ * @param c - pointer to the socket
+ * @param dm - pointer to the decoded message
+ * @param need_send - set to true if a BVLC-Result NAK was prepared
+ * @return true if the message is not to be processed
+ */
+static bool bsc_option_not_understood(
+    BSC_SOCKET *c, BVLC_SC_DECODED_MESSAGE *dm, bool *need_send)
+{
+    int i;
+    size_t len;
+    uint16_t eclass = ERROR_CLASS_COMMUNICATION;
+    uint16_t ecode = ERROR_CODE_HEADER_NOT_UNDERSTOOD;
+
+    for (i = 0; i < dm->hdr.dest_options_num; i++) {
+        if (!dm->dest_options[i].must_understand) {
+            continue;
+        }
+        DEBUG_PRINTF(
+            "bsc_option_not_understood() message with bvlc function %d "
+            "and a 'must understand' option is dropped\n",
+            dm->hdr.bvlc_function);
+        if (bvlc_sc_need_send_bvlc_result(dm)) {
+            len = bvlc_sc_encode_result(
+                TX_BUF_PTR(c), TX_BUF_BYTES_AVAIL(c), dm->hdr.message_id, NULL,
+                NULL, dm->hdr.bvlc_function, 1,
+                &dm->dest_options[i].packed_header_marker, &eclass, &ecode,
+                NULL);
+            if (len) {
+                TX_BUF_UPDATE(c, len);
+                *need_send = true;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+/**
  * @brief Process the socket connected state
  * @param c - pointer to the socket
  * @param dm - pointer to the decoded message
@@ -481,6 +525,11 @@ static void bsc_process_socket_connected_state(
                 "socket %p\n",
                 c);
         }
+    } else if (
+        (dm->hdr.bvlc_function == BVLC_SC_HEARTBEAT_REQUEST ||
+         dm->hdr.bvlc_function == BVLC_SC_DISCONNECT_REQUEST) &&
+        bsc_option_not_understood(c, dm, need_send)) {
+        /* not processed (AB.3.1.4) */
     } else if (dm->hdr.bvlc_function == BVLC_SC_HEARTBEAT_REQUEST) {
         DEBUG_PRINTF(
             "bsc_process_socket_connected_state() got heartbeat "
@@ -827,6 +876,7 @@ static void bsc_process_srv_awaiting_request(
     uint16_t ucode;
     uint16_t uclass;
     const char *err_desc = NULL;
+    bool need_send = false;
 
     DEBUG_PRINTF_VERBOSE(
         "bsc_process_srv_awaiting_request() >>> c = %p, dm = %p, buf = %p, "
@@ -842,6 +892,20 @@ static void bsc_process_srv_awaiting_request(
         if (c->ctx->funcs->failed_request) {
             c->ctx->funcs->failed_request(
                 c->ctx, c, NULL, NULL, error_code, err_desc);
+        }
+    } else if (
+        dm->hdr.bvlc_function == BVLC_SC_CONNECT_REQUEST &&
+        bsc_option_not_understood(c, dm, &need_send)) {
+        /* not processed (AB.3.1.4): the initiating peer closes on the
+           NAK, or the connection times out */
+        if (c->ctx->funcs->failed_request) {
+            c->ctx->funcs->failed_request(
+                c->ctx, c, dm->payload.connect_request.vmac,
+                dm->payload.connect_request.uuid,
+                ERROR_CODE_HEADER_NOT_UNDERSTOOD, NULL);
+        }
+        if (need_send) {
+            bws_srv_send(c->ctx->sh, c->wh);
         }
     } else if (dm->hdr.bvlc_function == BVLC_SC_CONNECT_REQUEST) {
         existing = c->ctx->funcs->find_connection_for_uuid(
@@ -1238,6 +1302,7 @@ static void bsc_process_cli_awaiting_accept(
     uint16_t error_class;
     uint16_t error_code;
     const char *err_desc = NULL;
+    bool need_send = false;
 
     DEBUG_PRINTF_VERBOSE(
         "bsc_process_cli_awaiting_accept() >>> c = %p, dm = %p, buf = "
@@ -1253,7 +1318,11 @@ static void bsc_process_cli_awaiting_accept(
         return;
     }
 
-    if (dm->hdr.bvlc_function == BVLC_SC_CONNECT_ACCEPT) {
+    if (dm->hdr.bvlc_function == BVLC_SC_CONNECT_ACCEPT &&
+        bsc_option_not_understood(c, dm, &need_send)) {
+        /* not processed (AB.3.1.4); a Connect-Accept has no BVLC-Result,
+           so the connection times out */
+    } else if (dm->hdr.bvlc_function == BVLC_SC_CONNECT_ACCEPT) {
         if (dm->hdr.message_id != c->expected_connect_accept_message_id) {
             DEBUG_PRINTF(
                 "bsc_process_cli_awaiting_accept() got bvlc result packet "
