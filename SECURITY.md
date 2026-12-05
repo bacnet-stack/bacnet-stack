@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+RAMFS record replace over-allocates by one byte per AtomicWriteFile, exposing uninitialized heap memory and growing the file without bound
+[GHSA-ffxr-qj4m-7v9w](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-ffxr-qj4m-7v9w)
+Patched versions: 1.4.8
+Pull Request: [#1672](https://github.com/bacnet-stack/bacnet-stack/pull/1672).
+
 [CVE-2026-144204](https://www.cve.org/CVERecord?id=CVE-2026-144204) -
 Authentication Bypass by Spoofing and Insufficient Control of Network Message Volume (Network Amplification) and Improper Verification of Source of a Communication Channel in bacnet-stack
 [GHSA-2jpr-mx8m-93qv](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-2jpr-mx8m-93qv)
