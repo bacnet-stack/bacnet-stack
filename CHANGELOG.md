@@ -16,6 +16,15 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the POSIX and RAM file backends to limit how much a remote device
+  can grow a stream File object. The bacfile_posix_file_size_set() and
+  bacfile_ramfs_file_size_set() functions accept only a size of zero or the
+  current size. A stream write that starts more than
+  BACNET_FILE_POSIX_MAX_PAD_BYTES or BACNET_FILE_RAMFS_MAX_PAD_BYTES past
+  the end of the file fails. The RAM backend sets the padding bytes to zero.
+  The RAM backend changes the file only after the allocation succeeds.
+  Updated the unit tests. (#1647)
+
 * Secured the Channel object to prevent recursive member writes. The object
   uses a private writeback flag as the recursion guard when it writes to its
   members. The object returns the error OBJECT, BUSY on re-entry. (#1646)

@@ -124,20 +124,48 @@ size_t bacfile_posix_file_size(const char *pathname)
 }
 
 /**
- * @brief Sets the file size property value
+ * @brief Sets the file size property value.
+ *  Arbitrary resizing is not supported, because a remote peer could
+ *  otherwise force an unbounded zero-fill that blocks the server and
+ *  exhausts the storage. Only truncation to zero bytes, or a size equal
+ *  to the current size, succeeds.
  * @param pathname - name of the file to set the size for
  * @param file_size - value of the file size property
- * @return true if file size is writable
+ * @return true if the file now has the requested size
  */
 bool bacfile_posix_file_size_set(const char *pathname, size_t file_size)
 {
-    bool status = false;
+    FILE *pFile = NULL;
+    size_t current_size = 0;
 
-    (void)pathname; /* unused parameter */
-    (void)file_size; /* unused parameter */
-    /* FIXME: add clever POSIX file stuff here */
+    /* Validate the input path before doing any file operations. */
+    if (!bacfile_posix_file_path_valid(pathname)) {
+        return false;
+    }
 
-    return status;
+    /* Handle the empty-file resize as a fast path.
+       Opening with "wb" truncates to zero bytes in one operation. */
+    if (file_size == 0) {
+        pFile = fopen(pathname, "wb");
+        if (!pFile) {
+            debug_printf_stderr(
+                "Failed to open %s for truncation during resize!\n", pathname);
+            return false;
+        }
+        if (fclose(pFile) != 0) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /* Read current size and return early if no resize is needed. */
+    current_size = bacfile_posix_file_size(pathname);
+    if (file_size == current_size) {
+        return true;
+    }
+
+    return false;
 }
 
 /**
@@ -178,6 +206,8 @@ size_t bacfile_posix_read_stream_data(
  * @param fileData - data buffer to write from
  * @param fileDataLen - size of the data buffer
  * @return number of bytes written, or 0 if not successful
+ * @note A write that starts more than BACNET_FILE_POSIX_MAX_PAD_BYTES past
+ *  the end of the file fails.
  */
 size_t bacfile_posix_write_stream_data(
     const char *pathname,
@@ -187,6 +217,7 @@ size_t bacfile_posix_write_stream_data(
 {
     size_t bytes_written = 0;
     FILE *pFile = NULL;
+    long size = 0;
 
     if (bacfile_posix_file_path_valid(pathname)) {
         if (fileStartPosition == 0) {
@@ -200,6 +231,17 @@ size_t bacfile_posix_write_stream_data(
         } else {
             /* open for update */
             pFile = fopen(pathname, "rb+");
+            if (pFile) {
+                /* limit the gap, which would be filled with zero bytes */
+                size = (fseek(pFile, 0L, SEEK_END) == 0) ? ftell(pFile) : -1L;
+                if ((size < 0) ||
+                    ((fileStartPosition > size) &&
+                     ((fileStartPosition - size) >
+                      BACNET_FILE_POSIX_MAX_PAD_BYTES))) {
+                    fclose(pFile);
+                    return 0;
+                }
+            }
         }
         if (pFile) {
             if (fileStartPosition != -1) {
