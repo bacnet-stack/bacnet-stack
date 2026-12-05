@@ -179,6 +179,11 @@ int bacnet_strnicmp(const char *a, const char *b, size_t length);
 BACNET_STACK_EXPORT
 size_t bacnet_strnlen(const char *str, size_t maxlen);
 
+BACNET_STACK_EXPORT
+int bacnet_splite(const char *str, char separator, int *indexes, int max_count);
+BACNET_STACK_EXPORT
+bool bacnet_subsstr(char *str, int length, int index, const char *substr);
+
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
