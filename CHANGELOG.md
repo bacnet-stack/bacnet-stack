@@ -16,6 +16,14 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured bsc_node_process_received() in bsc-node.c to check that
+  node->node_switch is not NULL and node_switch_enabled() returns true
+  before it calls bsc_node_switch_process_address_resolution(). Added a
+  NULL check for the handle in
+  bsc_node_switch_process_address_resolution(). A received
+  Address-Resolution-ACK with direct connections disabled previously caused
+  a NULL pointer dereference. Added a unit test. (#1665)
+
 * Secured the BACnet router application to limit the size of the network
   messages that it encodes to the BACnet PDU capacity. The router rejects an
   oversized send to a datalink. The router limits the number of learned DNET

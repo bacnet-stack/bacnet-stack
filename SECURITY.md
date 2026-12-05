@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+BACnet/SC: NULL node switch dereference in Address-Resolution-ACK handling
+[GHSA-m3gr-4v24-7vw6](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-m3gr-4v24-7vw6)
+Patched versions: 1.4.8
+Pull Request: [#1665](https://github.com/bacnet-stack/bacnet-stack/pull/1665).
+
 apps/router route-table reply overflows a fixed 128-byte heap buffer
 [GHSA-j9h4-9vcx-6hm5](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-j9h4-9vcx-6hm5)
 Patched versions: 1.4.8
