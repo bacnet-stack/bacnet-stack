@@ -2118,6 +2118,10 @@ bool Load_Control_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data)
             }
             break;
     }
+    if (status && (wp_data->object_property != PROP_PRESENT_VALUE)) {
+        BACnet_Write_Property_Notification(
+            OBJECT_LOAD_CONTROL, wp_data->object_instance);
+    }
 
     debug_log_fprintf(
         DEBUG_LOG_DEBUG, stderr,

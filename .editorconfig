@@ -7,7 +7,7 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 4
 # Currently project use git "* text=auto".
-end_of_line = unset
+# end_of_line = unset
 
 [CMakelists.txt]
 indent_size = 2

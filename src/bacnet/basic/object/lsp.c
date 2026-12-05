@@ -887,6 +887,10 @@ bool Life_Safety_Point_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data)
             wp_data->error_code = ERROR_CODE_UNKNOWN_PROPERTY;
             break;
     }
+    if (status && (wp_data->object_property != PROP_PRESENT_VALUE)) {
+        BACnet_Write_Property_Notification(
+            OBJECT_LIFE_SAFETY_POINT, wp_data->object_instance);
+    }
 
     return status;
 }
