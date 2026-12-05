@@ -53,6 +53,9 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed MAX_BACNET_SERVICES_SUPPORTED for protocol revisions 22 and 23.
+  (#1636)
+
 * Fixed the encoding of the Command object Action property. Each array
   element is now a BACnetActionList with the [0] opening and closing tags.
   Before, each element was a flat sequence of BACnetActionCommand. The
