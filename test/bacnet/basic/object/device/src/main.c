@@ -12,7 +12,9 @@
 #include <bacnet/basic/object/device.h>
 #include <bacnet/basic/object/av.h>
 #include <bacnet/basic/object/ao.h>
+#if (BACNET_PROTOCOL_REVISION >= 14)
 #include <bacnet/basic/object/channel.h>
+#endif
 #include <bacnet/basic/object/bacfile.h>
 #include <bacnet/basic/object/loop.h>
 #include <bacnet/create_object.h>
@@ -403,6 +405,7 @@ static void test_Device_Write_Property_Empty_Payload(void)
     zassert_true(Loop_Delete(instance), NULL);
 }
 
+#if (BACNET_PROTOCOL_REVISION >= 14)
 /**
  * @brief Link channels C0 -> C1 -> ... -> C(count-1) -> AO(ao_instance)
  */
@@ -443,11 +446,20 @@ static void test_Device_Write_Property_Nesting_Limit(void)
     const uint32_t chain_base = 5000;
     const uint32_t ao_instance = 5;
     const unsigned long_chain = BACNET_WRITE_PROPERTY_NESTING_MAX + 4;
-    const unsigned short_chain = 2;
+    unsigned short_chain = 2;
     BACNET_APPLICATION_DATA_VALUE value = { 0 };
     BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
     unsigned i = 0;
     bool status = false;
+
+    /* One channel plus the analog output is two dispatcher calls.
+       A direct analog output write is one call. Keep at most two channels
+       when the configured limit accepts that chain. */
+    if (BACNET_WRITE_PROPERTY_NESTING_MAX <= 1) {
+        short_chain = 0;
+    } else if ((BACNET_WRITE_PROPERTY_NESTING_MAX - 1) < short_chain) {
+        short_chain = BACNET_WRITE_PROPERTY_NESTING_MAX - 1;
+    }
 
     Device_Init(NULL);
     zassert_equal(Analog_Output_Create(ao_instance), ao_instance, NULL);
@@ -476,11 +488,21 @@ static void test_Device_Write_Property_Nesting_Limit(void)
         zassert_true(Channel_Delete(chain_base + i), NULL);
     }
 
-    /* the nesting count is unwound, so a short chain still works */
-    for (i = 0; i < short_chain; i++) {
-        zassert_equal(Channel_Create(chain_base + i), chain_base + i, NULL);
+    /* The depth count is zero after the refused write.
+       A limit of one accepts only a direct analog output write. */
+    if (short_chain == 0) {
+        wp_data.object_type = OBJECT_ANALOG_OUTPUT;
+        wp_data.object_instance = ao_instance;
+        value.tag = BACNET_APPLICATION_TAG_REAL;
+        value.type.Real = 42.0f;
+        wp_data.application_data_len =
+            bacapp_encode_application_data(wp_data.application_data, &value);
+    } else {
+        for (i = 0; i < short_chain; i++) {
+            zassert_equal(Channel_Create(chain_base + i), chain_base + i, NULL);
+        }
+        Channel_Chain_Link(chain_base, short_chain, ao_instance);
     }
-    Channel_Chain_Link(chain_base, short_chain, ao_instance);
     wp_data.error_class = ERROR_CLASS_PROPERTY;
     wp_data.error_code = ERROR_CODE_OTHER;
     status = Device_Write_Property(&wp_data);
@@ -491,6 +513,7 @@ static void test_Device_Write_Property_Nesting_Limit(void)
     }
     zassert_true(Analog_Output_Delete(ao_instance), NULL);
 }
+#endif
 
 /**
  * @brief WriteProperty handler for this objects proprietary properties.
@@ -1867,6 +1890,12 @@ static void test_Device_End_Restore_Create_Failure(void)
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(device_tests, NULL, NULL, NULL, NULL, NULL);
 #else
+#if (BACNET_PROTOCOL_REVISION >= 14)
+#define TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT \
+    ztest_unit_test(test_Device_Write_Property_Nesting_Limit),
+#else
+#define TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT
+#endif
 void test_main(void)
 {
 #if defined(BAC_ROUTING) && defined(BACNET_BACKUP_RESTORE)
@@ -1877,8 +1906,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        ztest_unit_test(test_Device_Write_Property_Nesting_Limit),
-        ztest_unit_test(test_Device_Backup_Failure_Timeout_Internal_Access),
+        TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+            test_Device_Backup_Failure_Timeout_Internal_Access),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
         ztest_unit_test(test_Routed_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Routed_Device_DCC_Remains_Blocked),
@@ -1898,8 +1927,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        ztest_unit_test(test_Device_Write_Property_Nesting_Limit),
-        ztest_unit_test(test_Routed_Device_Object_Name_Database_Revision),
+        TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+            test_Routed_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Routed_Device_DCC_Remains_Blocked),
         ztest_unit_test(test_Routed_Device_Reinitialize),
         ztest_unit_test(test_Routed_Device_Read_Property_Instance),
@@ -1914,8 +1943,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        ztest_unit_test(test_Device_Write_Property_Nesting_Limit),
-        ztest_unit_test(test_Device_Backup_Failure_Timeout_Internal_Access),
+        TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+            test_Device_Backup_Failure_Timeout_Internal_Access),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
         ztest_unit_test(test_Device_Create_Object_Limits),
         ztest_unit_test(test_Device_End_Restore_Create_Failure));
@@ -1928,8 +1957,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Max_Info_Frames_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        ztest_unit_test(test_Device_Write_Property_Nesting_Limit),
-        ztest_unit_test(test_Device_Create_Object_Limits));
+        TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+            test_Device_Create_Object_Limits));
 #else
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),
@@ -1938,8 +1967,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        ztest_unit_test(test_Device_Write_Property_Nesting_Limit),
-        ztest_unit_test(test_Device_Create_Object_Limits));
+        TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+            test_Device_Create_Object_Limits));
 #endif
 
     ztest_run_test_suite(device_tests);
