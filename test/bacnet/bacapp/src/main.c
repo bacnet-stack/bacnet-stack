@@ -1956,6 +1956,30 @@ static void test_bacapp_encode_data_list(void)
     zassert_equal(bacapp_encode_data_list(apdu_list, NULL), 0, NULL);
     /* NULL APDU (length-only mode) should return same length */
     zassert_equal(bacapp_encode_data_list(NULL, &v0), list_len, NULL);
+
+#if defined(BACAPP_WEEKLY_SCHEDULE)
+    {
+        uint8_t guarded[8] = { 0 };
+        BACNET_APPLICATION_DATA_VALUE bad_ws = { 0 };
+        BACNET_APPLICATION_DATA_VALUE null_value = { 0 };
+
+        /* invalid first day, then NULL: a negative length must not
+           move the output pointer backward onto the preceding byte */
+        bad_ws.context_specific = true;
+        bad_ws.context_tag = 0;
+        bad_ws.tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
+        bad_ws.type.Weekly_Schedule.singleDay = false;
+        bad_ws.type.Weekly_Schedule.weeklySchedule[0].TV_Count =
+            BACNET_DAILY_SCHEDULE_TIME_VALUES_SIZE + 1;
+        bad_ws.next = &null_value;
+        null_value.tag = BACNET_APPLICATION_TAG_NULL;
+        zassert_true(bacapp_encode_data_list(NULL, &bad_ws) < 0, NULL);
+        memset(guarded, 0xA5, sizeof(guarded));
+        len = bacapp_encode_data_list(&guarded[1], &bad_ws);
+        zassert_true(len < 0, NULL);
+        zassert_equal(guarded[0], 0xA5, NULL);
+    }
+#endif
 }
 
 /**

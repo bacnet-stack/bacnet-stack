@@ -70,7 +70,7 @@ uint8_t Send_Private_Transfer_Request(
     private_data.vendorID = vendor_id;
     private_data.serviceNumber = service_number;
     len = bacapp_encode_data_list(NULL, value_list);
-    if (len > sizeof(Private_Transfer_Buffer)) {
+    if ((len < 0) || (len > (int)sizeof(Private_Transfer_Buffer))) {
         tsm_free_invoke_id(invoke_id);
         debug_fprintf(
             stderr,

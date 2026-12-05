@@ -1823,7 +1823,8 @@ int bacapp_encode_data(
  * @brief Encode the data and store it into apdu.
  * @param apdu  Buffer to store the encoded data, or NULL for length only
  * @param value  Pointer to a list of application value structures
- * @return Length of the encoded data in bytes
+ * @return Length of the encoded data in bytes, or a negative value when
+ * a value in the list fails to encode
  */
 int bacapp_encode_data_list(
     uint8_t *apdu, const BACNET_APPLICATION_DATA_VALUE *object_value)
@@ -1832,6 +1833,9 @@ int bacapp_encode_data_list(
 
     while (object_value) {
         len = bacapp_encode_data(apdu, object_value);
+        if (len < 0) {
+            return len;
+        }
         apdu_len += len;
         if (apdu) {
             apdu += len;
