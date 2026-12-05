@@ -3998,7 +3998,7 @@ static void Device_Write_Property_Store(BACNET_WRITE_PROPERTY_DATA *wp_data)
  *              and new Value on entry, and APDU message on return.
  * @return True on success, else False if there is an error.
  */
-bool Device_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data)
+static bool Device_Write_Property_Object(BACNET_WRITE_PROPERTY_DATA *wp_data)
 {
     bool status = false; /* Ever the pessimist! */
     struct object_functions *pObject = NULL;
@@ -4078,6 +4078,40 @@ bool Device_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data)
     }
 
     return (status);
+}
+
+/** Current nesting depth of Device_Write_Property() */
+static unsigned Write_Property_Nesting;
+
+/** Looks up the requested Object and Property, and set the new Value in it,
+ *  if allowed.
+ * If the Object or Property can't be found, sets the error class and code.
+ * Objects that write to other objects, such as Channel and Timer, call this
+ * function recursively. Nesting deeper than BACNET_WRITE_PROPERTY_NESTING_MAX
+ * is refused to prevent stack exhaustion from a chain of objects.
+ * @ingroup ObjIntf
+ *
+ * @param wp_data [in,out] Structure with the desired Object and Property info
+ *              and new Value on entry, and APDU message on return.
+ * @return True on success, else False if there is an error.
+ */
+bool Device_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data)
+{
+    bool status;
+
+    if (wp_data == NULL) {
+        return false;
+    }
+    if (Write_Property_Nesting >= BACNET_WRITE_PROPERTY_NESTING_MAX) {
+        wp_data->error_class = ERROR_CLASS_OBJECT;
+        wp_data->error_code = ERROR_CODE_BUSY;
+        return false;
+    }
+    Write_Property_Nesting++;
+    status = Device_Write_Property_Object(wp_data);
+    Write_Property_Nesting--;
+
+    return status;
 }
 
 /**
