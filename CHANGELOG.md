@@ -53,6 +53,12 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed npdu_send_what_is_network_number() to send the message to the local
+  network only. The message has no DNET/DADR and no SNET/SADR. The function
+  sends a local broadcast when the destination is NULL, a global broadcast,
+  or a remote network without a MAC address. Updated the help text of the
+  whatisnetnum app. Added unit tests. (#1637)
+
 * Fixed the Linux MS/TP port to define the dlmstp_send_pdu_queue_empty()
   and dlmstp_send_pdu_queue_full() functions. An application that called
   them did not link. The functions read the queue under the mutex of
