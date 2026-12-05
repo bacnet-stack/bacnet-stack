@@ -16,6 +16,12 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+[CVE-2026-144204](https://www.cve.org/CVERecord?id=CVE-2026-144204) -
+Authentication Bypass by Spoofing and Insufficient Control of Network Message Volume (Network Amplification) and Improper Verification of Source of a Communication Channel in bacnet-stack
+[GHSA-2jpr-mx8m-93qv](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-2jpr-mx8m-93qv)
+Patched versions: 1.4.8
+Pull Request: [#1669](https://github.com/bacnet-stack/bacnet-stack/pull/1669).
+
 Unbounded recursion through chained Channel objects allows unauthenticated stack exhaustion (incomplete fix for CVE-2026-47217)
 [GHSA-vg99-m2wc-mrfw](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-vg99-m2wc-mrfw)
 Patched versions: 1.4.8
