@@ -16,6 +16,12 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the Channel object against a chain of Channel members. The
+  object counts the nested Channel_Write_Members() calls. The count
+  stops at CHANNEL_WRITE_MEMBERS_DEPTH_MAX (default 4). The object
+  returns the error OBJECT, BUSY when the count reaches the limit.
+  (#1670)
+
 * Secured the BACnet/SC node switch to verify the peer VMAC in
   Connect-Accept when bsc_node_switch_connect() requests an explicit
   destination VMAC. The node switch disconnects the socket and drops

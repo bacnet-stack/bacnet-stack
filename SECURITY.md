@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Unbounded recursion through chained Channel objects allows unauthenticated stack exhaustion (incomplete fix for CVE-2026-47217)
+[GHSA-vg99-m2wc-mrfw](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-vg99-m2wc-mrfw)
+Patched versions: 1.4.8
+Pull Request: [#1670](https://github.com/bacnet-stack/bacnet-stack/pull/1670).
+
 BACnet/SC: initiator accepts a Connect-Accept whose VMAC differs from the requested VMAC
 [GHSA-q58j-9jgm-rhrm](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-q58j-9jgm-rhrm)
 Patched versions: 1.4.8
