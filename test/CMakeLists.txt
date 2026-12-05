@@ -187,6 +187,7 @@ list(APPEND testdirs
   bacnet/basic/program/ubasic
   # basic/service
   bacnet/basic/service/h_apdu
+  bacnet/basic/service/h_gas_a
   bacnet/basic/service/h_rpm_a
   bacnet/basic/service/s_getevent
   # basic/server

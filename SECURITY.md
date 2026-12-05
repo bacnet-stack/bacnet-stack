@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Out-of-bounds Read and Numeric Truncation Error and Incorrect Comparison in bacnet-stack
+[GHSA-2gf2-xmf5-63w5](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-2gf2-xmf5-63w5)
+Patched versions: 1.4.8
+Pull Request: [#1599](https://github.com/bacnet-stack/bacnet-stack/pull/1599).
+
 Pre-Auth Infinite Loop and OOB Read/Write via Negative Decode Length in Calendar_Write_Property()
 [GHSA-cr23-59mg-h2rc](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-cr23-59mg-h2rc)
 Patched versions: 1.4.7
