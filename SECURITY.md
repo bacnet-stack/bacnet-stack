@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Application data list encoding writes past a fixed buffer
+[GHSA-62g7-7gcm-p698](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-62g7-7gcm-p698)
+Patched versions: 1.4.8
+Pull Request: [#1681](https://github.com/bacnet-stack/bacnet-stack/pull/1681).
+
 Channel and Timer objects: chains created with CreateObject recurse once per object, so one WriteProperty exhausts the stack
 [GHSA-fc5w-9j6g-g5w9](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-fc5w-9j6g-g5w9)
 Patched versions: 1.4.8

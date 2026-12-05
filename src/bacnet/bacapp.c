@@ -978,6 +978,9 @@ int bacapp_encode_context_data_value(
                     apdu += len;
                 }
                 len = bacapp_encode_application_data(apdu, value);
+                if (len < 0) {
+                    return len;
+                }
                 apdu_len += len;
                 if (apdu) {
                     apdu += len;
@@ -1851,6 +1854,73 @@ int bacapp_encode_data(
         } else {
             apdu_len = bacapp_encode_application_data(apdu, value);
         }
+    }
+
+    return apdu_len;
+}
+
+/**
+ * @brief Encode the data and store it into apdu.
+ * @param apdu  Buffer to store the encoded data, or NULL for length only
+ * @param value  Pointer to a list of application value structures
+ * @return Length of the encoded data in bytes, or a negative value when
+ * a value in the list fails to encode
+ */
+int bacapp_encode_data_list(
+    uint8_t *apdu, const BACNET_APPLICATION_DATA_VALUE *object_value)
+{
+    int apdu_len = 0, len = 0;
+
+    while (object_value) {
+        len = bacapp_encode_data(apdu, object_value);
+        if (len < 0) {
+            return len;
+        }
+        apdu_len += len;
+        if (apdu) {
+            apdu += len;
+        }
+        object_value = object_value->next;
+    }
+    return apdu_len;
+}
+
+/**
+ * @brief Encode a list of values into a fixed buffer.
+ * Each value is measured with bacapp_encode_data(NULL, ...) before it is
+ * written, so a value that does not fit does not run past apdu_size.
+ * @param apdu Buffer to store the encoded data. Must be non-NULL when
+ * object_value is non-NULL.
+ * @param apdu_size Number of bytes available at apdu.
+ * @param object_value Head of the value list, or NULL.
+ * @return Encoded length in bytes, 0 when object_value is NULL, or
+ * BACNET_STATUS_ERROR when the list does not fit or encoding fails.
+ */
+int bacapp_encode_data_bounded(
+    uint8_t *apdu,
+    int apdu_size,
+    const BACNET_APPLICATION_DATA_VALUE *object_value)
+{
+    int apdu_len = 0;
+    int len = 0;
+
+    if (!object_value) {
+        return 0;
+    }
+    if (!apdu || (apdu_size <= 0)) {
+        return BACNET_STATUS_ERROR;
+    }
+    while (object_value) {
+        len = bacapp_encode_data(NULL, object_value);
+        if ((len < 0) || (len > (apdu_size - apdu_len))) {
+            return BACNET_STATUS_ERROR;
+        }
+        len = bacapp_encode_data(&apdu[apdu_len], object_value);
+        if ((len < 0) || (len > (apdu_size - apdu_len))) {
+            return BACNET_STATUS_ERROR;
+        }
+        apdu_len += len;
+        object_value = object_value->next;
     }
 
     return apdu_len;

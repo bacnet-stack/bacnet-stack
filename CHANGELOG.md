@@ -16,6 +16,12 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured list encoding of application data in bacapp. The encoder
+  measures each value before it writes the value. WriteProperty,
+  AddListElement, RemoveListElement, and uptransfer return an error
+  when the encoded list does not fit in the buffer. Before, a longer
+  list wrote past the end of the buffer. Added unit tests. (#1681)
+
 * Secured Device_Write_Property() in device.c and bacnet_device.c to limit
   nested property writes across Channel, Timer, and mixed object chains.
   Added BACNET_WRITE_PROPERTY_NESTING_MAX with a default of 5.

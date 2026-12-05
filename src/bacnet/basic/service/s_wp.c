@@ -55,6 +55,10 @@ uint8_t Send_Write_Property_Request_Data(
     if (!dcc_communication_enabled()) {
         return 0;
     }
+    if ((application_data_len < 0) ||
+        ((size_t)application_data_len > sizeof(data.application_data))) {
+        return 0;
+    }
     /* is the device bound? */
     status = address_get_by_device(device_id, &max_apdu, &dest);
     /* is there a tsm available? */
@@ -77,6 +81,19 @@ uint8_t Send_Write_Property_Request_Data(
             &data.application_data[0], &application_data[0],
             application_data_len);
         data.priority = priority;
+        len = wp_encode_apdu(NULL, invoke_id, &data);
+        if ((pdu_len < 0) || (len <= 0) ||
+            ((size_t)pdu_len > sizeof(Handler_Transmit_Buffer)) ||
+            ((size_t)len >
+             (sizeof(Handler_Transmit_Buffer) - (size_t)pdu_len))) {
+            tsm_free_invoke_id(invoke_id);
+            invoke_id = 0;
+            debug_fprintf(
+                stderr,
+                "Failed to Send WriteProperty Request "
+                "(exceeds transmit buffer size)!\n");
+            return invoke_id;
+        }
         len =
             wp_encode_apdu(&Handler_Transmit_Buffer[pdu_len], invoke_id, &data);
         pdu_len += len;
@@ -132,22 +149,12 @@ uint8_t Send_Write_Property_Request(
     uint32_t array_index)
 {
     uint8_t application_data[MAX_APDU] = { 0 };
-    int apdu_len = 0, len = 0;
+    int apdu_len = 0;
 
-    while (object_value) {
-        debug_printf(
-            "WriteProperty service: "
-            "%s tag=%d\n",
-            (object_value->context_specific ? "context" : "application"),
-            (int)(object_value->context_specific ? object_value->context_tag
-                                                 : object_value->tag));
-        len = bacapp_encode_data(&application_data[apdu_len], object_value);
-        if ((len + apdu_len) < MAX_APDU) {
-            apdu_len += len;
-        } else {
-            return 0;
-        }
-        object_value = object_value->next;
+    apdu_len = bacapp_encode_data_bounded(
+        application_data, (int)sizeof(application_data), object_value);
+    if (apdu_len < 0) {
+        return 0;
     }
 
     return Send_Write_Property_Request_Data(
