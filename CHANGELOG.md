@@ -142,6 +142,11 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed bvlc6_address_to_ascii() so snprintf_shift() keeps the write
+  pointer inside the buffer when the formatted text does not fit. A short
+  buffer no longer moves the pointer past the end. Added a unit test.
+  (#1684)
+
 * Fixed BVLC-SC header option validation in bvlc-sc.c and bsc-socket.c to
   accept and skip unsupported received header options by their Header Length
   instead of rejecting every option except Secure Path and Proprietary with
