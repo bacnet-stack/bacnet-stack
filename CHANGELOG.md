@@ -142,6 +142,12 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the handler_device_communication_control() function to check the
+  password before it denies the deprecated DISABLE value. A DISABLE request
+  without the valid password now gets the error SECURITY, PASSWORD_FAILURE.
+  A DISABLE request with the valid password still gets the error SERVICES,
+  SERVICE_REQUEST_DENIED. Added a unit test. (#1650)
+
 * Fixed the ReadPropertyMultiple handler to skip the Property_List
   property in the special properties ALL, REQUIRED, and OPTIONAL. Added a
   unit test. (#1643)

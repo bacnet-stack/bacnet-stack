@@ -209,6 +209,7 @@ list(APPEND testdirs
   bacnet/basic/service/h_arf
   bacnet/basic/service/h_awf
   bacnet/basic/service/h_cov
+  bacnet/basic/service/h_dcc
   bacnet/basic/service/h_rpm
   bacnet/basic/service/h_rpm_a
   bacnet/basic/service/h_rr
