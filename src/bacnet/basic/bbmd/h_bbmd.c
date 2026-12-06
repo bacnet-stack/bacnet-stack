@@ -308,6 +308,29 @@ static bool bbmd_bdt_member_mask_is_unicast(const BACNET_IP_ADDRESS *addr)
     return unicast;
 }
 
+/**
+ * @brief Determines if a B/IPv4 address is a valid, unexpired FDT member
+ * @param addr - B/IPv4 address that is sought
+ * @return true if addr is found in the FDT and has not expired
+ */
+static bool bbmd_fdt_member_valid(const BACNET_IP_ADDRESS *addr)
+{
+    unsigned i = 0; /* loop counter */
+
+    if (!addr) {
+        return false;
+    }
+    for (i = 0; i < MAX_FD_ENTRIES; i++) {
+        if (FD_Table[i].valid && FD_Table[i].ttl_seconds_remaining) {
+            if (!bvlc_address_different(&FD_Table[i].dest_address, addr)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 /** Send a BVLL Forwarded-NPDU message on its local IP subnet using
  * the local B/IP broadcast address as the destination address.
  *
@@ -723,6 +746,11 @@ int bvlc_bbmd_disabled_handler(
                 break;
             case BVLC_FORWARDED_NPDU:
                 debug_print_bip("Received Forwarded-NPDU", addr);
+                if (bbmd_address_match_self(addr)) {
+                    /* ignore forwards from my IPv4 address */
+                    debug_print_string("Dropped Forwarded-NPDU from me!");
+                    break;
+                }
                 function_len = bvlc_decode_forwarded_npdu(
                     pdu, pdu_len, &fwd_address, NULL, 0, &npdu_len);
                 if (function_len) {
@@ -733,7 +761,18 @@ int bvlc_bbmd_disabled_handler(
                     }
                     bvlc_ip_address_to_bacnet_local(src, &fwd_address);
                     offset = header_len + function_len - npdu_len;
-                    debug_print_npdu("Forwarded-NPDU", offset, npdu_len);
+                    /* BTL test: verifies that the IUT will quietly discard any
+                       Confirmed-Request-PDU, whose destination address is a
+                       multicast or broadcast address, received from the
+                       network layer. */
+                    npdu = &mtu[offset];
+                    if (npdu_confirmed_service(npdu, npdu_len)) {
+                        offset = 0;
+                        debug_print_string(
+                            "Dropped Forwarded-NPDU: Confirmed Service!");
+                    } else {
+                        debug_print_npdu("Forwarded-NPDU", offset, npdu_len);
+                    }
                 } else {
                     debug_print_string("Dropped Forwarded-NPDU: Malformed!");
                 }
@@ -929,6 +968,11 @@ int bvlc_bbmd_enabled_handler(
             break;
         case BVLC_FORWARDED_NPDU:
             debug_print_bip("Received Forwarded-NPDU", addr);
+            if (bbmd_address_match_self(addr)) {
+                /* ignore forwards from my IPv4 address */
+                debug_print_string("Dropped Forwarded-NPDU from me!");
+                break;
+            }
             /* Upon receipt of a BVLL Forwarded-NPDU message, a BBMD shall
                process it according to whether it was received from a peer
                BBMD as the result of a directed broadcast or a unicast
@@ -958,6 +1002,18 @@ int bvlc_bbmd_enabled_handler(
                     debug_print_string("Dropped Forwarded-NPDU from me!");
                     break;
                 }
+                offset = header_len + function_len - npdu_len;
+                npdu = &mtu[offset];
+                /* BTL test: verifies that the IUT will quietly discard any
+                   Confirmed-Request-PDU, whose destination address is a
+                   multicast or broadcast address, received from the
+                   network layer. */
+                if (npdu_confirmed_service(npdu, npdu_len)) {
+                    offset = 0;
+                    debug_print_string(
+                        "Dropped Forwarded-NPDU: Confirmed Service!");
+                    break;
+                }
                 if (bbmd_bdt_member_mask_is_unicast(addr)) {
                     /*  Upon receipt of a BVLL Forwarded-NPDU message
                         from a BBMD which is in the receiving BBMD's BDT,
@@ -970,8 +1026,6 @@ int bvlc_bbmd_enabled_handler(
                 /*  In addition, the constructed BVLL Forwarded-NPDU
                     message shall be unicast to each foreign device in
                     the BBMD's FDT. */
-                offset = header_len + function_len - npdu_len;
-                npdu = &mtu[offset];
                 (void)bbmd_fdt_forward_npdu(
                     &fwd_address, npdu, npdu_len, false);
                 /* prepare the message for me! */
@@ -1070,27 +1124,63 @@ int bvlc_bbmd_enabled_handler(
         case BVLC_DISTRIBUTE_BROADCAST_TO_NETWORK:
             debug_print_bip("Received Distribute-Broadcast-To-Network", addr);
             /* Upon receipt of a BVLL Distribute-Broadcast-To-Network message
-               from a foreign device, the receiving BBMD shall transmit a
-               BVLL Forwarded-NPDU message on its local IP subnet using the
-               local B/IP broadcast address as the destination address. In
-               addition, a Forwarded-NPDU message shall be sent to each entry
-               in its BDT as described in the case of the receipt of a
-               BVLL Original-Broadcast-NPDU as well as directly to each foreign
-               device currently in the BBMD's FDT except the originating
-               node. If the BBMD is unable to perform the forwarding function,
-               it shall return a BVLC-Result message to the foreign device
-               with a result code of X'0060' indicating that the forwarding
-               attempt was unsuccessful */
-            npdu_len = bbmd_forward_npdu(addr, pdu, pdu_len);
-            if (npdu_len > 0) {
-                (void)bbmd_fdt_forward_npdu(addr, pdu, pdu_len, false);
-                (void)bbmd_bdt_forward_npdu(addr, pdu, pdu_len, false);
+               from a registered foreign device, the receiving BBMD shall
+               transmit a BVLL Forwarded-NPDU message on its local IP subnet
+               using the local B/IP broadcast address as the destination
+               address. In addition, a Forwarded-NPDU message shall be sent
+               to each entry in its BDT as described in the case of the
+               receipt of a BVLL Original-Broadcast-NPDU as well as directly
+               to each foreign device currently in the BBMD's FDT except the
+               originating node. If the BBMD is unable to perform the
+               forwarding function, or the message was not received from a
+               registered foreign device, then it shall return a BVLC-Result
+               message to the foreign device with a result code of X'0060'
+               indicating that the forwarding attempt was unsuccessful. */
+            if (!bbmd_fdt_member_valid(addr)) {
+                result_code = BVLC_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK;
+                send_result = true;
+                offset = 0;
+                debug_print_string(
+                    "Dropped Distribute-Broadcast-To-Network: Not in FDT!");
+                break;
+            }
+            function_len = bvlc_decode_distribute_broadcast_to_network(
+                pdu, pdu_len, NULL, 0, &npdu_len);
+            if (function_len > 0) {
+                offset = header_len + function_len - npdu_len;
+                npdu = &mtu[offset];
+                /* BTL test: verifies that the IUT will quietly discard any
+                   Confirmed-Request-PDU, whose destination address is a
+                   multicast or broadcast address, received from the
+                   network layer. */
+                if (npdu_confirmed_service(npdu, npdu_len)) {
+                    offset = 0;
+                    debug_print_string(
+                        "Dropped Distribute-Broadcast-To-Network: "
+                        "Confirmed Service!");
+                } else {
+                    if (bbmd_forward_npdu(addr, npdu, npdu_len) > 0) {
+                        (void)bbmd_fdt_forward_npdu(
+                            addr, npdu, npdu_len, false);
+                        (void)bbmd_bdt_forward_npdu(
+                            addr, npdu, npdu_len, false);
+                        /* prepare the message for me! */
+                        bvlc_ip_address_to_bacnet_local(src, addr);
+                        debug_print_npdu(
+                            "Distribute-Broadcast-To-Network", offset,
+                            npdu_len);
+                    } else {
+                        result_code =
+                            BVLC_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK;
+                        send_result = true;
+                        offset = 0;
+                    }
+                }
             } else {
                 result_code = BVLC_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK;
                 send_result = true;
+                offset = 0;
             }
-            /* not an NPDU */
-            offset = 0;
             break;
         case BVLC_ORIGINAL_UNICAST_NPDU:
             /* This message is used to send directed NPDUs to

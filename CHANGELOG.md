@@ -17,6 +17,16 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured bvlc_bbmd_enabled_handler() in h_bbmd.c to check that a
+  Distribute-Broadcast-To-Network sender is an active Foreign Device Table
+  entry. The handler returns BVLC_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK
+  when the table has no active entry for the sender. Both
+  bvlc_bbmd_enabled_handler() and bvlc_bbmd_disabled_handler() now discard
+  confirmed service requests in Distribute-Broadcast-To-Network and
+  Forwarded-NPDU messages. Both handlers drop Forwarded-NPDU frames from the
+  local BBMD address. The bvlc_bbmd_enabled_handler() function delivers valid
+  unconfirmed Distribute-Broadcast-To-Network NPDUs to the local application.
+  Added unit tests. (#1669)
 * Secured the Channel object to limit nested member writes. The object
   keeps the per-object writeback flag and adds a process-wide depth
   counter. CHANNEL_WRITE_MEMBERS_DEPTH_MAX defaults to 4. A write that
