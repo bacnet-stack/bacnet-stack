@@ -142,6 +142,10 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the ReadPropertyMultiple handler to skip the Property_List
+  property in the special properties ALL, REQUIRED, and OPTIONAL. Added a
+  unit test. (#1643)
+
 * Fixed the Network Port object and the Device object to return the error
   PROPERTY, VALUE_OUT_OF_RANGE when a write sets the MS/TP Max_Info_Frames
   property to 0 or above 255. Network_Port_MSTP_Max_Info_Frames_Set() refuses
