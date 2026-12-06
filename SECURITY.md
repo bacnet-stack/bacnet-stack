@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Uncontrolled recursion through a chain of Timer objects leads to remote stack overflow (incomplete fix for CVE-2026-49341)
+[GHSA-5q3g-6rxp-9crx](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-5q3g-6rxp-9crx)
+Patched versions: 1.6.3
+Pull Request: [#1674](https://github.com/bacnet-stack/bacnet-stack/pull/1674).
+
 BACnet/SC: NULL pointer dereference crashes a hub or node on a malformed first message
 [GHSA-xgh8-vq3f-3jrf](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-xgh8-vq3f-3jrf)
 Patched versions: 1.6.3

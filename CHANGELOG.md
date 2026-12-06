@@ -17,6 +17,11 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the Timer object to limit nested member writes. The object
+  keeps the per-object writeback flag and adds a process-wide depth
+  counter. BACNET_TIMER_WRITE_MEMBERS_DEPTH_MAX defaults to 4. A chained
+  write that exceeds the depth returns false.
+  Added Timer_Write_Members_Depth_Max() and a unit test. (#1674)
 * Secured bsc_node_add_failed_request_info() in bsc-node.c to guard NULL
   peer, VMAC, and UUID pointers and zero-fill absent fields, preventing a
   NULL pointer dereference when the first BVLC-SC message on a new connection
