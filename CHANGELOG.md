@@ -142,6 +142,12 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed bvlc-sc.c to encode and decode 16-bit BVLC-SC fields most
+  significant octet first with encode_unsigned16() and decode_unsigned16()
+  instead of memcpy(). This covers Message ID, Error Class, Error Code,
+  Max-BVLC-Length, Max-NPDU-Length, Vendor Identifier, and proprietary
+  option Header Length. Added a unit test. (#1656)
+
 * Fixed datalink_get_my_address() and datalink_get_broadcast_address() in
   datalink.c to initialize the output BACNET_ADDRESS when the transport is
   DATALINK_NONE. datalink_get_my_address() zeroes the address, and
