@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Out-of-bounds Read and Numeric Truncation Error and Incorrect Comparison in bacnet-stack
+[GHSA-2gf2-xmf5-63w5](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-2gf2-xmf5-63w5)
+Patched versions: 1.6.3
+Pull Request: [#1599](https://github.com/bacnet-stack/bacnet-stack/pull/1599).
+
 RAMFS record replace over-allocates by one byte per AtomicWriteFile, exposing uninitialized heap memory and growing the file without bound
 [GHSA-ffxr-qj4m-7v9w](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-ffxr-qj4m-7v9w)
 Patched versions: 1.6.3

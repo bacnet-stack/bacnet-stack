@@ -40,22 +40,21 @@ void get_alarm_summary_ack_handler(
     BACNET_ADDRESS *src,
     BACNET_CONFIRMED_SERVICE_ACK_DATA *service_data)
 {
-    uint16_t apdu_len = 0;
+    int apdu_len = 0;
     uint16_t len = 0;
     BACNET_GET_ALARM_SUMMARY_DATA data;
 
     (void)src;
     (void)service_data;
-    while (service_len - len) {
+    while (service_len > len) {
         apdu_len = get_alarm_summary_ack_decode_apdu_data(
             &service_request[len], service_len - len, &data);
-
-        len += apdu_len;
-
-        if (apdu_len > 0) {
-            /* FIXME: Add code to process data */
-        } else {
+        /* A malformed tag returns BACNET_STATUS_ERROR (-1). Storing that
+           length in an unsigned value made the loop read past the APDU. */
+        if ((apdu_len <= 0) || ((size_t)apdu_len > (service_len - len))) {
             break;
         }
+        len += (uint16_t)apdu_len;
+        /* FIXME: Add code to process data */
     }
 }

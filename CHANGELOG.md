@@ -17,6 +17,11 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the GetAlarmSummary-ACK handler to keep the decoder length as an
+  int. A malformed tag returned -1. The handler stored that length in a
+  uint16_t, so the loop read past the end of the APDU. The handler now stops
+  when the length is not positive or is longer than the bytes that remain.
+  (#1599)
 * Secured bacfile_ramfs_write_record_data() in bramfs.c to remove an extra
   byte from the buffer size calculation when replacing an existing record.
   The extra byte left uninitialized realloc() memory at the end of the file,
