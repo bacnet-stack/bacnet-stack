@@ -142,6 +142,12 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the Linux and BSD receive functions for BACnet/IP, BACnet/IPv6,
+  Ethernet, ARCNET, and RS-485 to use poll() instead of select(). Applied
+  the same change to apps/router/ipmodule.c and
+  apps/modbus-gateway/modbus_rtu.c. FD_SET() wrote past the fd_set on the
+  stack for descriptor numbers at or above FD_SETSIZE. (#1668)
+
 * Fixed the BACnet/SC WebSocket client ports to set cinfo.alpn to "http/1.1"
   instead of "h2;http/1.1". (#1662)
 

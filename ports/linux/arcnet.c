@@ -6,6 +6,8 @@
  *
  *********************************************************************/
 #include <stdint.h>
+#include <limits.h>
+#include <poll.h>
 #include "bacnet/bacdef.h"
 #include "bacnet/npdu.h"
 #include "bacnet/datalink/arcnet.h"
@@ -248,9 +250,7 @@ uint16_t arcnet_receive(
     int received_bytes;
     uint8_t buf[512] = { 0 }; /* data */
     uint16_t pdu_len = 0; /* return value */
-    fd_set read_fds;
-    int max;
-    struct timeval select_timeout;
+    struct pollfd fds[1];
     struct archdr *pkt = (struct archdr *)buf;
 
     /* Make sure the socket is open */
@@ -259,21 +259,16 @@ uint16_t arcnet_receive(
     }
 
     /* we could just use a non-blocking socket, but that consumes all
-       the CPU time.  We can use a timeout; it is only supported as
-       a select. */
-    if (timeout >= 1000) {
-        select_timeout.tv_sec = timeout / 1000;
-        select_timeout.tv_usec =
-            1000 * (timeout - select_timeout.tv_sec * 1000);
-    } else {
-        select_timeout.tv_sec = 0;
-        select_timeout.tv_usec = 1000 * timeout;
+       the CPU time.  We can use a timeout with poll(), which unlike
+       select() has no FD_SETSIZE limit on the descriptor number. */
+    if (timeout > (unsigned)INT_MAX) {
+        timeout = (unsigned)INT_MAX;
     }
-    FD_ZERO(&read_fds);
-    FD_SET(ARCNET_Sock_FD, &read_fds);
-    max = ARCNET_Sock_FD;
+    fds[0].fd = ARCNET_Sock_FD;
+    fds[0].events = POLLIN;
+    fds[0].revents = 0;
 
-    if (select(max + 1, &read_fds, NULL, NULL, &select_timeout) > 0) {
+    if (poll(fds, 1, (int)timeout) > 0) {
         received_bytes = read(ARCNET_Sock_FD, &buf[0], sizeof(buf));
     } else {
         return 0;

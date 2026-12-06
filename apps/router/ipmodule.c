@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
+#include <poll.h>
 #include <sys/ipc.h>
 #include "ipmodule.h"
 #include "bacnet/bacint.h"
@@ -22,8 +24,6 @@ uint8_t test_packet[] = { 0x81, 0x0a, 0x00, 0x16, /* BVLC header */
                           0x00, 0x02, 0x19, 0x55 }; /* APDU */
 #endif
 
-/* BUG with optimize Os */
-/* *** bit out of range 0 - FD_SETSIZE on fd_set ***: terminated */
 void *dl_ip_thread(void *pArgs)
 {
     MSGBOX_ID msgboxid;
@@ -288,8 +288,7 @@ int dl_ip_recv(
 {
     int received_bytes = 0;
     uint16_t buff_len = 0; /* return value */
-    fd_set read_fds;
-    struct timeval select_timeout;
+    struct pollfd fds[1];
     struct sockaddr_in sin = { 0 };
     socklen_t sin_len = sizeof(sin);
     int ret;
@@ -299,17 +298,13 @@ int dl_ip_recv(
         return 0;
     }
 
-    if (timeout >= 1000) {
-        select_timeout.tv_sec = timeout / 1000;
-        select_timeout.tv_usec =
-            1000 * (timeout - select_timeout.tv_sec * 1000);
-    } else {
-        select_timeout.tv_sec = 0;
-        select_timeout.tv_usec = 1000 * timeout;
+    /* poll() is used since select() fails for descriptors >= FD_SETSIZE */
+    if (timeout > (unsigned)INT_MAX) {
+        timeout = (unsigned)INT_MAX;
     }
-
-    FD_ZERO(&read_fds);
-    FD_SET(data->socket, &read_fds);
+    fds[0].fd = data->socket;
+    fds[0].events = POLLIN;
+    fds[0].revents = 0;
 
 #ifdef TEST_PACKET
     received_bytes = sizeof(test_packet);
@@ -317,7 +312,7 @@ int dl_ip_recv(
     sin.sin_addr.s_addr = 0x7E1D40A;
     sin.sin_port = 0xC0BA;
 #else
-    ret = select(data->socket + 1, &read_fds, NULL, NULL, &select_timeout);
+    ret = poll(fds, 1, (int)timeout);
     /* see if there is a packet for us */
     if (ret > 0) {
         received_bytes = recvfrom(
