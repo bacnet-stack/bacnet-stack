@@ -142,6 +142,9 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the BACnet/SC WebSocket client ports to set cinfo.alpn to "http/1.1"
+  instead of "h2;http/1.1". (#1662)
+
 * Fixed bvlc-sc.c to encode and decode 16-bit BVLC-SC fields most
   significant octet first with encode_unsigned16() and decode_unsigned16()
   instead of memcpy(). This covers Message ID, Error Class, Error Code,
