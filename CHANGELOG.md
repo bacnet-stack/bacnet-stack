@@ -142,6 +142,11 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the Linux MS/TP port to define the dlmstp_send_pdu_queue_empty()
+  and dlmstp_send_pdu_queue_full() functions. An application that called
+  them did not link. The functions read the queue under the mutex of
+  dlmstp_send_pdu(). Added a unit test. (#1640)
+
 * Fixed Protocol_Object_Types_Supported to set the bit of a standard object
   type that has a CreateObject function, even when it has no instances. The
   fix applies to both Device implementations, the client Device, and the
