@@ -142,6 +142,12 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed Protocol_Object_Types_Supported to set a bit only for an object type
+  that is less than MAX_ASHRAE_OBJECT_TYPE. A proprietary object type no
+  longer sets the bit of a standard type. The fix applies to the Device
+  objects, the piface application, and the at91sam7s, bdk-atxx4-mstp,
+  stm32f10x, stm32f4xx, and xplained ports. Added unit tests. (#1618)
+
 * Fixed the required and optional property lists for the conformance tests
   135.1-9.20.1.8 and 135.1-9.20.1.9. Moved Maintenance_Required to the
   optional list of the Life Safety Zone object. Removed Description from
