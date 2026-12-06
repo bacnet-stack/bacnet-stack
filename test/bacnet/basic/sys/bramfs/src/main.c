@@ -548,6 +548,119 @@ static void test_BRAMFS_record_replace_shorter(void)
 }
 
 /**
+ * @brief Unit Test for record replacement file size and record count
+ *  invariants (regression test for 1-byte over-allocation per replace)
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bramfs_tests, test_BRAMFS_record_replace_size)
+#else
+static void test_BRAMFS_record_replace_size(void)
+#endif
+{
+    const char *pathname = "testfile_replace_size.txt";
+    const char rec_hello[] = "HELLO";
+    const char rec_world[] = "WORLD";
+    const char rec_longer[] = "LONG_RECORD";
+    const char rec_short[] = "HI";
+    const char rec_end[] = "END";
+    uint8_t read_buf[32] = { 0 };
+    size_t expected_size = 0;
+    size_t i;
+    bool status = false;
+
+    bacfile_ramfs_init();
+
+    /* Append a single record: "HELLO\0" => 6 bytes, 1 record */
+    status = bacfile_ramfs_write_record_data(
+        pathname, -1, 0, (const uint8_t *)rec_hello, strlen(rec_hello));
+    zassert_true(status, "Initial append should succeed");
+    expected_size = strlen(rec_hello) + 1;
+    zassert_equal(
+        bacfile_ramfs_file_size(pathname), expected_size,
+        "Initial file size should be %zu", expected_size);
+    zassert_equal(
+        bacfile_ramfs_record_count(pathname), 1U,
+        "Initial record count should be 1");
+
+    /* Repeated same-length replace must not grow file size or record count */
+    for (i = 0; i < 20; i++) {
+        status = bacfile_ramfs_write_record_data(
+            pathname, 0, 0, (const uint8_t *)rec_hello, strlen(rec_hello));
+        zassert_true(status, "Same-length replace %zu should succeed", i);
+        zassert_equal(
+            bacfile_ramfs_file_size(pathname), expected_size,
+            "File size must stay %zu after replace %zu", expected_size, i);
+        zassert_equal(
+            bacfile_ramfs_record_count(pathname), 1U,
+            "Record count must stay 1 after replace %zu", i);
+    }
+
+    /* Append a second record and verify no trailing garbage bytes exist */
+    status = bacfile_ramfs_write_record_data(
+        pathname, -1, 0, (const uint8_t *)rec_end, strlen(rec_end));
+    zassert_true(status, "Append after replaces should succeed");
+    expected_size += strlen(rec_end) + 1;
+    zassert_equal(
+        bacfile_ramfs_file_size(pathname), expected_size,
+        "File size after append should be %zu", expected_size);
+    zassert_equal(
+        bacfile_ramfs_record_count(pathname), 2U,
+        "Record count after append should be 2");
+    memset(read_buf, 0, sizeof(read_buf));
+    status = bacfile_ramfs_read_record_data(
+        pathname, 1, 0, read_buf, sizeof(read_buf));
+    zassert_true(status, "Reading appended record should succeed");
+    zassert_equal(
+        strcmp((const char *)read_buf, rec_end), 0,
+        "Appended record should match without leaked bytes");
+
+    /* Replace middle record with longer, shorter, and empty records */
+    status = bacfile_ramfs_write_record_data(
+        pathname, 0, 0, (const uint8_t *)rec_longer, strlen(rec_longer));
+    zassert_true(status, "Longer replace should succeed");
+    expected_size = strlen(rec_longer) + 1 + strlen(rec_end) + 1;
+    zassert_equal(
+        bacfile_ramfs_file_size(pathname), expected_size,
+        "File size after longer replace should be %zu", expected_size);
+    zassert_equal(bacfile_ramfs_record_count(pathname), 2U, NULL);
+
+    status = bacfile_ramfs_write_record_data(
+        pathname, 0, 0, (const uint8_t *)rec_short, strlen(rec_short));
+    zassert_true(status, "Shorter replace should succeed");
+    expected_size = strlen(rec_short) + 1 + strlen(rec_end) + 1;
+    zassert_equal(
+        bacfile_ramfs_file_size(pathname), expected_size,
+        "File size after shorter replace should be %zu", expected_size);
+    zassert_equal(bacfile_ramfs_record_count(pathname), 2U, NULL);
+
+    status =
+        bacfile_ramfs_write_record_data(pathname, 0, 0, (const uint8_t *)"", 0);
+    zassert_true(status, "Empty replace should succeed");
+    expected_size = 1 + strlen(rec_end) + 1;
+    zassert_equal(
+        bacfile_ramfs_file_size(pathname), expected_size,
+        "File size after empty replace should be %zu", expected_size);
+    zassert_equal(bacfile_ramfs_record_count(pathname), 2U, NULL);
+
+    /* Replace last record and verify exact size and contents */
+    status = bacfile_ramfs_write_record_data(
+        pathname, 1, 0, (const uint8_t *)rec_world, strlen(rec_world));
+    zassert_true(status, "Last record replace should succeed");
+    expected_size = 1 + strlen(rec_world) + 1;
+    zassert_equal(
+        bacfile_ramfs_file_size(pathname), expected_size,
+        "File size after last record replace should be %zu", expected_size);
+    zassert_equal(bacfile_ramfs_record_count(pathname), 2U, NULL);
+    memset(read_buf, 0, sizeof(read_buf));
+    status = bacfile_ramfs_read_record_data(
+        pathname, 1, 0, read_buf, sizeof(read_buf));
+    zassert_true(status, NULL);
+    zassert_equal(strcmp((const char *)read_buf, rec_world), 0, NULL);
+
+    bacfile_ramfs_deinit();
+}
+
+/**
  * @}
  */
 
@@ -564,7 +677,8 @@ void test_main(void)
         ztest_unit_test(test_BRAMFS_invalid_stream_positions),
         ztest_unit_test(test_BRAMFS_invalid_record_positions),
         ztest_unit_test(test_BRAMFS_consecutive_appends),
-        ztest_unit_test(test_BRAMFS_record_replace_shorter));
+        ztest_unit_test(test_BRAMFS_record_replace_shorter),
+        ztest_unit_test(test_BRAMFS_record_replace_size));
 
     ztest_run_test_suite(bramfs_tests);
 }

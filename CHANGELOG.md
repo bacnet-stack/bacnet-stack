@@ -17,6 +17,12 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured bacfile_ramfs_write_record_data() in bramfs.c to remove an extra
+  byte from the buffer size calculation when replacing an existing record.
+  The extra byte left uninitialized realloc() memory at the end of the file,
+  grew the file size without limit, corrupted the record count, and exposed
+  uninitialized heap memory to AtomicReadFile requests. Added a unit test.
+  (#1672)
 * Secured the lighting operation decoders to reject an out-of-range
   enumerated value. The old check used a value that was always zero. Added
   boundary tests. (#1645)

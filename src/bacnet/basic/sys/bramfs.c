@@ -439,8 +439,10 @@ bool bacfile_ramfs_write_record_data(
                     return false; /* out of memory */
                 }
             }
-            /* reallocate file to make room for new record */
-            new_size = pFile->size - record_len + fileDataStrLen + 1;
+            /* reallocate file to make room for new record
+               (pFile->size already includes the old record's null terminator)
+             */
+            new_size = pFile->size - record_len + fileDataStrLen;
             record = realloc(pFile->data, new_size);
             if (!record) {
                 free(tail_data);
