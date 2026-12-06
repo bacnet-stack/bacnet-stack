@@ -142,6 +142,12 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the Analog, Binary, and Multi-state Input, Output, and Value objects
+  to allow WriteProperty of Reliability while Out_Of_Service is TRUE. Added
+  write_property_reliability_decode() to wp.c. Fixed
+  Binary_Input_Write_Property() and Binary_Value_Write_Property() to return
+  false for an unknown instance. Added unit tests. (#1623)
+
 * Fixed the Database_Revision to increment after a successful Object_Name
   write of a child object in both Device implementations. A write of the
   same name or a rejected write leaves the revision unchanged. Added unit

@@ -130,6 +130,13 @@ bool write_property_unsigned_decode(
     BACNET_UNSIGNED_INTEGER maximum);
 
 BACNET_STACK_EXPORT
+bool write_property_reliability_decode(
+    BACNET_WRITE_PROPERTY_DATA *wp_data,
+    bool out_of_service,
+    BACNET_RELIABILITY *value,
+    uint32_t maximum);
+
+BACNET_STACK_EXPORT
 bool write_property_relinquish_bypass(
     BACNET_WRITE_PROPERTY_DATA *wp_data,
     write_property_member_of_object member_of_object);
