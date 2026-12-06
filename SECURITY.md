@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+BACnet Stack GetAlarmSummary max-APDU underflow allows out-of-bounds write to Handler_Transmit_Buffer
+[GHSA-683x-vc37-h9gw](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-683x-vc37-h9gw)
+Patched versions: 1.6.3
+Pull Request: [#1633](https://github.com/bacnet-stack/bacnet-stack/pull/1633).
+
 bacnet-stack Life Safety Zone backup encoder stack-based buffer overflow
 [GHSA-gffw-6gc4-vcp7](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-gffw-6gc4-vcp7)
 Patched versions: 1.6.3
