@@ -17,6 +17,11 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the BACnet/SC node switch to verify the peer VMAC in
+  Connect-Accept when bsc_node_switch_connect() requests an explicit
+  destination VMAC. The node switch disconnects the socket and drops
+  received PDUs when the peer VMAC does not match. URL-based connections
+  still accept the peer VMAC. Added unit tests. (#1667)
 * Secured node_alloc_address_resolution() in bsc-node.c to reset the VMAC,
   URL count, used flag, and freshness timer on eviction. When the address
   resolution table was full, eviction cleared only urls_num and kept the
