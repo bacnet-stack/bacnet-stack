@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+BACnet/SC: NULL pointer dereference crashes a hub or node on a malformed first message
+[GHSA-xgh8-vq3f-3jrf](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-xgh8-vq3f-3jrf)
+Patched versions: 1.6.3
+Pull Request: [#1675](https://github.com/bacnet-stack/bacnet-stack/pull/1675).
+
 [CVE-2026-144204](https://www.cve.org/CVERecord?id=CVE-2026-144204) -
 Authentication Bypass by Spoofing and Insufficient Control of Network Message Volume (Network Amplification) and Improper Verification of Source of a Communication Channel in bacnet-stack
 [GHSA-2jpr-mx8m-93qv](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-2jpr-mx8m-93qv)

@@ -17,6 +17,11 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured bsc_node_add_failed_request_info() in bsc-node.c to guard NULL
+  peer, VMAC, and UUID pointers and zero-fill absent fields, preventing a
+  NULL pointer dereference when the first BVLC-SC message on a new connection
+  fails to decode. Added a NULL node check in
+  bsc_node_store_failed_request_info() and a unit test. (#1675)
 * Secured bvlc_bbmd_enabled_handler() in h_bbmd.c to check that a
   Distribute-Broadcast-To-Network sender is an active Foreign Device Table
   entry. The handler returns BVLC_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK
