@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Router: broadcast messages are never freed when no port is eligible, leaking memory on single-port or degraded topologies
+[GHSA-v4f4-v592-gg8x](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-v4f4-v592-gg8x)
+Patched versions: 1.6.3
+Pull Request: [#1673](https://github.com/bacnet-stack/bacnet-stack/pull/1673).
+
 BACnet/IPv6 BBMD: VMAC table has no size limit or ageing, so spoofed Forwarded-NPDUs grow it and slow every datagram
 [GHSA-2x5j-rvc7-864h](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-2x5j-rvc7-864h)
 Patched versions: 1.6.3

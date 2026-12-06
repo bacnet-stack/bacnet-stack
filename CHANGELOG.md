@@ -17,6 +17,12 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the BACnet router application (apps/router) to fix MSG_DATA
+  reference counting and free unsent broadcast and network messages. Added
+  send_to_ports() in network_layer.c to track queued recipients, release
+  references on failed sends, and free messages when no port receives them.
+  Guarded free_data() against NULL input and freed failed single-target
+  sends in main(). Added unit tests. (#1673)
 * Secured the BACnet/IPv6 VMAC table to limit entries to VMAC_TABLE_SIZE_MAX
   (default 512) with least-recently-used eviction and TTL ageing via
   VMAC_Maintenance_Timer() in bvlc6_maintenance_timer(). Updated
