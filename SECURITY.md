@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Stack out-of-bounds write in string_splite() serving SC Accept-URIs properties
+[GHSA-wff2-29hg-qgrg](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-wff2-29hg-qgrg)
+Patched versions: 1.6.3
+Pull Request: [#1642](https://github.com/bacnet-stack/bacnet-stack/pull/1642).
+
 Unauthenticated heap out-of-bounds read in reference router NPDU handler (process_network_message)
 [GHSA-x5jw-xxvc-4m9v](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-x5jw-xxvc-4m9v)
 Patched versions: 1.6.3
