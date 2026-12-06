@@ -777,6 +777,10 @@ bool OctetString_Value_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data)
             }
             break;
     }
+    if (status && (wp_data->object_property != PROP_PRESENT_VALUE)) {
+        BACnet_Write_Property_Notification(
+            OBJECT_OCTETSTRING_VALUE, wp_data->object_instance);
+    }
 
     return status;
 }

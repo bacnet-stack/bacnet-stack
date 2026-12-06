@@ -4076,6 +4076,10 @@ static bool Device_Write_Property_Object(BACNET_WRITE_PROPERTY_DATA *wp_data)
         wp_data->error_class = ERROR_CLASS_OBJECT;
         wp_data->error_code = ERROR_CODE_UNKNOWN_OBJECT;
     }
+    if (status && (wp_data->object_property != PROP_PRESENT_VALUE)) {
+        BACnet_Write_Property_Notification(
+            OBJECT_DEVICE, wp_data->object_instance);
+    }
 
     return (status);
 }
