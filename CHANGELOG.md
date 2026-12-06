@@ -142,6 +142,14 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the Notification_Class_Write_Property() function. Priority uses
+  bacnet_array_write(). Recipient_List uses bacnet_list_write(). Added
+  write_property_bit_string_decode() for Ack_Required. The function
+  restores the old values when a write fails. The
+  bacnet_destination_decode() function returns zero for a tag mismatch and
+  BACNET_STATUS_ERROR for malformed data. Malformed elements now give
+  INVALID_DATA_ENCODING or INVALID_DATA_TYPE. Added unit tests. (#1626)
+
 * Fixed the Analog, Binary, and Multi-state Input, Output, and Value objects
   to allow WriteProperty of Reliability while Out_Of_Service is TRUE. Added
   write_property_reliability_decode() to wp.c. Fixed

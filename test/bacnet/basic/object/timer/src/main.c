@@ -305,7 +305,7 @@ static void test_Timer_Read_Write(void)
     wp_data.application_data_len = len + 1;
     status = Timer_Write_Property(&wp_data);
     zassert_false(status, NULL);
-    zassert_equal(wp_data.error_code, ERROR_CODE_ABORT_OTHER, NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_INVALID_DATA_ENCODING, NULL);
     wp_data.application_data_len =
         bacapp_encode_application_data(wp_data.application_data, &value);
     status = Timer_Write_Property(&wp_data);
@@ -461,7 +461,9 @@ static void test_Timer_Read_Write(void)
     status = Timer_Write_Property(&wp_data);
     zassert_false(status, NULL);
     zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
-    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+    zassert_equal(
+        wp_data.error_code, ERROR_CODE_INVALID_DATA_ENCODING, "%s",
+        bactext_error_code_name(wp_data.error_code));
     /* state-change-values - wrong datatype */
     wp_data.array_index = 1;
     wp_data.application_data_len =
