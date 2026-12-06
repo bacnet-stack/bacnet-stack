@@ -11,6 +11,7 @@
 #include <bacnet/basic/object/av.h>
 #include <bacnet/basic/object/bacfile.h>
 #include <bacnet/basic/object/loop.h>
+#include <bacnet/basic/object/structured_view.h>
 #include <bacnet/create_object.h>
 #include <bacnet/basic/service/h_apdu.h>
 #include <bacnet/bactext.h>
@@ -47,6 +48,67 @@ static bool Property_List_Proprietary(
     (void)object_instance;
     *property_list = Proprietary_Properties;
     return true;
+}
+
+/**
+ * @brief Only successful child object renames change the database revision.
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(device_tests, test_Device_Object_Name_Database_Revision)
+#else
+static void test_Device_Object_Name_Database_Revision(void)
+#endif
+{
+    BACNET_WRITE_PROPERTY_DATA wpdata = { 0 };
+    BACNET_CHARACTER_STRING name;
+    BACNET_CHARACTER_STRING actual_name;
+    uint32_t revision;
+    const uint32_t instance = 123456;
+
+    Device_Init(NULL);
+    zassert_equal(Structured_View_Create(instance), instance, NULL);
+    wpdata.object_type = OBJECT_STRUCTURED_VIEW;
+    wpdata.object_instance = instance;
+    wpdata.object_property = PROP_OBJECT_NAME;
+    wpdata.array_index = BACNET_ARRAY_ALL;
+    characterstring_init_ansi(&name, "Renamed child for revision test");
+    wpdata.application_data_len =
+        encode_application_character_string(wpdata.application_data, &name);
+    revision = Device_Database_Revision();
+    zassert_true(Device_Write_Property(&wpdata), NULL);
+    zassert_equal(Device_Database_Revision(), revision + 1, NULL);
+    zassert_true(Structured_View_Object_Name(instance, &actual_name), NULL);
+    zassert_true(characterstring_same(&name, &actual_name), NULL);
+
+    zassert_true(Device_Write_Property(&wpdata), NULL);
+    zassert_equal(Device_Database_Revision(), revision + 1, NULL);
+
+    zassert_true(
+        Device_Object_Name(Device_Object_Instance_Number(), &name), NULL);
+    wpdata.application_data_len =
+        encode_application_character_string(wpdata.application_data, &name);
+    zassert_false(Device_Write_Property(&wpdata), NULL);
+    zassert_equal(wpdata.error_code, ERROR_CODE_DUPLICATE_NAME, NULL);
+    zassert_equal(Device_Database_Revision(), revision + 1, NULL);
+
+    characterstring_init_ansi(&name, "");
+    wpdata.application_data_len =
+        encode_application_character_string(wpdata.application_data, &name);
+    zassert_false(Device_Write_Property(&wpdata), NULL);
+    zassert_equal(Device_Database_Revision(), revision + 1, NULL);
+    zassert_true(Structured_View_Object_Name(instance, &name), NULL);
+    zassert_true(characterstring_same(&name, &actual_name), NULL);
+    zassert_true(Structured_View_Delete(instance), NULL);
+
+    wpdata.object_type = OBJECT_DEVICE;
+    wpdata.object_instance = Device_Object_Instance_Number();
+    wpdata.array_index = BACNET_ARRAY_ALL;
+    characterstring_init_ansi(&name, "Renamed device for revision test");
+    wpdata.application_data_len =
+        encode_application_character_string(wpdata.application_data, &name);
+    revision = Device_Database_Revision();
+    zassert_true(Device_Write_Property(&wpdata), NULL);
+    zassert_equal(Device_Database_Revision(), revision + 1, NULL);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -1216,6 +1278,7 @@ void test_main(void)
         device_tests, ztest_unit_test(testDevice),
         ztest_unit_test(test_Device_Data_Sharing),
         ztest_unit_test(test_Device_Write_Property_Range),
+        ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Internal_Access),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
         ztest_unit_test(test_Routed_Device_DCC_Remains_Blocked),
@@ -1230,6 +1293,7 @@ void test_main(void)
         device_tests, ztest_unit_test(testDevice),
         ztest_unit_test(test_Device_Data_Sharing),
         ztest_unit_test(test_Device_Write_Property_Range),
+        ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Routed_Device_DCC_Remains_Blocked),
         ztest_unit_test(test_Routed_Device_Reinitialize),
         ztest_unit_test(test_Routed_Device_Read_Property_Instance),
@@ -1239,6 +1303,7 @@ void test_main(void)
         device_tests, ztest_unit_test(testDevice),
         ztest_unit_test(test_Device_Data_Sharing),
         ztest_unit_test(test_Device_Write_Property_Range),
+        ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Internal_Access),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
         ztest_unit_test(test_Device_Create_Object_Limits),
@@ -1248,6 +1313,7 @@ void test_main(void)
         device_tests, ztest_unit_test(testDevice),
         ztest_unit_test(test_Device_Data_Sharing),
         ztest_unit_test(test_Device_Write_Property_Range),
+        ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Create_Object_Limits));
 #endif
 

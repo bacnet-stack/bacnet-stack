@@ -142,6 +142,11 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the Database_Revision to increment after a successful Object_Name
+  write of a child object in both Device implementations. A write of the
+  same name or a rejected write leaves the revision unchanged. Added unit
+  tests. (#1612)
+
 ## [1.6.2] - 2026-11-04
 
 ### Security
