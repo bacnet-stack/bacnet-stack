@@ -17,6 +17,10 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the Channel object to limit nested member writes. The object
+  keeps the per-object writeback flag and adds a process-wide depth
+  counter. CHANNEL_WRITE_MEMBERS_DEPTH_MAX defaults to 4. A write that
+  exceeds the depth returns OBJECT, BUSY. Added unit tests. (#1670)
 * Secured the BACnet/SC node switch to verify the peer VMAC in
   Connect-Accept when bsc_node_switch_connect() requests an explicit
   destination VMAC. The node switch disconnects the socket and drops
