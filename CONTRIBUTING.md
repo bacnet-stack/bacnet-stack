@@ -4,33 +4,56 @@ Thank you for your interest in contributing to the BACnet stack!
 Please review the following guidelines for contributing new code
 or documentation to the project.
 
-## GitLab Workflow and Versioning
+## Maintenance Branch Workflow and Versioning
+
+This is the `bacnet-stack-1.7` maintenance branch. It tracks bug fixes for
+the 1.7.x releases. New features, new demo applications, refactoring, and
+API or ABI changes belong on the `master` branch and are not accepted here.
 
 The CMakeLists.txt, CHANGELOG.md, and version.h contain the version number.
 
 This project aspires to adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+On this branch only the patch (maintenance) number changes, such as
+1.7.0 to 1.7.1.
 
-We utilize a GitLab-style workflow for managing changes and releases.
-When developing features or preparing release candidates, please reflect
-the release candidate stages using `-rc1`, `-rc2`, etc., in the
-`src/bacnet/version.h` file.
+Fixes are made on `master` first and then back ported to this branch,
+typically by cherry-picking the fix commit with `git cherry-pick -x`
+so that the original commit is referenced. Open back port pull requests
+against this branch. A fix that applies only to this branch, because the
+code no longer exists on `master`, can be made directly on this branch.
 
+Preparing a patch release candidate is reflected using `-rc1`, `-rc2`, etc.,
+in the `src/bacnet/version.h` file.
 Specifically, update the `BACNET_VERSION_TEXT` string in the version.h file
 to include the `-rc` suffix during the release candidate phase. For example:
 ```c
-#define BACNET_VERSION_TEXT "1.6.0-rc1"
+#define BACNET_VERSION_TEXT "1.7.1-rc1"
 ```
-Once the release is confirmed and finalized, the suffix should be removed for
-the official release version and a new branch created to track any bug fixes
-for that release.
+Once the release is confirmed and finalized, the suffix is removed for
+the official release version, and the CMakeLists.txt, version.h, and
+CHANGELOG.md are updated to the same version number.
 
 ### CHANGELOG Updates
 
-The CHANGELOG.md is typically updated by the maintainers outside of bugfix
-or feature pull requests. Keeping CHANGELOG.md changes out of those pull
-requests avoids merge conflicts and makes it easier to backport fixes to
-release branches. Contributors do not need to edit CHANGELOG.md in their
-pull requests.
+Unlike `master`, where the maintainers update CHANGELOG.md outside of bugfix
+and feature pull requests, on this maintenance branch the CHANGELOG.md is
+updated with each fix that is back ported. Every back port pull request
+must include its CHANGELOG.md entry. Follow these steps:
+
+- Add the entry to the section for the next patch release at the top of
+  the file, such as `## [1.7.1] - Unreleased`. Create the section if it
+  does not exist, and replace `Unreleased` with the release date when the
+  release is made.
+- Place the entry under the matching [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+  heading: `### Security`, `### Fixed`, `### Changed`, or `### Removed`.
+  Only bug fixes are expected on this branch, so `### Added` is rarely used.
+  Keep the headings in the order used by the existing releases.
+- Write a one-line summary of the fix, wrapped at 80 columns with
+  continuation lines indented two spaces, and end it with the pull request
+  or issue number in parentheses, such as `(#1234)`. Use the same wording
+  as the `master` CHANGELOG.md entry for that fix when one exists.
+- Do not move or reorder existing entries, to keep merges from
+  `master` and cherry-picks simple.
 
 ## Pre-commit Hooks
 
