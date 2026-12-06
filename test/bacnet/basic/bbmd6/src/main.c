@@ -555,6 +555,68 @@ static void test_VMAC_Cache_Miss_Address_Resolution(void)
     test_cleanup();
 }
 
+static void test_BVLC6_Address_To_ASCII(void)
+{
+    BACNET_IP6_ADDRESS addr = { 0 };
+    char buf[64] = { 0 };
+    const char *full_expected = "2001:dbb:ac10:fe01:1:2:3:4";
+    const char *compressed_expected = "fe80::1";
+    size_t expected_len = 0;
+    size_t size = 0;
+    size_t i = 0;
+    int status = 0;
+
+    bvlc6_address_set(
+        &addr, 0x2001, 0x0DBB, 0xAC10, 0xFE01, 0x0001, 0x0002, 0x0003, 0x0004);
+
+    /* Null argument guards */
+    status = bvlc6_address_to_ascii(NULL, buf, sizeof(buf));
+    assert(status == 0);
+    status = bvlc6_address_to_ascii(&addr, NULL, sizeof(buf));
+    assert(status == 0);
+
+    /* Zero-size buffer must not write any bytes */
+    memset(buf, 0x5A, sizeof(buf));
+    status = bvlc6_address_to_ascii(&addr, buf, 0);
+    assert(status != 0);
+    for (i = 0; i < sizeof(buf); i++) {
+        assert(buf[i] == 0x5A);
+    }
+
+    /* Full-size buffer formats the complete address */
+    memset(buf, 0x5A, sizeof(buf));
+    status = bvlc6_address_to_ascii(&addr, buf, sizeof(buf));
+    assert(status != 0);
+    assert(strcmp(buf, full_expected) == 0);
+
+    /* Short buffers truncate cleanly without writing past buf[size - 1] */
+    expected_len = strlen(full_expected);
+    for (size = 1; size <= (expected_len + 1); size++) {
+        memset(buf, 0x5A, sizeof(buf));
+        status = bvlc6_address_to_ascii(&addr, buf, size);
+        assert(status != 0);
+        assert(buf[size - 1] == '\0');
+        assert(strncmp(buf, full_expected, size - 1) == 0);
+        for (i = size; i < sizeof(buf); i++) {
+            assert(buf[i] == 0x5A);
+        }
+    }
+
+    /* Zero-compressed address with full and short buffers */
+    bvlc6_address_set(&addr, 0xFE80, 0, 0, 0, 0, 0, 0, 0x0001);
+    expected_len = strlen(compressed_expected);
+    for (size = 1; size <= (expected_len + 1); size++) {
+        memset(buf, 0x5A, sizeof(buf));
+        status = bvlc6_address_to_ascii(&addr, buf, size);
+        assert(status != 0);
+        assert(buf[size - 1] == '\0');
+        assert(strncmp(buf, compressed_expected, size - 1) == 0);
+        for (i = size; i < sizeof(buf); i++) {
+            assert(buf[i] == 0x5A);
+        }
+    }
+}
+
 int main(void)
 {
     test_BBMD_Header_BufferTooSmall();
@@ -566,6 +628,7 @@ int main(void)
     test_Forwarded_NPDU_Flood_Bounded();
     test_Forwarded_NPDU_Foreign_Device_Filter();
     test_VMAC_Cache_Miss_Address_Resolution();
+    test_BVLC6_Address_To_ASCII();
 
     VMAC_Cleanup();
 
