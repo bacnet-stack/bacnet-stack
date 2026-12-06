@@ -17,6 +17,9 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the lighting operation decoders to reject an out-of-range
+  enumerated value. The old check used a value that was always zero. Added
+  boundary tests. (#1645)
 * Secured the bacnet_array_encode() function to return an error when an
   element encoder returns a negative length. The function added the negative
   length to the total and to the APDU pointer. The next element then wrote

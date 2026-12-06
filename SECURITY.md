@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+lighting_command_decode() operation range check tests the wrong variable (CWE-20 validation bypass)
+[GHSA-47fg-45rx-54vg](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-47fg-45rx-54vg)
+Patched versions: 1.6.3
+Pull Request: [#1645](https://github.com/bacnet-stack/bacnet-stack/pull/1645).
+
 bacnet-stack Schedule Exception_Schedule Encoding Buffer Underflow Write
 [GHSA-vgg6-6hmj-qq82](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-vgg6-6hmj-qq82)
 Patched versions: 1.6.3
