@@ -17,6 +17,10 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the Channel object to prevent recursive member writes. The object
+  uses a private writeback flag as the recursion guard when it writes to its
+  members. The object returns the error OBJECT, BUSY on re-entry. Added a unit
+  test. (#1646)
 * Secured the Network Port object Accept-URIs property of the BACnet/SC
   port. The code passed the byte size and not the element count to the URI
   split function. A value with two or more separators wrote past the end of
