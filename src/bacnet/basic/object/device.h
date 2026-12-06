@@ -383,6 +383,16 @@ int Device_Object_List_Element_Encode(
 BACNET_STACK_EXPORT
 bool Device_Create_Object(BACNET_CREATE_OBJECT_DATA *data);
 BACNET_STACK_EXPORT
+unsigned Device_Create_Object_List_Max(void);
+BACNET_STACK_EXPORT
+void Device_Create_Object_List_Max_Set(unsigned max_count);
+BACNET_STACK_EXPORT
+unsigned Device_Create_Object_Type_Max(void);
+BACNET_STACK_EXPORT
+void Device_Create_Object_Type_Max_Set(unsigned max_count);
+BACNET_STACK_EXPORT
+void Device_Create_Object_Callback_Set(create_object_approve_function cb);
+BACNET_STACK_EXPORT
 bool Device_Delete_Object(BACNET_DELETE_OBJECT_DATA *data);
 BACNET_STACK_EXPORT
 void Device_Delete_Objects(void);

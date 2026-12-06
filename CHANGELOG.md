@@ -17,6 +17,16 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured dynamic object creation with total and per-type object count
+  limits and an optional approval callback. Added
+  BACNET_CREATE_OBJECT_LIST_MAX (default 128),
+  BACNET_CREATE_OBJECT_TYPE_MAX (default 32), and
+  create_object_bounded_process(). Added limit getters, setters, and
+  Device_Create_Object_Callback_Set() to device.c, bacnet_device.c, and
+  apps/piface/device.c, and set limits in apps/server and
+  apps/server-basic. CreateObject now returns RESOURCES,
+  NO_SPACE_FOR_OBJECT when the count reaches a limit. Added unit tests.
+  (#1663)
 * Secured bsc_node_process_received() in bsc-node.c to check that
   node->node_switch is not NULL and node_switch_enabled() returns true
   before it calls bsc_node_switch_process_address_resolution(). Added a

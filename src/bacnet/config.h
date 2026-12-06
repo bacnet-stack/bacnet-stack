@@ -193,6 +193,16 @@
 #define MAX_ADDRESS_CACHE 255
 #endif
 
+/* Maximum number of objects in a Device Object_List when creating objects */
+#if !defined(BACNET_CREATE_OBJECT_LIST_MAX)
+#define BACNET_CREATE_OBJECT_LIST_MAX 128
+#endif
+
+/* Maximum number of objects of a single type when creating objects */
+#if !defined(BACNET_CREATE_OBJECT_TYPE_MAX)
+#define BACNET_CREATE_OBJECT_TYPE_MAX 32
+#endif
+
 /* some modules have debugging enabled using PRINT_ENABLED */
 #if !defined(PRINT_ENABLED)
 #define PRINT_ENABLED 0
