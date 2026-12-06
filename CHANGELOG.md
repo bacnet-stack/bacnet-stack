@@ -142,6 +142,14 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the Network Port object BBMD-Broadcast-Distribution-Table property
+  to write a BACnetLIST of ASN.1 entries. The old code wrote a fixed
+  BACnetARRAY of BVLL entries. Made the BBMD-Foreign-Device-Table property
+  read-only for IPv4 and IPv6. Added IPv6 BDT support and linked the BBMD6
+  tables to the object. The bip6_init() function of the Windows port now
+  calls bvlc6_init(). The object saves the IPv4 BDT with an atomic
+  temporary-file replace. Added unit tests. (#1641)
+
 * Fixed the WARN_OFF and WARN_RELINQUISH egress of the Lighting Output
   object. WARN_RELINQUISH checks the next priority slot. Egress ends at off.
   A cancelled egress leaves the priority slot unchanged. Only a command of
