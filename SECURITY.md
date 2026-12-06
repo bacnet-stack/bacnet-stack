@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+BACnet/SC: stale VMAC and timer retained when an address-resolution entry is evicted
+[GHSA-82wf-6rvq-9238](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-82wf-6rvq-9238)
+Patched versions: 1.6.3
+Pull Request: [#1666](https://github.com/bacnet-stack/bacnet-stack/pull/1666).
+
 Unauthenticated CreateObject has no object limit (remote heap and CPU exhaustion)
 [GHSA-hmmh-jmv8-vxv8](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-hmmh-jmv8-vxv8)
 Patched versions: 1.6.3
