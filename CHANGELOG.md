@@ -142,6 +142,15 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the required and optional property lists for the conformance tests
+  135.1-9.20.1.8 and 135.1-9.20.1.9. Moved Maintenance_Required to the
+  optional list of the Life Safety Zone object. Removed Description from
+  the Notification Class object. Removed Notification_Class from its
+  required list and from ReadProperty. The object does not store these
+  properties. Added Current_Command_Priority to the Access Door object.
+  Fixed the Access Door Present_Value, Priority_Array, and unknown-object
+  handling. Added a unit test. (#1605)
+
 * Fixed the Network Port object BBMD-Broadcast-Distribution-Table property
   to write a BACnetLIST of ASN.1 entries. The old code wrote a fixed
   BACnetARRAY of BVLL entries. Made the BBMD-Foreign-Device-Table property
