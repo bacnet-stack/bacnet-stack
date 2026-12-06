@@ -17,6 +17,14 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the router application (apps/router) against a read past the end
+  of a received network layer message. The router checks the length of each
+  network layer message and discards a message that is too short or
+  malformed. It checks each Initialize-Routing-Table entry and moves to the
+  next entry. It frees the received message on every path of the main loop.
+  Moved is_network_msg() to network_layer.c and added a length check. Added
+  a unit test that places each message at the end of an inaccessible page.
+  (#1630)
 * Secured the GetAlarmSummary-ACK handler to keep the decoder length as an
   int. A malformed tag returned -1. The handler stored that length in a
   uint16_t, so the loop read past the end of the APDU. The handler now stops
