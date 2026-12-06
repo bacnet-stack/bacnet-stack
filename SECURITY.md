@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+bacnet-stack Life Safety Zone backup encoder stack-based buffer overflow
+[GHSA-gffw-6gc4-vcp7](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-gffw-6gc4-vcp7)
+Patched versions: 1.6.3
+Pull Request: [#1631](https://github.com/bacnet-stack/bacnet-stack/pull/1631).
+
 Pre-Auth Infinite Loop and OOB Read/Write via Negative Decode Length in Calendar_Write_Property()
 [GHSA-cr23-59mg-h2rc](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-cr23-59mg-h2rc)
 Patched versions: 1.6.2

@@ -17,6 +17,12 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured create_object_initial_value_data_encode() to include the write
+  offset in the capacity check. The function now rejects a NULL value and
+  an offset that is negative or larger than the buffer. A value that fitted
+  the buffer alone could write past the end at a large offset. Added a unit
+  test. (#1631)
+
 ### Fixed
 
 ## [1.6.2] - 2026-11-04
