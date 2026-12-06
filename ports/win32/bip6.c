@@ -454,7 +454,7 @@ uint16_t bip6_receive(
     }
     /* pass the packet into the BBMD handler */
     memcpy(&addr.address[0], &(sin.sin6_addr), 16);
-    memcpy(&addr.port, &sin.sin6_port, 2);
+    addr.port = ntohs(sin.sin6_port);
     offset = bvlc6_handler(&addr, src, npdu, received_bytes);
     if (offset > 0) {
         npdu_len = received_bytes - offset;

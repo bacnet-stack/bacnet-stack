@@ -17,6 +17,13 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the BACnet/IPv6 VMAC table to limit entries to VMAC_TABLE_SIZE_MAX
+  (default 512) with least-recently-used eviction and TTL ageing via
+  VMAC_Maintenance_Timer() in bvlc6_maintenance_timer(). Updated
+  bbmd6_add_vmac() to look up known neighbors by key before scanning by data.
+  Rejected Forwarded-NPDU messages from hosts other than Remote_BBMD when
+  registered as a foreign device, and from hosts not in the BDT when
+  BBMD6_ENABLED is active. Added unit tests. (#1677)
 * Secured the Timer object to limit nested member writes. The object
   keeps the per-object writeback flag and adds a process-wide depth
   counter. BACNET_TIMER_WRITE_MEMBERS_DEPTH_MAX defaults to 4. A chained
