@@ -142,6 +142,12 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the Linux MS/TP datalink in ports/linux/dlmstp.c to use the process
+  RLIMIT_RTPRIO limit when it is set below 99 instead of always requesting
+  SCHED_FIFO priority 99. Added dlmstp_thread_priority() so unprivileged
+  processes with a lower realtime priority limit still receive realtime
+  scheduling. (#1671)
+
 * Fixed the Linux and BSD receive functions for BACnet/IP, BACnet/IPv6,
   Ethernet, ARCNET, and RS-485 to use poll() instead of select(). Applied
   the same change to apps/router/ipmodule.c and
