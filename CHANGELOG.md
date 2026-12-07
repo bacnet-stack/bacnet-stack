@@ -42,6 +42,11 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed the Analog, Binary, and Multi-state Input, Output, and Value objects
+  to allow WriteProperty of Reliability while Out_Of_Service is TRUE. Added
+  write_property_reliability_decode() to wp.c. Fixed
+  Binary_Input_Write_Property() and Binary_Value_Write_Property() to return
+  false for an unknown instance. Added unit tests. (#1623)
 * Fixed Protocol_Object_Types_Supported to set the bit of a standard object
   type that has a CreateObject function, even when it has no instances. The
   fix applies to both Device implementations, the client Device, and the
