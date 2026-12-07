@@ -17,6 +17,11 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the bacnet_array_encode() function to return an error when an
+  element encoder returns a negative length. The function added the negative
+  length to the total and to the APDU pointer. The next element then wrote
+  before the start of the buffer. The function now also checks each element
+  against the remaining max_apdu. Added a unit test. (#1634)
 * Secured the GetAlarmSummary handler to limit the reply size to the smallest
   of the free transmit buffer, MAX_APDU, and the maximum APDU size of the
   requester. The handler sends an Abort when the ACK header does not fit.
