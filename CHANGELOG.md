@@ -17,6 +17,12 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured Device_Write_Property() in device.c and bacnet_device.c to limit
+  nested property writes across Channel, Timer, and mixed object chains.
+  Added BACNET_WRITE_PROPERTY_NESTING_MAX with a default of 5.
+  Device_Write_Property() returns the error OBJECT, BUSY when the nesting
+  depth reaches the limit. Replaced the per-object depth limits in Channel
+  and Timer. Added a unit test. (#1679)
 * Secured the BACnet router application (apps/router) to fix MSG_DATA
   reference counting and free unsent broadcast and network messages. Added
   send_to_ports() in network_layer.c to track queued recipients, release
@@ -30,9 +36,8 @@ The git repositories are hosted at the following sites:
   Rejected Forwarded-NPDU messages from hosts other than Remote_BBMD when
   registered as a foreign device, and from hosts not in the BDT when
   BBMD6_ENABLED is active. Added unit tests. (#1677)
-* Secured the Timer object to limit nested member writes. The object
-  stops a write when the nesting depth reaches
-  BACNET_TIMER_WRITE_MEMBERS_DEPTH_MAX (default 4). Added a unit test.
+* Added a nesting limit for Timer member writes. Pull request #1679
+  replaced that limit with the Device_Write_Property() nesting limit.
   (#1674)
 * Secured bsc_node_add_failed_request_info() in bsc-node.c to guard NULL
   peer, VMAC, and UUID pointers and zero-fill absent fields, preventing a
@@ -55,10 +60,9 @@ The git repositories are hosted at the following sites:
   local BBMD address. The bvlc_bbmd_enabled_handler() function delivers valid
   unconfirmed Distribute-Broadcast-To-Network NPDUs to the local application.
   Added unit tests. (#1669)
-* Secured the Channel object to limit nested member writes. The object
-  stops a write when the nesting depth reaches
-  CHANNEL_WRITE_MEMBERS_DEPTH_MAX (default 4). The object returns the
-  error OBJECT, BUSY. Added a unit test. (#1670)
+* Added a nesting limit for Channel member writes. Pull request #1679
+  replaced that limit with the Device_Write_Property() nesting limit.
+  (#1670)
 * Secured the BACnet/SC node switch to verify the peer VMAC in
   Connect-Accept when bsc_node_switch_connect() requests an explicit
   destination VMAC. The node switch disconnects the socket and drops

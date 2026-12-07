@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Channel and Timer objects: chains created with CreateObject recurse once per object, so one WriteProperty exhausts the stack
+[GHSA-fc5w-9j6g-g5w9](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-fc5w-9j6g-g5w9).
+Patched versions: 1.7.1
+Pull Request: [#1679](https://github.com/bacnet-stack/bacnet-stack/pull/1679).
+
 Router: broadcast messages are never freed when no port is eligible, leaking memory on single-port or degraded topologies
 [GHSA-v4f4-v592-gg8x](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-v4f4-v592-gg8x).
 Patched versions: 1.7.1
