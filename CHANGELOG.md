@@ -44,6 +44,12 @@ The git repositories are hosted at the following sites:
   Added Current_Command_Priority to the Access Door object. Fixed the Access
   Door Present_Value, Priority_Array, and unknown-object handling. Added a
   unit test. (#1605)
+* Fixed the encoding of the Loop Setpoint_Reference property to use
+  BACnetSetpointReference. Added BACNET_APPLICATION_TAG_SETPOINT_REFERENCE.
+  A client can now clear the property with an empty value. Added
+  property_list_empty_write_member() and the write_property_*_decode()
+  helpers for enumerated, boolean, real, and character string values.
+  Added unit tests. (#1604)
 
 ## [1.7.0] - 2026-11-04
 
