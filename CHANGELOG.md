@@ -17,6 +17,11 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the Network Port object Accept-URIs property of the BACnet/SC
+  port. The code passed the byte size and not the element count to the URI
+  split function. A value with two or more separators wrote past the end of
+  a local index array. Moved the helpers to bacstr.c as bacnet_splite() and
+  bacnet_subsstr(). Added argument checks and unit tests. (#1642)
 * Secured bacnet_primitive_value_application_decode() to reject each tag
   that the value structure cannot store. The decoder accepted an
   OCTET_STRING of zero length as a Time_Value that
