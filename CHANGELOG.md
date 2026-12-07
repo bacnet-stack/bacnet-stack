@@ -100,6 +100,9 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed bws_cli_connect() in the BSD, Linux, and Windows BACnet/SC
+  WebSocket client ports to set cinfo.alpn to "http/1.1" instead of
+  "h2;http/1.1". (#1662)
 * Fixed bvlc-sc.c to encode and decode 16-bit BVLC-SC fields most
   significant octet first with encode_unsigned16() and decode_unsigned16()
   instead of memcpy(). This covers Message ID, Error Class, Error Code,
