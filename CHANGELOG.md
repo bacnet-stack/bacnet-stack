@@ -75,6 +75,10 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed the Linux MS/TP port to define the dlmstp_send_pdu_queue_empty()
+  and dlmstp_send_pdu_queue_full() functions. An application that called
+  them did not link. The functions read the queue under the mutex of
+  dlmstp_send_pdu(). Added a unit test. (#1640)
 * Fixed MAX_BACNET_SERVICES_SUPPORTED for protocol revisions 22 and 23.
   (#1636)
 * Fixed the full array and full list writes to check each element before
