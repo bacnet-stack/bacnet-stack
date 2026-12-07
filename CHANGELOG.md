@@ -33,6 +33,10 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed bacnet_basic_task() to keep the elapsed time of the object timer.
+  The task calls Device_Timer() once for each interval that passed and keeps
+  the partial interval. Limited the interval to 1 through UINT16_MAX
+  milliseconds. Added bacnet_basic_task_object_timer_milliseconds(). (#1617)
 * Fixed bacnet_character_cstring_set(), bacnet_character_cstring_strndup(),
   and bacnet_character_cstring_asprintf() to reject a string longer than
   CHARACTER_STRING_CAPACITY. ReadProperty returned an empty string for a
