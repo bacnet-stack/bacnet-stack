@@ -17,6 +17,10 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the Channel object to prevent recursive member writes. The object
+  uses a private writeback flag as the recursion guard when it writes to its
+  members. The object returns the error OBJECT, BUSY on re-entry. Added a unit
+  test. (#1646)
 * Secured the lighting operation decoders to reject an out-of-range
   enumerated value. The old check used a value that was always zero. Added
   boundary tests. (#1645)

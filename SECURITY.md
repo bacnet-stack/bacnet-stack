@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Channel cross-reference bypasses the CVE-2026-47217 recursion fix
+[GHSA-8r7m-c5xq-9x4r](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-8r7m-c5xq-9x4r).
+Patched versions: 1.7.1
+Pull Request: [#1646](https://github.com/bacnet-stack/bacnet-stack/pull/1646).
+
 lighting_command_decode() operation range check tests the wrong variable (CWE-20 validation bypass)
 [GHSA-47fg-45rx-54vg](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-47fg-45rx-54vg).
 Patched versions: 1.7.1
