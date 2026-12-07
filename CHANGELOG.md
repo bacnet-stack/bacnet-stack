@@ -19,6 +19,11 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed snprintf_shift() in bvlc6.c to advance the buffer pointer only while
+  the formatted text fits in the buffer. When the text does not fit, the
+  function moves the pointer to the NUL byte and sets the buffer size to
+  zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+
 ## [1.7.0] - 2026-11-04
 
 ### Security

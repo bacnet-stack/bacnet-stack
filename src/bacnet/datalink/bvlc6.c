@@ -663,15 +663,20 @@ bool bvlc6_address_get(
  */
 static int snprintf_shift(int len, char **buf, size_t *buf_size)
 {
-    if (buf) {
-        if (*buf) {
-            *buf += len;
-        }
+    size_t used = 0;
+
+    if (len < 0) {
+        return len;
     }
-    if (buf_size) {
-        if ((*buf_size) >= len) {
-            *buf_size -= len;
-        } else {
+    used = (size_t)len;
+    if (buf && *buf && buf_size) {
+        if (*buf_size > used) {
+            *buf += used;
+            *buf_size -= used;
+        } else if (*buf_size > 0) {
+            /* snprintf() stored a truncated string and a NUL.
+               Leave the pointer on that NUL. */
+            *buf += *buf_size - 1;
             *buf_size = 0;
         }
     }
