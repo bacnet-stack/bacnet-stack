@@ -27,6 +27,15 @@ The git repositories are hosted at the following sites:
   validate the full ACK before it calls the callback for each entry. The
   ACK handler callback now receives an error code. Added unit tests. (#1599)
 
+### Changed
+
+* Changed the blink-warn of the Lighting Output object to stop after the
+  configured number of blinks and to hold the level until the egress timer
+  expires. The WARN_OFF and WARN_RELINQUISH callback runs only when the
+  egress timer expires. Added Target_Count to the blink-warn data. Count and
+  Interval reset for each blink-warn. Egress_Active is TRUE only for WARN_OFF
+  and WARN_RELINQUISH. WARN keeps the current level. Added unit tests. (#1620)
+
 ### Fixed
 
 * Fixed snprintf_shift() in bvlc6.c to advance the buffer pointer only while
