@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Unauthenticated CreateObject has no object limit (remote heap and CPU exhaustion)
+[GHSA-hmmh-jmv8-vxv8](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-hmmh-jmv8-vxv8).
+Patched versions: 1.7.1
+Pull Request: [#1663](https://github.com/bacnet-stack/bacnet-stack/pull/1663).
+
 BACnet/SC: NULL node switch dereference in Address-Resolution-ACK handling
 [GHSA-m3gr-4v24-7vw6](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-m3gr-4v24-7vw6).
 Patched versions: 1.7.1
