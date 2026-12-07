@@ -38,7 +38,7 @@
 #include "bacnet/basic/sys/fifo.h"
 #include "bacnet/basic/sys/debug.h"
 
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/time.h>
 
 #include "dlmstp_port.h"
@@ -448,16 +448,15 @@ void RS485_Send_Frame(
  *****************************************************************************/
 void RS485_Check_UART_Data(struct mstp_port_struct_t *mstp_port)
 {
-    fd_set input;
-    struct timeval waiter;
+    struct pollfd input;
+    int timeout_ms;
     uint8_t buf[2048];
     ssize_t n;
     int handle = RS485_Handle;
     SHARED_MSTP_DATA *poSharedData;
     FIFO_BUFFER *fifo = &Rx_FIFO;
 
-    waiter.tv_sec = 0;
-    waiter.tv_usec = 5000;
+    timeout_ms = 5;
     poSharedData = (SHARED_MSTP_DATA *)mstp_port->UserData;
     if (poSharedData) {
         handle = poSharedData->RS485_Handle;
@@ -472,18 +471,19 @@ void RS485_Check_UART_Data(struct mstp_port_struct_t *mstp_port)
             mstp_port->DataRegister = FIFO_Get(fifo);
             mstp_port->DataAvailable = true;
             /* FIFO is giving data - just poll */
-            waiter.tv_sec = 0;
-            waiter.tv_usec = 0;
+            timeout_ms = 0;
         }
     }
-    /* grab bytes and stuff them into the FIFO every time */
-    FD_ZERO(&input);
-    FD_SET(handle, &input);
-    n = select(handle + 1, &input, NULL, NULL, &waiter);
+    /* grab bytes and stuff them into the FIFO every time.
+       poll() is used since select() fails for descriptors >= FD_SETSIZE */
+    input.fd = handle;
+    input.events = POLLIN;
+    input.revents = 0;
+    n = poll(&input, 1, timeout_ms);
     if (n < 0) {
         return;
     }
-    if (FD_ISSET(handle, &input)) {
+    if (input.revents & (POLLIN | POLLHUP | POLLERR)) {
         n = read(handle, buf, sizeof(buf));
         if (n > 0) {
             FIFO_Add(fifo, &buf[0], n);

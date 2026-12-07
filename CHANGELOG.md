@@ -126,6 +126,11 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed the Linux and BSD receive functions for BACnet/IP, BACnet/IPv6,
+  Ethernet, ARCNET, and RS-485 to use poll() instead of select(). Applied
+  the same change to apps/router/ipmodule.c and
+  apps/modbus-gateway/modbus_rtu.c. FD_SET() wrote past the fd_set on the
+  stack for descriptor numbers at or above FD_SETSIZE. (#1668)
 * Fixed bws_cli_connect() in the BSD, Linux, and Windows BACnet/SC
   WebSocket client ports to set cinfo.alpn to "http/1.1" instead of
   "h2;http/1.1". (#1662)
