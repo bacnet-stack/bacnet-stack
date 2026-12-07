@@ -100,6 +100,11 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed the handler_device_communication_control() function to check the
+  password before it denies the deprecated DISABLE value. A DISABLE request
+  without the valid password now gets the error SECURITY, PASSWORD_FAILURE.
+  A DISABLE request with the valid password still gets the error SERVICES,
+  SERVICE_REQUEST_DENIED. Added a unit test. (#1650)
 * Fixed the Network Port object BBMD-Broadcast-Distribution-Table property
   to write a BACnetLIST of ASN.1 entries. The old code wrote a fixed
   BACnetARRAY of BVLL entries. Made the BBMD-Foreign-Device-Table property
