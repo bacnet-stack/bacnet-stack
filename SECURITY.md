@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Unauthenticated heap out-of-bounds read in reference router NPDU handler (process_network_message)
+[GHSA-x5jw-xxvc-4m9v](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-x5jw-xxvc-4m9v).
+Patched versions: 1.7.1
+Pull Request: [#1630](https://github.com/bacnet-stack/bacnet-stack/pull/1630).
+
 Out-of-bounds Read and Numeric Truncation Error and Incorrect Comparison in bacnet-stack
 [GHSA-2gf2-xmf5-63w5](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-2gf2-xmf5-63w5).
 Patched versions: 1.7.1
