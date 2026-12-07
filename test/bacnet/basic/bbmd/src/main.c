@@ -471,6 +471,257 @@ static void test_BBMD_Result(void)
     }
 }
 
+/**
+ * @brief Build a minimal Confirmed-Request NPDU (ReadProperty) for testing
+ *  broadcast confirmed-service filtering.
+ */
+static int test_encode_confirmed_request_npdu(uint8_t *pdu, size_t pdu_size)
+{
+    /* NPDU: version 1, control 0x04 (expecting reply, no DNET/SNET)
+       APDU: Confirmed-Request (0x00), max-seg/max-resp (0x05),
+             invoke-id (0x22), service ReadProperty (0x0C) */
+    static const uint8_t confirmed_pdu[] = {
+        0x01, 0x04, 0x00, 0x05, 0x22, 0x0C
+    };
+
+    if ((pdu == NULL) || (pdu_size < sizeof(confirmed_pdu))) {
+        return 0;
+    }
+    memcpy(pdu, confirmed_pdu, sizeof(confirmed_pdu));
+
+    return (int)sizeof(confirmed_pdu);
+}
+
+/**
+ * @brief Verify Distribute-Broadcast-To-Network enforces FDT membership
+ *  and distributes valid foreign-device broadcasts once to local subnet,
+ *  other FDT entries, BDT peers, and the local application.
+ */
+static void test_BBMD_Distribute_Broadcast_Requires_FDT(void)
+{
+    uint8_t pdu[MAX_APDU] = { 0 };
+    int npdu_len = 0;
+    int apdu_len = 0;
+    int pdu_len = 0;
+    BACNET_ADDRESS dest = { 0 };
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    uint8_t mtu[MAX_APDU] = { 0 };
+    int mtu_len = 0;
+    int offset = 0;
+    int len = 0;
+    BACNET_ADDRESS src = { 0 };
+    BACNET_ADDRESS expected_src = { 0 };
+    BACNET_IP_ADDRESS unregistered = { 0 };
+    BACNET_IP_ADDRESS fd_A = { 0 };
+    BACNET_IP_ADDRESS fd_B = { 0 };
+    BACNET_IP_ADDRESS peer_A = { 0 };
+    BACNET_IP_BROADCAST_DISTRIBUTION_TABLE_ENTRY *bdt = NULL;
+    uint16_t result_code = 0;
+    bool status = false;
+
+    test_setup();
+    dest.net = BACNET_BROADCAST_NETWORK;
+    npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
+    npdu_len = npdu_encode_pdu(&pdu[0], &dest, &TD.BACnet_Address, &npdu_data);
+    apdu_len = iam_encode_apdu(
+        &pdu[npdu_len], TD.Device_ID, MAX_APDU, SEGMENTATION_NONE,
+        BACNET_VENDOR_ID);
+    pdu_len = npdu_len + apdu_len;
+    mtu_len = bvlc_encode_distribute_broadcast_to_network(
+        &mtu[0], sizeof(mtu), &pdu[0], pdu_len);
+    assert(mtu_len > 0);
+
+    bvlc_address_set(&unregistered, 192, 168, 1, 99);
+    unregistered.port = 0xBAC0U;
+    bvlc_address_set(&fd_A, 192, 168, 1, 40);
+    fd_A.port = 0xBAC0U;
+    bvlc_address_set(&fd_B, 192, 168, 1, 50);
+    fd_B.port = 0xBAC0U;
+    bvlc_address_set(&peer_A, 192, 168, 2, 20);
+    peer_A.port = 0xBAC0U;
+
+    bvlc_bdt_list_clear();
+    bdt = bvlc_bdt_list();
+    bdt[0].valid = true;
+    bvlc_address_copy(&bdt[0].dest_address, &peer_A);
+    bvlc_broadcast_distribution_mask_set(
+        &bdt[0].broadcast_mask, 255, 255, 255, 255);
+
+    bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
+    status = bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &fd_A, 60);
+    assert(status);
+    status = bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &fd_B, 60);
+    assert(status);
+
+    /* Case 1: Unregistered sender must receive DBTN NAK and no forwarding */
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&unregistered, &src, &mtu[0], mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Message_Count == 1);
+    assert(Test_Sent_Message_Type == BVLC_RESULT);
+    assert(!bvlc_address_different(&Test_Sent_Message_Dest, &unregistered));
+    len = bvlc_decode_result(
+        Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length,
+        &result_code);
+    assert(len > 0);
+    assert(result_code == BVLC_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK);
+
+    /* Case 2: Registered foreign device is forwarded to local broadcast,
+       other FDT peers, BDT peers, and delivered to local application */
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&fd_A, &src, &mtu[0], mtu_len);
+    assert(offset == 4);
+    bvlc_ip_address_to_bacnet_local(&expected_src, &fd_A);
+    assert(bacnet_address_same(&src, &expected_src));
+    assert(Test_Sent_Message_Count == 3);
+    assert(test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
+    assert(test_sent_message_dest_contains(&fd_B));
+    assert(!test_sent_message_dest_contains(&fd_A));
+    assert(test_sent_message_dest_contains(&peer_A));
+
+    /* Case 3: Expired FDT entry must be rejected with DBTN NAK */
+    bvlc_maintenance_timer(90);
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&fd_A, &src, &mtu[0], mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Message_Count == 1);
+    assert(Test_Sent_Message_Type == BVLC_RESULT);
+    assert(!bvlc_address_different(&Test_Sent_Message_Dest, &fd_A));
+    len = bvlc_decode_result(
+        Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length,
+        &result_code);
+    assert(len > 0);
+    assert(result_code == BVLC_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK);
+
+    bvlc_bdt_list_clear();
+    bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
+    test_cleanup();
+}
+
+/**
+ * @brief Verify Distribute-Broadcast-To-Network quietly discards
+ *  Confirmed-Request NPDUs even from a registered foreign device.
+ */
+static void test_BBMD_Distribute_Broadcast_Drops_Confirmed_Service(void)
+{
+    uint8_t pdu[MAX_APDU] = { 0 };
+    int pdu_len = 0;
+    uint8_t mtu[MAX_APDU] = { 0 };
+    int mtu_len = 0;
+    int offset = 0;
+    BACNET_ADDRESS src = { 0 };
+    BACNET_IP_ADDRESS fd_A = { 0 };
+    BACNET_IP_ADDRESS fd_B = { 0 };
+    bool status = false;
+
+    test_setup();
+    pdu_len = test_encode_confirmed_request_npdu(pdu, sizeof(pdu));
+    mtu_len = bvlc_encode_distribute_broadcast_to_network(
+        &mtu[0], sizeof(mtu), &pdu[0], pdu_len);
+    assert(mtu_len > 0);
+
+    bvlc_address_set(&fd_A, 192, 168, 1, 40);
+    fd_A.port = 0xBAC0U;
+    bvlc_address_set(&fd_B, 192, 168, 1, 50);
+    fd_B.port = 0xBAC0U;
+
+    bvlc_bdt_list_clear();
+    bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
+    status = bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &fd_A, 60);
+    assert(status);
+    status = bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &fd_B, 60);
+    assert(status);
+
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&fd_A, &src, &mtu[0], mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Message_Count == 0);
+
+    bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
+    test_cleanup();
+}
+
+/**
+ * @brief Verify Forwarded-NPDU drops packets whose datagram source is
+ *  the BBMD itself (preventing self-reingestion and 2N FDT fan-out),
+ *  and quietly discards Confirmed-Request NPDUs.
+ */
+static void test_BBMD_Forwarded_NPDU_Drops_Self_Source_And_Confirmed(void)
+{
+    uint8_t pdu[MAX_APDU] = { 0 };
+    int npdu_len = 0;
+    int apdu_len = 0;
+    int pdu_len = 0;
+    BACNET_ADDRESS dest = { 0 };
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    uint8_t mtu[MAX_APDU] = { 0 };
+    int mtu_len = 0;
+    int offset = 0;
+    BACNET_ADDRESS src = { 0 };
+    BACNET_IP_ADDRESS fd_A = { 0 };
+    BACNET_IP_ADDRESS fd_B = { 0 };
+    BACNET_IP_ADDRESS peer_A = { 0 };
+    bool status = false;
+
+    test_setup();
+    bvlc_address_set(&fd_A, 192, 168, 1, 40);
+    fd_A.port = 0xBAC0U;
+    bvlc_address_set(&fd_B, 192, 168, 1, 50);
+    fd_B.port = 0xBAC0U;
+    bvlc_address_set(&peer_A, 192, 168, 2, 20);
+    peer_A.port = 0xBAC0U;
+
+    bvlc_bdt_list_clear();
+    bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
+    status = bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &fd_A, 60);
+    assert(status);
+    status = bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &fd_B, 60);
+    assert(status);
+
+    /* Case 1: Forwarded-NPDU sent by self (looped back local broadcast)
+       with origin = fd_A must be dropped without forwarding to FDT */
+    dest.net = BACNET_BROADCAST_NETWORK;
+    npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
+    npdu_len = npdu_encode_pdu(&pdu[0], &dest, &TD.BACnet_Address, &npdu_data);
+    apdu_len = iam_encode_apdu(
+        &pdu[npdu_len], TD.Device_ID, MAX_APDU, SEGMENTATION_NONE,
+        BACNET_VENDOR_ID);
+    pdu_len = npdu_len + apdu_len;
+    mtu_len = bvlc_encode_forwarded_npdu(
+        &mtu[0], sizeof(mtu), &fd_A, &pdu[0], pdu_len);
+    assert(mtu_len > 0);
+
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&IUT.BIP_Addr, &src, &mtu[0], mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Message_Count == 0);
+
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_disabled_handler(&IUT.BIP_Addr, &src, &mtu[0], mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Message_Count == 0);
+
+    /* Case 2: Forwarded-NPDU carrying a Confirmed-Request from a peer
+       must be quietly discarded by both BBMD-enabled and BBMD-disabled */
+    pdu_len = test_encode_confirmed_request_npdu(pdu, sizeof(pdu));
+    mtu_len = bvlc_encode_forwarded_npdu(
+        &mtu[0], sizeof(mtu), &fd_A, &pdu[0], pdu_len);
+    assert(mtu_len > 0);
+
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&peer_A, &src, &mtu[0], mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Message_Count == 0);
+
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_disabled_handler(&peer_A, &src, &mtu[0], mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Message_Count == 0);
+
+    bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
+    test_cleanup();
+}
+
 int main(void)
 {
     /* individual tests */
@@ -479,6 +730,9 @@ int main(void)
     test_Initiate_Original_Broadcast_NPDU_Uses_Broadcast_Port();
     test_BBMD_NAT_Anti_Loop_Forward();
     test_BBMD_NAT_Anti_Loop_Forward_FDT();
+    test_BBMD_Distribute_Broadcast_Requires_FDT();
+    test_BBMD_Distribute_Broadcast_Drops_Confirmed_Service();
+    test_BBMD_Forwarded_NPDU_Drops_Self_Source_And_Confirmed();
 
     return 0;
 }
