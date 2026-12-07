@@ -17,6 +17,12 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the Schedule object to reject an Exception_Schedule
+  CALENDAR-REFERENCE period that names an object type other than Calendar.
+  The check runs when the special event entry is decoded, when it is stored,
+  and when the period is evaluated. The object reads the Present_Value into
+  a MAX_APDU static buffer instead of an 8-byte stack buffer. A longer value
+  overflowed the stack buffer. Added unit tests. (#1632)
 * Secured create_object_initial_value_data_encode() to include the write
   offset in the capacity check. The function now rejects a NULL value and
   an offset that is negative or larger than the buffer. A value that fitted
