@@ -42,6 +42,14 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed the WARN_OFF and WARN_RELINQUISH egress of the Lighting Output
+  object. WARN_RELINQUISH checks the next priority slot. Egress ends at off.
+  A cancelled egress leaves the priority slot unchanged. Only a command of
+  the same or a higher priority halts egress. Fixed STOP to end a trim fade
+  and a ramp, and to cancel the egress timer. The egress halt and the egress
+  completion run under the lighting-command lock. Added the --blink-warn,
+  --egress, --interval, and --count options to the blinkt demo. Added unit
+  tests. (#1621)
 * Fixed the Notification_Class_Write_Property() function to decode each
   property with the wp.c helpers. Added write_property_bit_string_decode().
   The function restores the old values when a write fails. The
