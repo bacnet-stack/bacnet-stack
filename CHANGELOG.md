@@ -17,6 +17,10 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured node_alloc_address_resolution() in bsc-node.c to reset the VMAC,
+  URL count, used flag, and freshness timer on eviction. When the address
+  resolution table was full, eviction cleared only urls_num and kept the
+  evicted VMAC and timer. Added a unit test. (#1666)
 * Secured dynamic object creation with total and per-type object count
   limits and an optional approval callback. Added
   BACNET_CREATE_OBJECT_LIST_MAX (default 128),

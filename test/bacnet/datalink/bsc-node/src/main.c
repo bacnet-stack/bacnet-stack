@@ -26,6 +26,8 @@
 /* Test-only shims defined at the bottom of bsc-node.c under CONFIG_ZTEST */
 extern void bsc_node_test_parse_urls(
     BSC_ADDRESS_RESOLUTION *r, BVLC_SC_DECODED_MESSAGE *decoded_pdu);
+extern BSC_ADDRESS_RESOLUTION *bsc_node_test_alloc_address_resolution(
+    BSC_NODE *node, BACNET_SC_VMAC_ADDRESS *vmac);
 extern void bsc_node_test_process_received(
     BSC_NODE *node,
     uint8_t *pdu,
@@ -3530,7 +3532,99 @@ static void test_node_parse_urls(void)
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
-ZTEST(node_test_9, test_node_address_resolution_ack_no_switch)
+ZTEST(node_test_9, test_node_address_resolution_eviction)
+#else
+static void test_node_address_resolution_eviction(void)
+#endif
+{
+    BACNET_SC_UUID node_uuid;
+    BACNET_SC_VMAC_ADDRESS node_vmac;
+    BACNET_SC_VMAC_ADDRESS vmac;
+    BSC_NODE_CONF conf;
+    BSC_NODE *node = NULL;
+    BSC_ADDRESS_RESOLUTION *victim = NULL;
+    BSC_ADDRESS_RESOLUTION *r = NULL;
+    BSC_SC_RET ret;
+    char primary_url[128];
+    int i;
+
+    memset(&node_uuid, 0x11, sizeof(node_uuid));
+    memset(&node_vmac, 0x22, sizeof(node_vmac));
+    snprintf(
+        primary_url, sizeof(primary_url), "wss://%s:%d", BACNET_LOCALHOST,
+        BACNET_CLOSED_PORT);
+
+    memset(&conf, 0, sizeof(conf));
+    conf.ca_cert_chain = ca_cert;
+    conf.ca_cert_chain_size = sizeof(ca_cert);
+    conf.cert_chain = node_cert;
+    conf.cert_chain_size = sizeof(node_cert);
+    conf.key = node_key;
+    conf.key_size = sizeof(node_key);
+    conf.local_uuid = &node_uuid;
+    conf.local_vmac = node_vmac;
+    conf.max_local_bvlc_len = MAX_BVLC_LEN;
+    conf.max_local_npdu_len = MAX_NDPU_LEN;
+    conf.connect_timeout_s = BACNET_TIMEOUT;
+    conf.heartbeat_timeout_s = BACNET_TIMEOUT;
+    conf.disconnect_timeout_s = BACNET_TIMEOUT;
+    conf.reconnnect_timeout_s = BACNET_TIMEOUT;
+    conf.address_resolution_timeout_s = BACNET_TIMEOUT;
+    conf.address_resolution_freshness_timeout_s = BACNET_TIMEOUT;
+    conf.primaryURL = primary_url;
+    conf.failoverURL = primary_url;
+    conf.hub_server_port = BACNET_NODE_LOCAL_HUB_PORT;
+    conf.direct_server_port = BACNET_NODE_LOCAL_DIRECT_PORT;
+    conf.hub_iface = BSC_NETWORK_IFACE;
+    conf.direct_iface = BSC_NETWORK_IFACE;
+    conf.direct_connect_accept_enable = false;
+    conf.direct_connect_initiate_enable = false;
+    conf.hub_function_enabled = false;
+    conf.event_func = node_event;
+
+    ret = bsc_node_init(&conf, &node);
+    zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+    zassert_not_null(node, NULL);
+
+    /* Fill all address-resolution slots with distinct VMACs */
+    for (i = 0; i < BSC_CONF_SERVER_DIRECT_CONNECTIONS_MAX_NUM; i++) {
+        memset(&vmac, (uint8_t)(i + 1), sizeof(vmac));
+        r = bsc_node_test_alloc_address_resolution(node, &vmac);
+        zassert_not_null(r, NULL);
+        zassert_true(r->used, NULL);
+        zassert_equal(r->urls_num, 0, NULL);
+        zassert_equal(
+            memcmp(&r->vmac.address[0], &vmac.address[0], BVLC_SC_VMAC_SIZE), 0,
+            NULL);
+        if (i == 0) {
+            victim = r;
+        }
+    }
+
+    /* Make slot 0 unambiguously the oldest entry with stale URLs */
+    zassert_not_null(victim, NULL);
+    victim->urls_num = 3;
+    victim->fresh_timer.start -= 60000UL;
+    zassert_true(mstimer_expired(&victim->fresh_timer), NULL);
+
+    /* Next allocation must evict slot 0 and reset VMAC, urls_num, and timer */
+    memset(&vmac, 0xAA, sizeof(vmac));
+    r = bsc_node_test_alloc_address_resolution(node, &vmac);
+    zassert_equal(r, victim, NULL);
+    zassert_true(r->used, NULL);
+    zassert_equal(r->urls_num, 0, NULL);
+    zassert_equal(
+        memcmp(&r->vmac.address[0], &vmac.address[0], BVLC_SC_VMAC_SIZE), 0,
+        NULL);
+    zassert_false(mstimer_expired(&r->fresh_timer), NULL);
+    zassert_true(mstimer_elapsed(&r->fresh_timer) < 60000UL, NULL);
+
+    ret = bsc_node_deinit(node);
+    zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(node_test_10, test_node_address_resolution_ack_no_switch)
 #else
 static void test_node_address_resolution_ack_no_switch(void)
 #endif
@@ -3621,6 +3715,7 @@ ZTEST_SUITE(node_test_6, NULL, suite_setup, NULL, NULL, NULL);
 ZTEST_SUITE(node_test_7, NULL, suite_setup, NULL, NULL, NULL);
 ZTEST_SUITE(node_test_8, NULL, suite_setup, NULL, NULL, NULL);
 ZTEST_SUITE(node_test_9, NULL, suite_setup, NULL, NULL, NULL);
+ZTEST_SUITE(node_test_10, NULL, suite_setup, NULL, NULL, NULL);
 #else
 void test_main(void)
 {
@@ -3639,7 +3734,9 @@ void test_main(void)
     ztest_test_suite(node_test_7, ztest_unit_test(test_node_bad_cases));
     ztest_test_suite(node_test_8, ztest_unit_test(test_node_parse_urls));
     ztest_test_suite(
-        node_test_9,
+        node_test_9, ztest_unit_test(test_node_address_resolution_eviction));
+    ztest_test_suite(
+        node_test_10,
         ztest_unit_test(test_node_address_resolution_ack_no_switch));
     ztest_run_test_suite(node_test_1);
     ztest_run_test_suite(node_test_2);
@@ -3650,5 +3747,6 @@ void test_main(void)
     ztest_run_test_suite(node_test_7);
     ztest_run_test_suite(node_test_8);
     ztest_run_test_suite(node_test_9);
+    ztest_run_test_suite(node_test_10);
 }
 #endif
