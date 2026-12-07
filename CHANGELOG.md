@@ -33,6 +33,10 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed bacnet_character_cstring_set(), bacnet_character_cstring_strndup(),
+  and bacnet_character_cstring_asprintf() to reject a string longer than
+  CHARACTER_STRING_CAPACITY. ReadProperty returned an empty string for a
+  longer value. Added unit tests. (#1616)
 * Fixed the Database_Revision to increment after a successful Object_Name
   write of a child object in both Device implementations. A write of the
   same name or a rejected write leaves the revision unchanged. Added unit
