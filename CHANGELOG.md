@@ -75,6 +75,13 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed the Network Port object and the Device object to return the error
+  PROPERTY, VALUE_OUT_OF_RANGE when a write sets the MS/TP Max_Info_Frames
+  property to 0 or above 255. Network_Port_MSTP_Max_Info_Frames_Set() refuses
+  0. The Network Port object also returns the error for a Max_Master value
+  above 255. Applied the same check to the piface app and to the at91sam7s,
+  bdk-atxx4-mstp, stm32f10x, stm32f4xx, and xplained ports. Added unit
+  tests. (#1638)
 * Fixed npdu_send_what_is_network_number() to send the message to the local
   network only. The message has no DNET/DADR and no SNET/SADR. The function
   sends a local broadcast when the destination is NULL, a global broadcast,
