@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Out-of-bounds Read and Numeric Truncation Error and Incorrect Comparison in bacnet-stack
+[GHSA-2gf2-xmf5-63w5](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-2gf2-xmf5-63w5).
+Patched versions: 1.7.1
+Pull Request: [#1599](https://github.com/bacnet-stack/bacnet-stack/pull/1599).
+
 Command object: Action list resize causes a heap use-after-free write
 [GHSA-f23j-5f4w-cxhj](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-f23j-5f4w-cxhj).
 Patched versions: 1.7.0-rc2
