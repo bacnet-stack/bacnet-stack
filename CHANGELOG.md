@@ -42,6 +42,13 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed the encoding of the Command object Action property. Each array
+  element is now a BACnetActionList with the [0] opening and closing tags.
+  Before, each element was a flat sequence of BACnetActionCommand. ReadProperty
+  and WriteProperty of the Action property now keep the commands of each
+  element in their own slot. The old name
+  BACNET_APPLICATION_TAG_ACTION_COMMAND remains a macro for
+  BACNET_APPLICATION_TAG_ACTION_LIST_ENTRY. (#1629)
 * Fixed the WARN_OFF and WARN_RELINQUISH egress of the Lighting Output
   object. WARN_RELINQUISH checks the next priority slot. Egress ends at off.
   A cancelled egress leaves the priority slot unchanged. Only a command of

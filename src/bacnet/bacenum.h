@@ -1687,8 +1687,8 @@ typedef enum {
     BACNET_APPLICATION_TAG_BDT_ENTRY,
     /* BACnetFDTEntry */
     BACNET_APPLICATION_TAG_FDT_ENTRY,
-    /* BACnetActionCommand */
-    BACNET_APPLICATION_TAG_ACTION_COMMAND,
+    /* BACnetActionList entry: one BACnetActionCommand */
+    BACNET_APPLICATION_TAG_ACTION_LIST_ENTRY,
     /* BACnetScale */
     BACNET_APPLICATION_TAG_SCALE,
     /* BACnetShedLevel */
@@ -1718,6 +1718,10 @@ typedef enum {
     /* == mark the end of this list == */
     BACNET_APPLICATION_TAG_EXTENDED_MAX
 } BACNET_APPLICATION_TAG;
+
+/* 1.7 name for one BACnetActionList entry. */
+#define BACNET_APPLICATION_TAG_ACTION_COMMAND \
+    BACNET_APPLICATION_TAG_ACTION_LIST_ENTRY
 
 /* note: these are not the real values, */
 /* but are shifted left for easy encoding */
