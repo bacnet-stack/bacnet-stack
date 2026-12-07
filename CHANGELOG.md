@@ -172,6 +172,12 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed BVLC-SC header option validation in bvlc-sc.c and bsc-socket.c to
+  accept and skip unsupported received header options by their Header Length
+  instead of rejecting every option except Secure Path and Proprietary with
+  HEADER_ENCODING_ERROR. Added the 135-2024 BVLC-SC option types (Hello,
+  Identity, Hint, Token) to BVLC_SC_OPTION_TYPE and added a unit test.
+  (#1655)
 * Fixed the Linux MS/TP datalink in ports/linux/dlmstp.c to use the process
   RLIMIT_RTPRIO limit when it is set below 99 instead of always requesting
   SCHED_FIFO priority 99. Added dlmstp_thread_priority() so unprivileged
