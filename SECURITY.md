@@ -19,7 +19,8 @@ cybersecurity vulnerabilities.
 bacnet-stack Schedule Exception_Schedule Encoding Buffer Underflow Write
 [GHSA-vgg6-6hmj-qq82](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-vgg6-6hmj-qq82).
 Patched versions: 1.7.1
-Pull Request: [#1634](https://github.com/bacnet-stack/bacnet-stack/pull/1634).
+Pull Request: [#1634](https://github.com/bacnet-stack/bacnet-stack/pull/1634),
+[#1635](https://github.com/bacnet-stack/bacnet-stack/pull/1635).
 
 BACnet Stack GetAlarmSummary max-APDU underflow allows out-of-bounds write to Handler_Transmit_Buffer
 [GHSA-683x-vc37-h9gw](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-683x-vc37-h9gw).

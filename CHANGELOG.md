@@ -17,6 +17,10 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured bacnet_primitive_value_application_decode() to reject each tag
+  that the value structure cannot store. The decoder accepted an
+  OCTET_STRING of zero length as a Time_Value that
+  bacnet_time_value_encode() cannot encode. Added unit tests. (#1635)
 * Secured the bacnet_array_encode() function to return an error when an
   element encoder returns a negative length. The function added the negative
   length to the total and to the APDU pointer. The next element then wrote
