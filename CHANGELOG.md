@@ -33,6 +33,10 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed Protocol_Object_Types_Supported to set the bit of a standard object
+  type that has a CreateObject function, even when it has no instances. The
+  fix applies to both Device implementations, the client Device, and the
+  piface application. Added unit tests. (#1619)
 * Fixed Protocol_Object_Types_Supported to set a bit only for an object type
   that is less than MAX_ASHRAE_OBJECT_TYPE. A proprietary object type no
   longer sets the bit of a standard type. The fix applies to the Device
