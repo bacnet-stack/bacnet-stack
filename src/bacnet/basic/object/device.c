@@ -3829,6 +3829,18 @@ static bool Device_Write_Property_Object_Name(
             }
         } else {
             status = Object_Write_Property(wp_data);
+            if (status && (wp_data->object_type != OBJECT_DEVICE)) {
+#if defined(BAC_ROUTING)
+                if (Device_Router_Mode) {
+                    /* A routed Device reports its own Database_Revision. */
+                    Routed_Device_Inc_Database_Revision();
+                } else {
+                    Device_Inc_Database_Revision();
+                }
+#else
+                Device_Inc_Database_Revision();
+#endif
+            }
         }
     }
 
