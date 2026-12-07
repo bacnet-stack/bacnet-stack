@@ -33,6 +33,13 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed the required and optional property lists for the conformance tests
+  135.1-9.20.1.8 and 135.1-9.20.1.9. Moved Maintenance_Required to the
+  optional list of the Life Safety Zone object. Removed Description and
+  Notification_Class from the optional list of the Notification Class object.
+  Added Current_Command_Priority to the Access Door object. Fixed the Access
+  Door Present_Value, Priority_Array, and unknown-object handling. Added a
+  unit test. (#1605)
 
 ## [1.7.0] - 2026-11-04
 
