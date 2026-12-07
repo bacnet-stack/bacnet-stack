@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+BACnet/SC: initiator accepts a Connect-Accept whose VMAC differs from the requested VMAC
+[GHSA-q58j-9jgm-rhrm](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-q58j-9jgm-rhrm).
+Patched versions: 1.7.1
+Pull Request: [#1667](https://github.com/bacnet-stack/bacnet-stack/pull/1667).
+
 BACnet/SC: stale VMAC and timer retained when an address-resolution entry is evicted
 [GHSA-82wf-6rvq-9238](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-82wf-6rvq-9238).
 Patched versions: 1.7.1
