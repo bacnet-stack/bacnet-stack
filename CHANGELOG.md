@@ -13,6 +13,12 @@ The git repositories are hosted at the following sites:
 * <https://bacnet.sourceforge.net/>
 * <https://github.com/bacnet-stack/bacnet-stack/>
 
+## [1.7.1] - Unreleased
+
+### Security
+
+### Fixed
+
 ## [1.7.0] - 2026-11-04
 
 ### Security
