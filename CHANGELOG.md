@@ -80,6 +80,13 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed the Network Port object BBMD-Broadcast-Distribution-Table property
+  to write a BACnetLIST of ASN.1 entries. The old code wrote a fixed
+  BACnetARRAY of BVLL entries. Made the BBMD-Foreign-Device-Table property
+  read-only for IPv4 and IPv6. Added IPv6 BDT support and linked the BBMD6
+  tables to the object. The bip6_init() function of the Windows port now
+  calls bvlc6_init(). The object saves the IPv4 BDT with an atomic
+  temporary-file replace. Added unit tests. (#1641)
 * Fixed the ReadPropertyMultiple handler to skip the Property_List
   property in the special properties ALL, REQUIRED, and OPTIONAL. Added a
   unit test. (#1643)
