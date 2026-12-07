@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+Stack buffer overflow in Send_Write_Property_Request_Address with several long values
+[GHSA-62g7-7gcm-p698](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-62g7-7gcm-p698).
+Patched versions: 1.7.1
+Pull Request: [#1681](https://github.com/bacnet-stack/bacnet-stack/pull/1681).
+
 File object: writing Description re-targets the backing file, enabling unauthenticated file read and overwrite
 [GHSA-4f7g-5xv3-h2h5](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-4f7g-5xv3-h2h5).
 Patched versions: 1.7.1

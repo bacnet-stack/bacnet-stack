@@ -17,6 +17,12 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured bacapp_encode_data_list() and the WriteProperty,
+  AddListElement, RemoveListElement, and uptransfer encoders to measure
+  application value lists before fixed-buffer writes. The new
+  bacapp_encode_data_bounded() function rejects values and lists that exceed
+  the buffer. The encoders reject encoding failures and service frames that
+  exceed transmit buffer limits. Added unit tests. (#1681)
 * Secured filename_path_valid() with a cross-platform allowed directory list
   and stricter lexical path checks that reject leading backslashes,
   single-dot segments, trailing separators, mixed consecutive separators, and

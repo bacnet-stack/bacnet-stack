@@ -53,6 +53,10 @@ uint8_t Send_Write_Property_Request_Data_Address(
     if (!dcc_communication_enabled()) {
         return 0;
     }
+    if ((application_data_len < 0) ||
+        ((size_t)application_data_len > sizeof(data.application_data))) {
+        return 0;
+    }
 
     invoke_id = tsm_next_free_invokeID();
     if (invoke_id) {
@@ -67,36 +71,51 @@ uint8_t Send_Write_Property_Request_Data_Address(
         data.object_property = object_property;
         data.array_index = array_index;
         data.application_data_len = application_data_len;
-        memcpy(
-            &data.application_data[0], &application_data[0],
-            application_data_len);
+        if (application_data_len > 0) {
+            memcpy(
+                &data.application_data[0], &application_data[0],
+                application_data_len);
+        }
         data.priority = priority;
-        len =
-            wp_encode_apdu(&Handler_Transmit_Buffer[pdu_len], invoke_id, &data);
-        pdu_len += len;
-        /* will it fit in the sender?
-           note: if there is a bottleneck router in between
-           us and the destination, we won't know unless
-           we have a way to check for that and update the
-           max_apdu in the address binding table. */
-        if ((unsigned)pdu_len < max_apdu) {
-            tsm_set_confirmed_unsegmented_transaction(
-                invoke_id, dest, &npdu_data, &Handler_Transmit_Buffer[0],
-                (uint16_t)pdu_len);
-            bytes_sent = datalink_send_pdu(
-                dest, &npdu_data, &Handler_Transmit_Buffer[0], pdu_len);
-            if (bytes_sent <= 0) {
-                debug_log_fprintf(
-                    DEBUG_LOG_ERROR, stderr,
-                    "Failed to Send WriteProperty Request\n");
-            }
-        } else {
+        len = wp_encode_apdu(NULL, invoke_id, &data);
+        if ((pdu_len < 0) || (len <= 0) ||
+            ((size_t)pdu_len > sizeof(Handler_Transmit_Buffer)) ||
+            ((size_t)len >
+             (sizeof(Handler_Transmit_Buffer) - (size_t)pdu_len))) {
             tsm_free_invoke_id(invoke_id);
             invoke_id = 0;
             debug_log_fprintf(
                 DEBUG_LOG_ERROR, stderr,
                 "Failed to Send WriteProperty Request "
-                "(exceeds destination maximum APDU)!\n");
+                "(exceeds transmit buffer size)!\n");
+        } else {
+            len = wp_encode_apdu(
+                &Handler_Transmit_Buffer[pdu_len], invoke_id, &data);
+            pdu_len += len;
+            /* will it fit in the sender?
+               note: if there is a bottleneck router in between
+               us and the destination, we won't know unless
+               we have a way to check for that and update the
+               max_apdu in the address binding table. */
+            if ((unsigned)pdu_len < max_apdu) {
+                tsm_set_confirmed_unsegmented_transaction(
+                    invoke_id, dest, &npdu_data, &Handler_Transmit_Buffer[0],
+                    (uint16_t)pdu_len);
+                bytes_sent = datalink_send_pdu(
+                    dest, &npdu_data, &Handler_Transmit_Buffer[0], pdu_len);
+                if (bytes_sent <= 0) {
+                    debug_log_fprintf(
+                        DEBUG_LOG_ERROR, stderr,
+                        "Failed to Send WriteProperty Request\n");
+                }
+            } else {
+                tsm_free_invoke_id(invoke_id);
+                invoke_id = 0;
+                debug_log_fprintf(
+                    DEBUG_LOG_ERROR, stderr,
+                    "Failed to Send WriteProperty Request "
+                    "(exceeds destination maximum APDU)!\n");
+            }
         }
     }
 
@@ -140,32 +159,28 @@ uint8_t Send_Write_Property_Request_Data(
  * @param application_data  Buffer to store the encoded data
  * only
  * @param object_value  Pointer to the application value structure
- * @return Length of the encoded data in bytes, or 0 if it does not fit in
- * application_data
+ * @return Length of the encoded data in bytes, 0 when object_value is NULL,
+ * or BACNET_STATUS_ERROR if it does not fit in application_data
  */
 static int encode_object_value(
     const BACNET_APPLICATION_DATA_VALUE *object_value,
     uint8_t *application_data,
     const int application_data_len)
 {
-    int apdu_len = 0, len = 0;
-    while (object_value) {
+    const BACNET_APPLICATION_DATA_VALUE *value = object_value;
+
+    while (value) {
         debug_log_fprintf(
             DEBUG_LOG_DEBUG, stderr,
             "WriteProperty service: "
             "%s tag=%d\n",
-            (object_value->context_specific ? "context" : "application"),
-            (int)(object_value->context_specific ? object_value->context_tag
-                                                 : object_value->tag));
-        len = bacapp_encode_data(&application_data[apdu_len], object_value);
-        if ((len + apdu_len) < application_data_len) {
-            apdu_len += len;
-        } else {
-            return 0;
-        }
-        object_value = object_value->next;
+            (value->context_specific ? "context" : "application"),
+            (int)(value->context_specific ? value->context_tag : value->tag));
+        value = value->next;
     }
-    return apdu_len;
+
+    return bacapp_encode_data_bounded(
+        application_data, application_data_len, object_value);
 }
 
 /**
@@ -199,6 +214,9 @@ uint8_t Send_Write_Property_Request_Address(
 
     apdu_len = encode_object_value(
         object_value, application_data, sizeof application_data);
+    if (apdu_len < 0) {
+        return 0;
+    }
 
     return Send_Write_Property_Request_Data_Address(
         dest, max_apdu, object_type, object_instance, object_property,
@@ -234,6 +252,9 @@ uint8_t Send_Write_Property_Request(
 
     apdu_len = encode_object_value(
         object_value, application_data, sizeof application_data);
+    if (apdu_len < 0) {
+        return 0;
+    }
 
     return Send_Write_Property_Request_Data(
         device_id, object_type, object_instance, object_property,

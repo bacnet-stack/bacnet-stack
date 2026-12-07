@@ -93,31 +93,45 @@ uint8_t Send_List_Element_Request_Data(
         data.array_index = array_index;
         data.application_data_len = application_data_len;
         data.application_data = application_data;
-        len = list_element_encode_service_request(
-            &Handler_Transmit_Buffer[pdu_len], &data);
-        pdu_len += len;
-        /* will it fit in the sender?
-           note: if there is a bottleneck router in between
-           us and the destination, we won't know unless
-           we have a way to check for that and update the
-           max_apdu in the address binding table. */
-        if ((unsigned)pdu_len < max_apdu) {
-            tsm_set_confirmed_unsegmented_transaction(
-                invoke_id, &dest, &npdu_data, &Handler_Transmit_Buffer[0],
-                (uint16_t)pdu_len);
-            bytes_sent = datalink_send_pdu(
-                &dest, &npdu_data, &Handler_Transmit_Buffer[0], pdu_len);
-            if (bytes_sent <= 0) {
-                debug_perror("ListElement: Failed to Send");
-            }
-        } else {
+        len = list_element_encode_service_request(NULL, &data);
+        if ((application_data_len < 0) || (pdu_len < 0) || (len <= 0) ||
+            ((size_t)pdu_len > sizeof(Handler_Transmit_Buffer)) ||
+            ((size_t)len >
+             (sizeof(Handler_Transmit_Buffer) - (size_t)pdu_len))) {
             tsm_free_invoke_id(invoke_id);
             invoke_id = 0;
             debug_log_fprintf(
                 DEBUG_LOG_ERROR, stderr,
                 "%s service: Failed to Send "
-                "(exceeds destination maximum APDU)!\n",
+                "(exceeds transmit buffer size)!\n",
                 bactext_confirmed_service_name(service));
+        } else {
+            len = list_element_encode_service_request(
+                &Handler_Transmit_Buffer[pdu_len], &data);
+            pdu_len += len;
+            /* will it fit in the sender?
+               note: if there is a bottleneck router in between
+               us and the destination, we won't know unless
+               we have a way to check for that and update the
+               max_apdu in the address binding table. */
+            if ((unsigned)pdu_len < max_apdu) {
+                tsm_set_confirmed_unsegmented_transaction(
+                    invoke_id, &dest, &npdu_data, &Handler_Transmit_Buffer[0],
+                    (uint16_t)pdu_len);
+                bytes_sent = datalink_send_pdu(
+                    &dest, &npdu_data, &Handler_Transmit_Buffer[0], pdu_len);
+                if (bytes_sent <= 0) {
+                    debug_perror("ListElement: Failed to Send");
+                }
+            } else {
+                tsm_free_invoke_id(invoke_id);
+                invoke_id = 0;
+                debug_log_fprintf(
+                    DEBUG_LOG_ERROR, stderr,
+                    "%s service: Failed to Send "
+                    "(exceeds destination maximum APDU)!\n",
+                    bactext_confirmed_service_name(service));
+            }
         }
     }
 
@@ -204,22 +218,21 @@ uint8_t Send_Add_List_Element_Request(
     uint32_t array_index)
 {
     uint8_t application_data[MAX_APDU] = { 0 };
-    int apdu_len = 0, len = 0;
+    int apdu_len = 0;
+    BACNET_APPLICATION_DATA_VALUE *value = object_value;
 
-    while (object_value) {
+    while (value) {
         debug_printf(
             "AddListElement service: "
             "%s tag=%d\n",
-            (object_value->context_specific ? "context" : "application"),
-            (int)(object_value->context_specific ? object_value->context_tag
-                                                 : object_value->tag));
-        len = bacapp_encode_data(&application_data[apdu_len], object_value);
-        if ((len + apdu_len) < MAX_APDU) {
-            apdu_len += len;
-        } else {
-            return 0;
-        }
-        object_value = object_value->next;
+            (value->context_specific ? "context" : "application"),
+            (int)(value->context_specific ? value->context_tag : value->tag));
+        value = value->next;
+    }
+    apdu_len = bacapp_encode_data_bounded(
+        application_data, (int)sizeof(application_data), object_value);
+    if (apdu_len < 0) {
+        return 0;
     }
 
     return Send_Add_List_Element_Request_Data(
@@ -249,23 +262,22 @@ uint8_t Send_Remove_List_Element_Request(
     uint32_t array_index)
 {
     uint8_t application_data[MAX_APDU] = { 0 };
-    int apdu_len = 0, len = 0;
+    int apdu_len = 0;
+    BACNET_APPLICATION_DATA_VALUE *value = object_value;
 
-    while (object_value) {
+    while (value) {
         debug_log_fprintf(
             DEBUG_LOG_DEBUG, stderr,
             "RemoveListElement service: "
             "%s tag=%d\n",
-            (object_value->context_specific ? "context" : "application"),
-            (int)(object_value->context_specific ? object_value->context_tag
-                                                 : object_value->tag));
-        len = bacapp_encode_data(&application_data[apdu_len], object_value);
-        if ((len + apdu_len) < MAX_APDU) {
-            apdu_len += len;
-        } else {
-            return 0;
-        }
-        object_value = object_value->next;
+            (value->context_specific ? "context" : "application"),
+            (int)(value->context_specific ? value->context_tag : value->tag));
+        value = value->next;
+    }
+    apdu_len = bacapp_encode_data_bounded(
+        application_data, (int)sizeof(application_data), object_value);
+    if (apdu_len < 0) {
+        return 0;
     }
 
     return Send_Remove_List_Element_Request_Data(
