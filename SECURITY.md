@@ -16,6 +16,11 @@ or [GHSA](https://github.com/bacnet-stack/bacnet-stack/security/advisories)
 and a record is created to identify, define, and catalog publicly disclosed
 cybersecurity vulnerabilities.
 
+File object: writing Description re-targets the backing file, enabling unauthenticated file read and overwrite
+[GHSA-4f7g-5xv3-h2h5](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-4f7g-5xv3-h2h5).
+Patched versions: 1.7.1
+Pull Request: [#1676](https://github.com/bacnet-stack/bacnet-stack/pull/1676).
+
 Channel and Timer objects: chains created with CreateObject recurse once per object, so one WriteProperty exhausts the stack
 [GHSA-fc5w-9j6g-g5w9](https://github.com/bacnet-stack/bacnet-stack/security/advisories/GHSA-fc5w-9j6g-g5w9).
 Patched versions: 1.7.1

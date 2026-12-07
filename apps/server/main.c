@@ -12,6 +12,14 @@
 #include <stdlib.h>
 #include <signal.h>
 #include <string.h>
+#if defined(BACNET_BACKUP_RESTORE)
+#include <errno.h>
+#if defined(_WIN32)
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
+#endif
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
 /* BACnet Stack API */
@@ -165,6 +173,65 @@ static void Structured_View_Update(void)
         instance, BACNET_RELATIONSHIP_CONTAINS);
 }
 
+#if defined(BACNET_BACKUP_RESTORE)
+static char Backup_File_Pathname[280];
+
+/**
+ * @brief Ensure a relative directory (including any parent components) exists.
+ * @param dir Relative directory path using '/' separators.
+ * @return true if directory exists or was created, false on failure.
+ */
+static bool ensure_directory_exists(const char *dir)
+{
+    char path[256];
+    size_t len = 0;
+    size_t i = 0;
+    int rc = 0;
+#if !defined(_WIN32)
+    struct stat st;
+#endif
+
+    if (!dir || (dir[0] == '\0')) {
+        return false;
+    }
+    len = strlen(dir);
+    if (len >= sizeof(path)) {
+        return false;
+    }
+    memcpy(path, dir, len + 1);
+    for (i = 1; i <= len; i++) {
+        if ((path[i] == '/') || (path[i] == '\0')) {
+            char saved = path[i];
+            path[i] = '\0';
+#if defined(_WIN32)
+            rc = _mkdir(path);
+#else
+            rc = mkdir(path, 0755);
+#endif
+            if ((rc != 0) && (errno != EEXIST)) {
+                fprintf(
+                    stderr, "Error: failed to create directory '%s': %s\n",
+                    path, strerror(errno));
+                return false;
+            }
+#if !defined(_WIN32)
+            if ((rc != 0) && (errno == EEXIST)) {
+                if ((lstat(path, &st) != 0) || !S_ISDIR(st.st_mode)) {
+                    fprintf(
+                        stderr, "Error: '%s' exists and is not a directory.\n",
+                        path);
+                    return false;
+                }
+            }
+#endif
+            path[i] = saved;
+        }
+    }
+
+    return true;
+}
+#endif
+
 /** Initialize the handlers we will utilize.
  * @see Device_Init, apdu_set_unconfirmed_handler, apdu_set_confirmed_handler
  */
@@ -191,12 +258,52 @@ static void Init_Service_Handlers(void)
         }
     }
 #if defined BACNET_BACKUP_RESTORE
+    /* restrict File object paths to dedicated directory(ies) */
+    {
+        const char *allowed_dirs = getenv("BACNET_FILE_ALLOWED_DIRS");
+        const char *backup_dir = NULL;
+        size_t dir_count = 0;
+        size_t dir_index = 0;
+
+        filename_allowed_dir_clear();
+        if (allowed_dirs && (allowed_dirs[0] != '\0')) {
+            if (filename_allowed_dirs_parse(allowed_dirs) == 0U) {
+                fprintf(
+                    stderr,
+                    "Warning: BACNET_FILE_ALLOWED_DIRS had no valid entries; "
+                    "defaulting to 'files'.\n");
+                filename_allowed_dir_add("files");
+            }
+        } else {
+            filename_allowed_dir_add("files");
+        }
+        dir_count = filename_allowed_dir_count();
+        for (dir_index = 0; dir_index < dir_count; dir_index++) {
+            const char *dir = filename_allowed_dir_get(dir_index);
+            if (dir && !ensure_directory_exists(dir)) {
+                fprintf(
+                    stderr,
+                    "Warning: allowed file directory '%s' is unavailable.\n",
+                    dir);
+            }
+        }
+        backup_dir = filename_allowed_dir_get(0);
+        if (backup_dir) {
+            snprintf(
+                Backup_File_Pathname, sizeof(Backup_File_Pathname),
+                "%s/backup_1.bin", backup_dir);
+        } else {
+            snprintf(
+                Backup_File_Pathname, sizeof(Backup_File_Pathname),
+                "files/backup_1.bin");
+        }
+    }
     /* initialize the POSIX file object backend */
     bacfile_posix_init();
     /* file for backup and restore example */
     object_data.object_instance = bacfile_index_to_instance(0);
     if (object_data.object_instance < BACNET_MAX_INSTANCE) {
-        bacfile_pathname_set(object_data.object_instance, "backup_1.bin");
+        bacfile_pathname_set(object_data.object_instance, Backup_File_Pathname);
         Device_Configuration_File_Set(0, object_data.object_instance);
         printf(
             "Created %s-%u path=%s for backup and restore (%u files).\n",
@@ -309,6 +416,9 @@ static void print_help(const char *filename)
         "To simulate Device 123 named Fred, use following command:\n"
         "%s 123 Fred\n",
         filename);
+    printf("\nEnvironment variables:\n"
+           "BACNET_FILE_ALLOWED_DIRS: comma- or semicolon-separated list of\n"
+           "relative directories allowed for File objects (default: files).\n");
 }
 
 /** Main function of server demo.

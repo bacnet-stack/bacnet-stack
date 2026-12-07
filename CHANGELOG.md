@@ -17,6 +17,15 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured filename_path_valid() with a cross-platform allowed directory list
+  and stricter lexical path checks that reject leading backslashes,
+  single-dot segments, trailing separators, mixed consecutive separators, and
+  control characters. File object Description writes now validate paths with
+  filename_path_valid() and return VALUE_OUT_OF_RANGE for disallowed paths.
+  Configured bacserv to restrict File object paths to the files directory by
+  default (configurable via BACNET_FILE_ALLOWED_DIRS), store the default
+  backup file at files/backup_1.bin, and create /opt/bacnet/files in the
+  Dockerfile. Added unit tests. (#1676)
 * Secured Device_Write_Property() in device.c and bacnet_device.c to limit
   nested property writes across Channel, Timer, and mixed object chains.
   Added BACNET_WRITE_PROPERTY_NESTING_MAX with a default of 5.
