@@ -17,6 +17,11 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured the GetAlarmSummary handler to limit the reply size to the smallest
+  of the free transmit buffer, MAX_APDU, and the maximum APDU size of the
+  requester. The handler sends an Abort when the ACK header does not fit.
+  A reserved max-APDU value gave a max_resp of zero. The subtraction then
+  wrapped and the encoder wrote past the end of the transmit buffer. (#1633)
 * Secured the Schedule object to reject an Exception_Schedule
   CALENDAR-REFERENCE period that names an object type other than Calendar.
   The check runs when the special event entry is decoded, when it is stored,
