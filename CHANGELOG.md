@@ -17,6 +17,11 @@ The git repositories are hosted at the following sites:
 
 ### Security
 
+* Secured bsc_node_add_failed_request_info() in bsc-node.c to guard NULL
+  peer, VMAC, and UUID pointers and zero-fill absent fields, preventing a
+  NULL pointer dereference when the first BVLC-SC message on a new connection
+  fails to decode. Added a NULL node check in
+  bsc_node_store_failed_request_info() and a unit test. (#1675)
 * Secured bacfile_ramfs_write_record_data() in bramfs.c to remove an extra
   byte from the buffer size calculation when replacing an existing record.
   The extra byte left uninitialized realloc() memory at the end of the file,
