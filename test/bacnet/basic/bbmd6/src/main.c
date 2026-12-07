@@ -37,10 +37,11 @@ static struct device_info_t IUT;
 
 /* for the reply sent from the handler */
 static uint8_t Test_Sent_Message_Type;
-static uint8_t Test_Sent_Message_Length;
+static uint16_t Test_Sent_Message_Length;
 static uint8_t Test_Sent_Message_Buffer[MAX_MPDU];
 static uint16_t Test_Sent_Message_Buffer_Length;
 static BACNET_IP6_ADDRESS Test_Sent_Message_Dest;
+static unsigned int Test_Sent_Count;
 
 /* network stub functions */
 /**
@@ -84,6 +85,7 @@ int bip6_send_mpdu(
 
     header_len =
         bvlc6_decode_header(mtu, mtu_len, &message_type, &message_length);
+    Test_Sent_Count++;
     Test_Sent_Message_Type = message_type;
     Test_Sent_Message_Length = message_length;
     bvlc6_address_copy(&Test_Sent_Message_Dest, dest);
@@ -138,6 +140,11 @@ bool bip6_get_broadcast_addr(BACNET_IP6_ADDRESS *addr)
 
 static void test_setup(void)
 {
+    Test_Sent_Count = 0;
+    Test_Sent_Message_Type = 0;
+    Test_Sent_Message_Length = 0;
+    Test_Sent_Message_Buffer_Length = 0;
+    memset(&Test_Sent_Message_Dest, 0, sizeof(Test_Sent_Message_Dest));
     bvlc6_init();
     /* BACnet_IPv6_Multicast_Address is FF02::BAC0 */
     bvlc6_address_set(
@@ -397,6 +404,219 @@ static void test_BVLC6_Address_To_ASCII(void)
     }
 }
 
+static void test_VMAC_Table_Bound_And_LRU(void)
+{
+    struct vmac_data vmac = { 0 };
+    uint32_t i = 0;
+    uint32_t id = 0;
+
+    test_setup();
+    vmac.mac_len = VMAC_MAC_MAX;
+    for (i = 1; i <= VMAC_TABLE_SIZE_MAX; i++) {
+        encode_unsigned32(&vmac.mac[0], i);
+        assert(VMAC_Add(i, &vmac));
+    }
+    assert(VMAC_Count() == VMAC_TABLE_SIZE_MAX);
+
+    /* Touch entry 1 so entry 2 becomes the least-recently-used entry */
+    assert(VMAC_Find_By_Key(1) != NULL);
+
+    /* Adding one more entry must evict entry 2 and keep table bounded */
+    id = VMAC_TABLE_SIZE_MAX + 1;
+    encode_unsigned32(&vmac.mac[0], id);
+    assert(VMAC_Add(id, &vmac));
+    assert(VMAC_Count() == VMAC_TABLE_SIZE_MAX);
+    assert(VMAC_Find_By_Key(1) != NULL);
+    assert(VMAC_Find_By_Key(2) == NULL);
+    assert(VMAC_Find_By_Key(id) != NULL);
+
+    test_cleanup();
+}
+
+static void test_VMAC_Ageing(void)
+{
+    struct vmac_data vmac = { 0 };
+
+    test_setup();
+    vmac.mac_len = VMAC_MAC_MAX;
+    encode_unsigned32(&vmac.mac[0], 100);
+    assert(VMAC_Add(100, &vmac));
+    encode_unsigned32(&vmac.mac[0], 200);
+    assert(VMAC_Add(200, &vmac));
+    assert(VMAC_Count() == 2);
+
+    /* Advance half the TTL: both entries remain */
+    bvlc6_maintenance_timer(VMAC_TTL_SECONDS / 2);
+    assert(VMAC_Count() == 2);
+
+    /* Touch entry 100 to refresh its TTL */
+    assert(VMAC_Find_By_Key(100) != NULL);
+
+    /* Advance remaining TTL: entry 200 expires, entry 100 survives */
+    bvlc6_maintenance_timer((VMAC_TTL_SECONDS - (VMAC_TTL_SECONDS / 2)) + 1);
+    assert(VMAC_Count() == 1);
+    assert(VMAC_Find_By_Key(200) == NULL);
+    assert(VMAC_Find_By_Key(100) != NULL);
+
+    /* Advance full TTL: entry 100 expires */
+    bvlc6_maintenance_timer(VMAC_TTL_SECONDS);
+    assert(VMAC_Count() == 0);
+
+    test_cleanup();
+}
+
+static void test_Forwarded_NPDU_Flood_Bounded(void)
+{
+    uint8_t mtu[MAX_MPDU] = { 0 };
+    uint8_t npdu[4] = { 0x01, 0x00, 0x10, 0x08 };
+    uint16_t mtu_len = 0;
+    BACNET_IP6_ADDRESS fwd_addr = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    uint32_t i = 0;
+    const uint32_t total = VMAC_TABLE_SIZE_MAX * 4;
+    int offset = 0;
+
+    test_setup();
+    for (i = 1; i <= total; i++) {
+        bvlc6_address_set(
+            &fwd_addr, 0xFD00, 0, 0, 0, 0, 0, (uint16_t)(i >> 16),
+            (uint16_t)(i & 0xFFFFU));
+        fwd_addr.port = 0xBAC0U;
+        mtu_len = bvlc6_encode_forwarded_npdu(
+            mtu, sizeof(mtu), i, &fwd_addr, npdu, sizeof(npdu));
+        assert(mtu_len > 0);
+        offset = bvlc6_bbmd_disabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+        assert(offset > 0);
+        assert(VMAC_Count() <= VMAC_TABLE_SIZE_MAX);
+    }
+    assert(VMAC_Count() == VMAC_TABLE_SIZE_MAX);
+    assert(VMAC_Find_By_Key(1) == NULL);
+    assert(VMAC_Find_By_Key(total) != NULL);
+
+    test_cleanup();
+}
+
+static void test_Forwarded_NPDU_Foreign_Device_Filter(void)
+{
+    uint8_t mtu[MAX_MPDU] = { 0 };
+    uint8_t npdu[4] = { 0x01, 0x00, 0x10, 0x08 };
+    uint16_t mtu_len = 0;
+    BACNET_IP6_ADDRESS bbmd_addr = { 0 };
+    BACNET_IP6_ADDRESS rogue_addr = { 0 };
+    BACNET_IP6_ADDRESS fwd_addr = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    int offset = 0;
+
+    test_setup();
+    bvlc6_address_set(
+        &bbmd_addr, 0x2001, 0x0DBB, 0xAC10, 0xFE01, 0, 0, 0x0010, 0x0001);
+    bbmd_addr.port = 0xBAC0U;
+    bvlc6_address_set(
+        &rogue_addr, 0x2001, 0x0DBB, 0xAC10, 0xFE01, 0, 0, 0x0099, 0x0099);
+    rogue_addr.port = 0xBAC0U;
+    bvlc6_address_set(&fwd_addr, 0xFD00, 0, 0, 0, 0, 0, 0, 0x0042);
+    fwd_addr.port = 0xBAC0U;
+
+    /* Register as a foreign device with bbmd_addr */
+    bvlc6_register_with_bbmd(&bbmd_addr, 60);
+
+    mtu_len = bvlc6_encode_forwarded_npdu(
+        mtu, sizeof(mtu), 4242, &fwd_addr, npdu, sizeof(npdu));
+    assert(mtu_len > 0);
+
+    /* Forwarded-NPDU from a non-BBMD host must be ignored */
+    offset = bvlc6_bbmd_disabled_handler(&rogue_addr, &src, mtu, mtu_len);
+    assert(offset == 0);
+    assert(VMAC_Find_By_Key(4242) == NULL);
+
+    /* Forwarded-NPDU from our registered BBMD must be accepted */
+    offset = bvlc6_bbmd_disabled_handler(&bbmd_addr, &src, mtu, mtu_len);
+    assert(offset > 0);
+    assert(VMAC_Find_By_Key(4242) != NULL);
+
+    test_cleanup();
+}
+
+static void test_VMAC_Cache_Miss_Address_Resolution(void)
+{
+    uint8_t pdu[4] = { 0x01, 0x00, 0x10, 0x08 };
+    uint8_t mtu[MAX_MPDU] = { 0 };
+    uint8_t test_pdu[MAX_MPDU] = { 0 };
+    uint16_t mtu_len = 0;
+    uint16_t test_pdu_len = 0;
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    BACNET_IP6_ADDRESS bbmd_addr = { 0 };
+    uint32_t test_vmac_src = 0;
+    uint32_t test_vmac_dst = 0;
+    int function_len = 0;
+    int offset = 0;
+
+    test_setup();
+    TD.BIP6_Addr.port = 0xBAC0U;
+
+    /* Unicast send when TD VMAC is absent triggers Address-Resolution */
+    bvlc6_send_pdu(&TD.BACnet_Address, &npdu_data, pdu, sizeof(pdu));
+    assert(Test_Sent_Count == 1);
+    assert(Test_Sent_Message_Type == BVLC6_ADDRESS_RESOLUTION);
+    assert(!bvlc6_address_different(
+        &IUT.BIP6_Broadcast_Addr, &Test_Sent_Message_Dest));
+    function_len = bvlc6_decode_address_resolution(
+        Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length,
+        &test_vmac_src, &test_vmac_dst);
+    assert(function_len > 0);
+    assert(test_vmac_src == IUT.Device_ID);
+    assert(test_vmac_dst == TD.Device_ID);
+
+    /* Address-Resolution-ACK relearns VMAC and flushes the queued unicast */
+    mtu_len = bvlc6_encode_address_resolution_ack(
+        mtu, sizeof(mtu), TD.Device_ID, IUT.Device_ID);
+    assert(mtu_len > 0);
+    offset = bvlc6_bbmd_disabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+    assert(offset == 0);
+    assert(VMAC_Find_By_Key(TD.Device_ID) != NULL);
+    assert(Test_Sent_Count == 2);
+    assert(Test_Sent_Message_Type == BVLC6_ORIGINAL_UNICAST_NPDU);
+    assert(!bvlc6_address_different(&TD.BIP6_Addr, &Test_Sent_Message_Dest));
+    function_len = bvlc6_decode_original_unicast(
+        Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length,
+        &test_vmac_src, &test_vmac_dst, test_pdu, sizeof(test_pdu),
+        &test_pdu_len);
+    assert(function_len > 0);
+    assert(test_vmac_src == IUT.Device_ID);
+    assert(test_vmac_dst == TD.Device_ID);
+    assert(test_pdu_len == sizeof(pdu));
+    assert(memcmp(test_pdu, pdu, sizeof(pdu)) == 0);
+
+    /* Expire VMAC entry and verify pending PDU ages out if unacknowledged */
+    bvlc6_maintenance_timer(VMAC_TTL_SECONDS);
+    assert(VMAC_Find_By_Key(TD.Device_ID) == NULL);
+    Test_Sent_Count = 0;
+    bvlc6_send_pdu(&TD.BACnet_Address, &npdu_data, pdu, sizeof(pdu));
+    assert(Test_Sent_Count == 1);
+    assert(Test_Sent_Message_Type == BVLC6_ADDRESS_RESOLUTION);
+    bvlc6_maintenance_timer(10);
+    offset = bvlc6_bbmd_disabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+    assert(offset == 0);
+    assert(VMAC_Find_By_Key(TD.Device_ID) != NULL);
+    /* Expired pending PDU must not be transmitted on late ACK */
+    assert(Test_Sent_Count == 1);
+
+    /* Foreign device sends Address-Resolution unicast to Remote_BBMD */
+    bvlc6_maintenance_timer(VMAC_TTL_SECONDS);
+    bvlc6_address_set(
+        &bbmd_addr, 0x2001, 0x0DBB, 0xAC10, 0xFE01, 0, 0, 0x0010, 0x0001);
+    bbmd_addr.port = 0xBAC0U;
+    bvlc6_register_with_bbmd(&bbmd_addr, 60);
+    Test_Sent_Count = 0;
+    bvlc6_send_pdu(&TD.BACnet_Address, &npdu_data, pdu, sizeof(pdu));
+    assert(Test_Sent_Count == 1);
+    assert(Test_Sent_Message_Type == BVLC6_ADDRESS_RESOLUTION);
+    assert(!bvlc6_address_different(&bbmd_addr, &Test_Sent_Message_Dest));
+
+    test_cleanup();
+}
+
 int main(void)
 {
     test_BBMD_Header_BufferTooSmall();
@@ -404,6 +624,11 @@ int main(void)
     test_Execute_Virtual_Address_Resolution();
     test_Initiate_Original_Broadcast_NPDU();
     test_BVLC6_Address_To_ASCII();
+    test_VMAC_Table_Bound_And_LRU();
+    test_VMAC_Ageing();
+    test_Forwarded_NPDU_Flood_Bounded();
+    test_Forwarded_NPDU_Foreign_Device_Filter();
+    test_VMAC_Cache_Miss_Address_Resolution();
 
     VMAC_Cleanup();
 

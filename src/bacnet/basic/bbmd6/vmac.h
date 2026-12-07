@@ -15,6 +15,14 @@
 
 /* define the max MAC as big as IPv6 + port number */
 #define VMAC_MAC_MAX 18
+/* maximum number of VMAC table entries */
+#ifndef VMAC_TABLE_SIZE_MAX
+#define VMAC_TABLE_SIZE_MAX 512
+#endif
+/* default time-to-live for VMAC entries in seconds (0 disables ageing) */
+#ifndef VMAC_TTL_SECONDS
+#define VMAC_TTL_SECONDS 3600
+#endif
 /**
  * VMAC data structure
  *
@@ -48,6 +56,8 @@ bool VMAC_Different(
     const struct vmac_data *vmac1, const struct vmac_data *vmac2);
 BACNET_STACK_EXPORT
 bool VMAC_Match(const struct vmac_data *vmac1, const struct vmac_data *vmac2);
+BACNET_STACK_EXPORT
+void VMAC_Maintenance_Timer(uint16_t seconds);
 BACNET_STACK_EXPORT
 void VMAC_Cleanup(void);
 BACNET_STACK_EXPORT
