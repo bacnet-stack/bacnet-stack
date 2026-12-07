@@ -100,6 +100,11 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed datalink_get_my_address() and datalink_get_broadcast_address() in
+  datalink.c to initialize the output BACNET_ADDRESS when the transport is
+  DATALINK_NONE. datalink_get_my_address() zeroes the address, and
+  datalink_get_broadcast_address() also sets net to
+  BACNET_BROADCAST_NETWORK. (#1653)
 * Fixed the handler_device_communication_control() function to check the
   password before it denies the deprecated DISABLE value. A DISABLE request
   without the valid password now gets the error SECURITY, PASSWORD_FAILURE.
