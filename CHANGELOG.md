@@ -75,6 +75,8 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed MAX_BACNET_SERVICES_SUPPORTED for protocol revisions 22 and 23.
+  (#1636)
 * Fixed the full array and full list writes to check each element before
   the write. Added the BACNET_STATUS_ERANGE status code. An element decode
   function returns it for a value that is out of range. The functions
