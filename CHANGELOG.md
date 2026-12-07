@@ -42,6 +42,14 @@ The git repositories are hosted at the following sites:
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
   zero. Added a unit test for bvlc6_address_to_ascii(). (#1684)
+* Fixed the full array and full list writes to check each element before
+  the write. Added the BACNET_STATUS_ERANGE status code. An element decode
+  function returns it for a value that is out of range. The functions
+  bacnet_array_write_resizable(), bacnet_array_write(), and
+  bacnet_list_write() return VALUE_OUT_OF_RANGE and write nothing. They
+  check the decode result again in the write pass. A zero length no longer
+  loops forever in bacnet_list_write(). Changed the element length functions
+  of several objects to return BACNET_STATUS_ERANGE. (#1628)
 * Fixed the encoding of the Command object Action property. Each array
   element is now a BACnetActionList with the [0] opening and closing tags.
   Before, each element was a flat sequence of BACnetActionCommand. ReadProperty
