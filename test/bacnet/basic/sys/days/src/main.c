@@ -103,6 +103,13 @@ static void test_days_epoch_conversion(void)
     test_epoch_conversion_day(epoch_year, epoch_day_of_week, 2003, 1, 13, 1);
     /* 50th wedding anniversary */
     test_epoch_conversion_day(epoch_year, epoch_day_of_week, 2043, 6, 26, 5);
+    /* an epoch that does not begin on a Monday: 2000-01-01 was a Saturday */
+    test_epoch_conversion_day(2000, 6, 2000, 1, 1, 6);
+    test_epoch_conversion_day(2000, 6, 2000, 1, 2, 7);
+    test_epoch_conversion_day(2000, 6, 2000, 1, 3, 1);
+    test_epoch_conversion_day(2000, 6, 2000, 1, 7, 5);
+    test_epoch_conversion_day(2000, 6, 2003, 1, 6, 1);
+    test_epoch_conversion_day(2000, 6, 2043, 6, 26, 5);
 }
 
 /**
