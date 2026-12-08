@@ -13,7 +13,7 @@ The git repositories are hosted at the following sites:
 * <https://bacnet.sourceforge.net/>
 * <https://github.com/bacnet-stack/bacnet-stack/>
 
-## [unreleased] - 2026-12-04
+## [1.8.0] - 2026-12-08
 
 ### Security
 
@@ -179,10 +179,6 @@ The git repositories are hosted at the following sites:
   BACNET_MAX_PRIORITY (16) and clamping out-of-range values to
   BACNET_NO_PRIORITY (0). Updated the stm32f4xx uBASIC port, README, and
   unit tests. (#1678)
-* Added the BACNET_WRITE_PROPERTY_NOTIFICATION callback type to the Device
-  object API. Added BACnet_Write_Property_Notification_Set() to register or
-  clear the callback. Added BACnet_Write_Property_Notification() to call the
-  registered callback with an object type and instance. (#1658)
 * Added documentation for the external BACnet-Arduino library in
   ports/Arduino/BACnet-Arduino.md. (#1657)
 * Added the dlmstp_send_pdu_queue_empty() and dlmstp_send_pdu_queue_full()
@@ -258,6 +254,9 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed days_of_week() in days.c to wrap the result into 1..7 (Monday to
+  Sunday) when epoch_day is not Monday. The old code returned values up to
+  13. Added unit tests in the days and dst test suites. (#1686)
 * Fixed snprintf_shift() in bvlc6.c to advance the buffer pointer only while
   the formatted text fits in the buffer. When the text does not fit, the
   function moves the pointer to the NUL byte and sets the buffer size to
