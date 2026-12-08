@@ -183,10 +183,12 @@ bool RS485_Set_Baud_Rate(uint32_t baud)
         default:
             return false;
     }
-    RS485_Baud = baud;
     if (RS485_Handle >= 0) {
-        return rs485_configure(RS485_Handle, baud);
+        if (!rs485_configure(RS485_Handle, baud)) {
+            return false;
+        }
     }
+    RS485_Baud = baud;
     return true;
 }
 
@@ -275,7 +277,12 @@ void RS485_Send_Frame(
         total += (size_t)written;
     }
     /* wait until all output has left the UART before releasing the bus */
-    (void)tcdrain(RS485_Handle);
+    while (tcdrain(RS485_Handle) != 0) {
+        if (errno == EINTR) {
+            continue;
+        }
+        break;
+    }
     if (RS485_RTS_Control) {
         /* tcdrain() can return when the FIFO is empty but the last
            character is still in the shift register: allow one more
@@ -372,7 +379,11 @@ void RS485_Check_UART_Data(struct mstp_port_struct_t *mstp_port)
         return;
     }
     if (FD_ISSET(RS485_Handle, &input)) {
-        n = rs485_read_available(RS485_Handle, buf, sizeof(buf));
+        unsigned remaining = sizeof(Rx_Buffer) - FIFO_Count(&Rx_FIFO);
+        if (remaining > sizeof(buf)) {
+            remaining = sizeof(buf);
+        }
+        n = rs485_read_available(RS485_Handle, buf, remaining);
         if (n > 0) {
             FIFO_Add(&Rx_FIFO, &buf[0], (unsigned)n);
             RS485_Stats.bytes_received += (uint32_t)n;
@@ -394,10 +405,11 @@ void RS485_Cleanup(void)
         }
         close(RS485_Handle);
         RS485_Handle = -1;
+        RS485_oldtio_valid = false;
     }
 }
 
-void RS485_Initialize(void)
+bool RS485_Initialize(void)
 {
     const char *env;
 
@@ -414,7 +426,7 @@ void RS485_Initialize(void)
     RS485_Handle = open(RS485_Port_Name, O_RDWR | O_NOCTTY);
     if (RS485_Handle < 0) {
         perror(RS485_Port_Name);
-        exit(-1);
+        return false;
     }
     /* save current serial port settings */
     if (tcgetattr(RS485_Handle, &RS485_oldtio) == 0) {
@@ -424,6 +436,13 @@ void RS485_Initialize(void)
         fprintf(
             stderr, "RS485: unable to configure %s at %lu bps: %s\n",
             RS485_Port_Name, (unsigned long)RS485_Baud, strerror(errno));
+        if (RS485_oldtio_valid) {
+            (void)tcsetattr(RS485_Handle, TCSANOW, &RS485_oldtio);
+        }
+        close(RS485_Handle);
+        RS485_Handle = -1;
+        RS485_oldtio_valid = false;
+        return false;
     }
     rs485_rts(RS485_Handle, false);
     /* destructor */
@@ -434,6 +453,7 @@ void RS485_Initialize(void)
     /* ringbuffer */
     FIFO_Init(&Rx_FIFO, Rx_Buffer, sizeof(Rx_Buffer));
     memset(&RS485_Stats, 0, sizeof(RS485_Stats));
+    return true;
 }
 
 /* Print in a format for Wireshark ExtCap */

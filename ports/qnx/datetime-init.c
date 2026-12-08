@@ -86,6 +86,9 @@ void datetime_timesync(BACNET_DATE *bdate, BACNET_TIME *btime, bool utc)
         timeinfo->tm_min = btime->min;
         timeinfo->tm_sec = btime->sec;
     }
+    if (!utc) {
+        timeinfo->tm_isdst = -1;
+    }
     tv_inp.tv_sec = mktime(timeinfo);
     if (btime) {
         tv_inp.tv_usec = btime->hundredths * 10000;

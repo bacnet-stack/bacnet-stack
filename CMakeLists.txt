@@ -79,6 +79,11 @@ option(
   "compile with zigbee datalink support"
   ON)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
+  set(BACDL_BIP6 OFF CACHE BOOL "compile with ipv6 datalink support" FORCE)
+  set(BACDL_ZIGBEE OFF CACHE BOOL "compile with zigbee datalink support" FORCE)
+endif()
+
 option(
   BACDL_BSC
   "compile with secure-connect support"
@@ -1012,14 +1017,18 @@ elseif(${CMAKE_SYSTEM_NAME} STREQUAL "FreeBSD")
 elseif(${CMAKE_SYSTEM_NAME} STREQUAL "QNX")
   # QNX 8.0: ports/qnx provides MS/TP (RS-485 via devc-ser*) and reuses the
   # BSD BACnet/IP code, since io-sock networking is derived from FreeBSD.
+  if(BACDL_ETHERNET OR BACDL_BIP6 OR BACDL_BSC OR
+     BACDL_ARCNET OR BACDL_ZIGBEE)
+    message(FATAL_ERROR
+      "BACNET: QNX supports BACDL_BIP and BACDL_MSTP only")
+  endif()
   message(STATUS "BACNET: building for QNX")
   set(BACNET_PORT_DIRECTORY_PATH ${CMAKE_CURRENT_LIST_DIR}/ports/qnx)
   add_compile_definitions(BACNET_PORT=qnx)
   add_compile_definitions(_QNX_SOURCE)
   include_directories(ports/posix)
   # sockets, getifaddrs and sysctl live in libsocket on QNX
-  link_libraries(socket)
-  link_libraries(m)
+  target_link_libraries(${PROJECT_NAME} PUBLIC socket m)
 
   target_sources(${PROJECT_NAME} PRIVATE
     ports/qnx/bacport.h

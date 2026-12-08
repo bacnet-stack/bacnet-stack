@@ -43,17 +43,14 @@ static RING_BUFFER Receive_Queue;
 /* mechanism to wait for a packet */
 static pthread_cond_t Receive_Packet_Flag;
 static pthread_mutex_t Receive_Packet_Mutex;
-static pthread_cond_t Received_Frame_Flag;
-static pthread_mutex_t Received_Frame_Mutex;
-static pthread_cond_t Master_Done_Flag;
-static pthread_mutex_t Master_Done_Mutex;
 static pthread_mutex_t Ring_Buffer_Mutex;
-static pthread_mutex_t Thread_Mutex;
+static pthread_mutex_t Thread_Mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t hThread;
 static struct timespec Clock_Get_Time_Start;
 static bool Thread_Run;
 /* local MS/TP port data - shared with RS-485 */
 static struct mstp_port_struct_t MSTP_Port;
+static bool DLMSTP_Resources_Initialized;
 /* buffers needed by mstp port struct */
 static uint8_t TxBuffer[DLMSTP_MPDU_MAX];
 static uint8_t RxBuffer[DLMSTP_MPDU_MAX];
@@ -88,17 +85,19 @@ static bool DLMSTP_Initialized;
  */
 void dlmstp_cleanup(void)
 {
-    pthread_mutex_lock(&Thread_Mutex);
-    Thread_Run = false;
-    pthread_mutex_unlock(&Thread_Mutex);
-    pthread_join(hThread, NULL);
-    pthread_cond_destroy(&Received_Frame_Flag);
-    pthread_cond_destroy(&Receive_Packet_Flag);
-    pthread_cond_destroy(&Master_Done_Flag);
-    pthread_mutex_destroy(&Received_Frame_Mutex);
-    pthread_mutex_destroy(&Receive_Packet_Mutex);
-    pthread_mutex_destroy(&Master_Done_Mutex);
-    pthread_mutex_destroy(&Ring_Buffer_Mutex);
+    if (DLMSTP_Initialized) {
+        pthread_mutex_lock(&Thread_Mutex);
+        Thread_Run = false;
+        pthread_mutex_unlock(&Thread_Mutex);
+        pthread_join(hThread, NULL);
+    }
+    if (DLMSTP_Resources_Initialized) {
+        pthread_cond_destroy(&Receive_Packet_Flag);
+        pthread_mutex_destroy(&Receive_Packet_Mutex);
+        pthread_mutex_destroy(&Ring_Buffer_Mutex);
+        DLMSTP_Resources_Initialized = false;
+    }
+    RS485_Cleanup();
     DLMSTP_Initialized = false;
 }
 
@@ -119,6 +118,9 @@ int dlmstp_send_pdu(
     int bytes_sent = 0;
     struct mstp_pdu_packet *pkt;
     unsigned i = 0;
+    if (!pdu || (pdu_len > DLMSTP_MPDU_MAX)) {
+        return 0;
+    }
     pthread_mutex_lock(&Ring_Buffer_Mutex);
     pkt = (struct mstp_pdu_packet *)Ringbuf_Data_Peek(&PDU_Queue);
     if (pkt) {
@@ -967,9 +969,7 @@ bool dlmstp_init(const char *ifname)
 
     if (DLMSTP_Initialized) {
         dlmstp_cleanup();
-        RS485_Cleanup();
     }
-    DLMSTP_Initialized = true;
     if (ifname) {
         RS485_Set_Interface(ifname);
         debug_fprintf(stderr, "MS/TP Interface: %s\n", ifname);
@@ -983,7 +983,6 @@ bool dlmstp_init(const char *ifname)
             ifname);
         exit(1);
     }
-    pthread_mutex_init(&Thread_Mutex, NULL);
     rv = pthread_mutex_init(&Ring_Buffer_Mutex, NULL);
     if (rv != 0) {
         fprintf(
@@ -1007,6 +1006,7 @@ bool dlmstp_init(const char *ifname)
             ifname);
         exit(1);
     }
+    pthread_condattr_destroy(&attr);
     rv = pthread_mutex_init(&Receive_Packet_Mutex, NULL);
     if (rv != 0) {
         fprintf(
@@ -1014,10 +1014,18 @@ bool dlmstp_init(const char *ifname)
             ifname);
         exit(1);
     }
+    DLMSTP_Resources_Initialized = true;
     clock_gettime(CLOCK_MONOTONIC, &Clock_Get_Time_Start);
     /* initialize hardware */
     mstimer_set(&Silence_Timer, 0);
-    RS485_Initialize();
+    if (!RS485_Initialize()) {
+        pthread_cond_destroy(&Receive_Packet_Flag);
+        pthread_mutex_destroy(&Receive_Packet_Mutex);
+        pthread_mutex_destroy(&Ring_Buffer_Mutex);
+        DLMSTP_Resources_Initialized = false;
+        DLMSTP_Initialized = false;
+        return false;
+    }
     MSTP_Port.InputBuffer = &RxBuffer[0];
     MSTP_Port.InputBufferSize = sizeof(RxBuffer);
     MSTP_Port.OutputBuffer = &TxBuffer[0];
@@ -1123,6 +1131,7 @@ bool dlmstp_init(const char *ifname)
             ifname);
         exit(1);
     }
+    DLMSTP_Initialized = true;
 
     return true;
 }

@@ -23,7 +23,7 @@ BACNET_STACK_EXPORT
 const char *RS485_Interface(void);
 
 BACNET_STACK_EXPORT
-void RS485_Initialize(void);
+bool RS485_Initialize(void);
 
 BACNET_STACK_EXPORT
 void RS485_Send_Frame(
