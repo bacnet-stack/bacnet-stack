@@ -296,15 +296,16 @@ bool days_date_is_valid(uint16_t year, uint8_t month, uint8_t day)
 /**
  * Returns the day of the week value
  *
- * @param epoch_day - day of week for epoch day
+ * @param epoch_day - day of week for epoch day (1=Monday..7=Sunday)
  * @param days - number of days since epoch
- * @return day of week 1..7 offset by epoch day
+ * @return day of week 1..7 (1=Monday..7=Sunday), wrapped past Sunday
  */
 uint8_t days_of_week(uint8_t epoch_day, uint32_t days)
 {
-    uint8_t dow = epoch_day;
+    uint8_t dow;
 
-    dow += (days % 7);
+    /* convert to 0..6, add the days, wrap, and convert back to 1..7 */
+    dow = (uint8_t)(((epoch_day + 6U) + (days % 7U)) % 7U) + 1U;
 
     return dow;
 }

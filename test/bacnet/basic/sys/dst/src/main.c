@@ -158,6 +158,31 @@ static void dst_test_southern_hemisphere(void)
 }
 
 /**
+ * Unit Test for an ordinal rule with an epoch that is not a Monday
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(dst_tests, dst_test_ordinal_epoch_day)
+#else
+static void dst_test_ordinal_epoch_day(void)
+#endif
+{
+    struct daylight_savings_data data = { 0 };
+    uint8_t hour = 12;
+    uint8_t minute = 0;
+    uint8_t second = 0;
+
+    /* epoch 2000-01-01 was a Saturday (6).
+       ordinal: begins last Friday in March, ends last Sunday in October.
+       In 2013 that is March 29th and October 27th. */
+    dst_init(&data, true, 3, 5, 5, 10, 7, 5, 6, 2000);
+    zassert_false(dst_active(&data, 2013, 3, 28, hour, minute, second), NULL);
+    zassert_true(dst_active(&data, 2013, 3, 29, hour, minute, second), NULL);
+    zassert_true(dst_active(&data, 2013, 3, 30, hour, minute, second), NULL);
+    zassert_true(dst_active(&data, 2013, 10, 26, hour, minute, second), NULL);
+    zassert_false(dst_active(&data, 2013, 10, 28, hour, minute, second), NULL);
+}
+
+/**
  * Unit Test for calendar dates that do not exist (e.g. February 31st)
  */
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -249,6 +274,7 @@ void test_main(void)
     ztest_test_suite(
         dst_tests, ztest_unit_test(dst_test_valid),
         ztest_unit_test(dst_test_southern_hemisphere),
+        ztest_unit_test(dst_test_ordinal_epoch_day),
         ztest_unit_test(dst_test_invalid_day),
         ztest_unit_test(dst_test_invalid_configured_endpoint),
         ztest_unit_test(dst_test_invalid_ordinal_endpoint_month));
