@@ -417,10 +417,10 @@ int Network_Port_SC_Failed_Connection_Requests_Encode(
     uint32_t object_instance, uint8_t *apdu, int max_apdu);
 
 BACNET_STACK_EXPORT
-uint32_t Network_Port_Certificate_Key_File(uint32_t object_instance);
+const char *Network_Port_Certificate_Key_File_Path(uint32_t object_instance);
 BACNET_STACK_EXPORT
-bool Network_Port_Certificate_Key_File_Set(
-    uint32_t object_instance, uint32_t value);
+bool Network_Port_Certificate_Key_File_Path_Set(
+    uint32_t object_instance, const char *pathname);
 
 BACNET_STACK_EXPORT
 const BACNET_UUID *Network_Port_SC_Local_UUID(uint32_t object_instance);

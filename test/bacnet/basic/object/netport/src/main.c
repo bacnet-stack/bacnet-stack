@@ -1113,16 +1113,14 @@ static void test_network_port_sc_certificates(void)
     zassert_equal(
         file_instance, BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, NULL);
 
-    status = bacfile_create(BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE);
+    status = Network_Port_Certificate_Key_File_Path_Set(instance, filename_key);
     zassert_true(status, NULL);
-    bacfile_pathname_set(
-        BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE, filename_key);
-    status = Network_Port_Certificate_Key_File_Set(
-        instance, BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE);
-    zassert_true(status, NULL);
-    file_instance = Network_Port_Certificate_Key_File(instance);
     zassert_equal(
-        file_instance, BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE, NULL);
+        strcmp(Network_Port_Certificate_Key_File_Path(instance), filename_key),
+        0, NULL);
+    zassert_false(
+        bacfile_valid_instance(BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE),
+        NULL);
 
     // reset
 

@@ -18,6 +18,7 @@
 #include "bacnet/bacstr.h"
 #include "bacnet/basic/services.h"
 #include "bacnet/basic/sys/debug.h"
+#include "bacnet/basic/sys/filename.h"
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/basic/bbmd/h_bbmd.h"
 #include "bacnet/basic/object/netport.h"
@@ -680,6 +681,39 @@ static bool dlenv_hub_connection_status_check(uint32_t instance)
 }
 #endif
 
+#ifdef BACDL_BSC
+/**
+ * @brief Register the parent directory of a relative certificate pathname in
+ *  the filename allowlist when BACNET_FILE_ALLOWED_DIRS is not explicitly set.
+ * @param pathname Certificate file pathname (e.g., "certs/ca_cert.pem").
+ */
+static void dlenv_bsc_allow_cert_parent_dir(const char *pathname)
+{
+    const char *env_dirs = getenv("BACNET_FILE_ALLOWED_DIRS");
+    const char *last_sep = NULL;
+    const char *sep_fwd = NULL;
+    const char *sep_back = NULL;
+    char dir[256];
+    size_t len = 0;
+
+    if ((env_dirs && (env_dirs[0] != '\0')) || !pathname) {
+        return;
+    }
+    sep_fwd = strrchr(pathname, '/');
+    sep_back = strrchr(pathname, '\\');
+    last_sep = (sep_back > sep_fwd) ? sep_back : sep_fwd;
+    if (!last_sep) {
+        return;
+    }
+    len = (size_t)(last_sep - pathname);
+    if ((len > 0U) && (len < sizeof(dir))) {
+        memcpy(dir, pathname, len);
+        dir[len] = '\0';
+        (void)filename_allowed_dir_add(dir);
+    }
+}
+#endif
+
 /**
  * Datalink network port object settings for BACnet/SC
  */
@@ -765,6 +799,8 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     }
     bacfile_pathname_set(
         BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, filename_ca_1_cert);
+    bacfile_pathname_locked_set(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, true);
+    dlenv_bsc_allow_cert_parent_dir(filename_ca_1_cert);
     debug_log_fprintf(
         DEBUG_LOG_DEBUG, stderr, "Issuer Certificate 1 file %u path=%s\n",
         file_instance, bacfile_pathname(file_instance));
@@ -781,6 +817,9 @@ void dlenv_network_port_bsc_init(uint32_t instance)
         }
         bacfile_pathname_set(
             BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, filename_ca_2_cert);
+        bacfile_pathname_locked_set(
+            BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, true);
+        dlenv_bsc_allow_cert_parent_dir(filename_ca_2_cert);
         debug_log_fprintf(
             DEBUG_LOG_DEBUG, stderr, "Issuer Certificate 2 file %u path=%s\n",
             file_instance, bacfile_pathname(file_instance));
@@ -803,6 +842,9 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     }
     bacfile_pathname_set(
         BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, filename_cert);
+    bacfile_pathname_locked_set(
+        BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, true);
+    dlenv_bsc_allow_cert_parent_dir(filename_cert);
     debug_log_fprintf(
         DEBUG_LOG_DEBUG, stderr, "Operational Certificate file %u path=%s\n",
         file_instance, bacfile_pathname(file_instance));
@@ -815,21 +857,20 @@ void dlenv_network_port_bsc_init(uint32_t instance)
             "BACNET_SC_OPERATIONAL_CERTIFICATE_PRIVATE_KEY_FILE must be set\n");
         return;
     }
-    file_instance =
-        bacfile_create(BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE);
-    if (file_instance != BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE) {
+    /* Local-only private key: never registered as a BACnet File object
+       (ANSI/ASHRAE 135-2024 AB.7.4.1.3) and explicitly denied from
+       BACnet File Access paths even if placed in an allowed directory. */
+    if (!Network_Port_Certificate_Key_File_Path_Set(instance, filename_key)) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
-            "BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE was not created!\n");
+            "BACNET_SC_OPERATIONAL_CERTIFICATE_PRIVATE_KEY_FILE path too "
+            "long!\n");
         return;
     }
-    bacfile_pathname_set(
-        BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE, filename_key);
+    (void)filename_denied_path_add(filename_key);
     debug_log_fprintf(
-        DEBUG_LOG_DEBUG, stderr, "Certificate Key file %u path=%s\n",
-        file_instance, bacfile_pathname(file_instance));
-    Network_Port_Certificate_Key_File_Set(
-        instance, BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE);
+        DEBUG_LOG_DEBUG, stderr, "Certificate Key file path=%s\n",
+        filename_key);
 
     if ((primary_hub_uri == NULL) && (failover_hub_uri == NULL) &&
         (direct_binding == NULL) && (hub_binding == NULL)) {
@@ -1094,6 +1135,14 @@ uint8_t dlenv_get_port_type(void)
 void dlenv_init_no_device_registration(uint8_t port_type)
 {
     char *pEnv = NULL;
+
+    if (filename_allowed_dir_count() == 0U) {
+        pEnv = getenv("BACNET_FILE_ALLOWED_DIRS");
+        if (!pEnv || (pEnv[0] == '\0') ||
+            (filename_allowed_dirs_parse(pEnv) == 0U)) {
+            (void)filename_allowed_dir_add("files");
+        }
+    }
 
 #if defined(BACDL_BSC)
     /* initialize the POSIX file objects */

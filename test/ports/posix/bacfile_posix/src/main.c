@@ -4,14 +4,17 @@
  * @copyright SPDX-License-Identifier: MIT
  */
 #include <zephyr/ztest.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
 
+#include <bacnet/basic/sys/filename.h>
 #include <bacfile-posix.h>
 
-static const char *test_file = "bacfile_posix_validation.tmp";
+static const char *test_dir = "files";
+static const char *test_file = "files/bacfile_posix_validation.tmp";
 
 static void remove_test_file(void)
 {
@@ -400,6 +403,10 @@ static void test_stream_write_past_end(void)
 
 void test_main(void)
 {
+    (void)mkdir(test_dir, 0755);
+    filename_allowed_dir_clear();
+    zassert_true(filename_allowed_dir_add(test_dir), NULL);
+
     ztest_test_suite(
         bacfile_posix_tests, ztest_unit_test(test_stream_read_write_append),
         ztest_unit_test(test_file_size_set_no_resize),
@@ -415,4 +422,5 @@ void test_main(void)
         ztest_unit_test(test_record_count));
 
     ztest_run_test_suite(bacfile_posix_tests);
+    filename_allowed_dir_clear();
 }
