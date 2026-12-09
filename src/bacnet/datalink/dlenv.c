@@ -842,16 +842,9 @@ void dlenv_network_port_bsc_init(uint32_t instance)
         return;
     }
     /* Local-only private key: never registered as a BACnet File object
-       (ANSI/ASHRAE 135-2024 AB.7.4.1.3) and explicitly denied from
-       BACnet File Access paths even if placed in an allowed directory. */
+       (ANSI/ASHRAE 135-2024 AB.7.4.1.3). The setter denies the path.
+       Stop startup when that registration fails. */
     if (!Network_Port_Certificate_Key_File_Path_Set(instance, filename_key)) {
-        debug_log_fprintf(
-            DEBUG_LOG_ERROR, stderr,
-            "BACNET_SC_OPERATIONAL_CERTIFICATE_PRIVATE_KEY_FILE path too "
-            "long!\n");
-        return;
-    }
-    if (!filename_denied_path_add(filename_key)) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
             "Failed to protect "

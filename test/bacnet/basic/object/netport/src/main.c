@@ -11,6 +11,7 @@
 #include <bacnet/basic/object/netport.h>
 #include <bacnet/basic/object/sc_netport.h>
 #include <bacnet/basic/object/bacfile.h>
+#include <bacnet/basic/sys/filename.h>
 #include <bacfile-posix.h>
 #include <property_test.h>
 #ifndef BACDL_BSC
@@ -1113,14 +1114,46 @@ static void test_network_port_sc_certificates(void)
     zassert_equal(
         file_instance, BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, NULL);
 
+    filename_denied_path_clear();
     status = Network_Port_Certificate_Key_File_Path_Set(instance, filename_key);
     zassert_true(status, NULL);
     zassert_equal(
         strcmp(Network_Port_Certificate_Key_File_Path(instance), filename_key),
         0, NULL);
+    zassert_true(filename_path_denied(filename_key), NULL);
     zassert_false(
         bacfile_valid_instance(BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE),
         NULL);
+
+    /* The same path stays configured when denial registration fails. */
+    status = Network_Port_Certificate_Key_File_Path_Set(instance, "bad/key/");
+    zassert_false(status, NULL);
+    zassert_equal(
+        strcmp(Network_Port_Certificate_Key_File_Path(instance), filename_key),
+        0, NULL);
+    {
+        static const char *const fillers[] = {
+            "filler_key_0.pem", "filler_key_1.pem", "filler_key_2.pem",
+            "filler_key_3.pem", "filler_key_4.pem", "filler_key_5.pem",
+            "filler_key_6.pem", "filler_key_7.pem",
+        };
+        unsigned i;
+
+        for (i = 0; i < (sizeof(fillers) / sizeof(fillers[0])); i++) {
+            (void)filename_denied_path_add(fillers[i]);
+        }
+    }
+    status = Network_Port_Certificate_Key_File_Path_Set(instance, filename_key);
+    zassert_true(status, NULL);
+    status =
+        Network_Port_Certificate_Key_File_Path_Set(instance, "new_key.pem");
+    zassert_false(status, NULL);
+    zassert_equal(
+        strcmp(Network_Port_Certificate_Key_File_Path(instance), filename_key),
+        0, NULL);
+    zassert_true(filename_path_denied(filename_key), NULL);
+    zassert_false(filename_path_denied("new_key.pem"), NULL);
+    filename_denied_path_clear();
 
     // reset
 
