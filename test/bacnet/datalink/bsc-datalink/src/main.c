@@ -13,8 +13,12 @@
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
-#if !defined(ZEPHYR_PLATFORM) && !defined(_WIN32)
+#if !defined(ZEPHYR_PLATFORM)
+#if defined(_WIN32)
+#include <direct.h>
+#else
 #include <sys/stat.h>
+#endif
 #endif
 #include <zephyr/ztest.h>
 #include <bacnet/bacenum.h>
@@ -1687,7 +1691,9 @@ static void netport_object_init(
     const char *filename_key = FILE_PREFIX "key.pem";
 
 #if !defined(ZEPHYR_PLATFORM)
-#if !defined(_WIN32)
+#if defined(_WIN32)
+    (void)_mkdir("certs");
+#else
     (void)mkdir("certs", 0755);
 #endif
     (void)filename_allowed_dir_add("certs");

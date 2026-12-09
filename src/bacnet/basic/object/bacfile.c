@@ -744,9 +744,46 @@ uint32_t bacfile_write_offset(
     return (uint32_t)file_size;
 }
 
+/* Optional device-local storage callbacks for non-BACnet files (such as
+   private keys) that are isolated from the remote BACnet File allowlist. */
+static size_t (*bacfile_local_file_size_cb)(const char *) = NULL;
+static size_t (*bacfile_local_read_stream_data_cb)(
+    const char *, int32_t, uint8_t *, size_t) = NULL;
+static size_t (*bacfile_local_write_stream_data_cb)(
+    const char *, int32_t, const uint8_t *, size_t) = NULL;
+
+/**
+ * @brief Sets the device-local callback function for getting file size
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_file_size_callback_set(size_t (*callback)(const char *))
+{
+    bacfile_local_file_size_cb = callback;
+}
+
+/**
+ * @brief Sets the device-local callback function for reading stream data
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_read_stream_data_callback_set(
+    size_t (*callback)(const char *, int32_t, uint8_t *, size_t))
+{
+    bacfile_local_read_stream_data_cb = callback;
+}
+
+/**
+ * @brief Sets the device-local callback function for writing stream data
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_write_stream_data_callback_set(
+    size_t (*callback)(const char *, int32_t, const uint8_t *, size_t))
+{
+    bacfile_local_write_stream_data_cb = callback;
+}
+
 /**
  * @brief Determines the file size for a local file via the bacfile backend
- *  without requiring a BACnet File object.
+ *  without requiring a BACnet File object or remote allowlist entry.
  * @param pathname - internal file system path and name
  * @return file size in bytes, or 0 if not found
  */
@@ -755,8 +792,13 @@ BACNET_UNSIGNED_INTEGER bacfile_pathname_file_size(const char *pathname)
     BACNET_UNSIGNED_INTEGER file_size = 0;
 
     if (pathname) {
-        file_size =
-            (BACNET_UNSIGNED_INTEGER)bacfile_file_size_callback(pathname);
+        if (bacfile_local_file_size_cb) {
+            file_size =
+                (BACNET_UNSIGNED_INTEGER)bacfile_local_file_size_cb(pathname);
+        } else {
+            file_size =
+                (BACNET_UNSIGNED_INTEGER)bacfile_file_size_callback(pathname);
+        }
     }
 
     return file_size;
@@ -764,7 +806,7 @@ BACNET_UNSIGNED_INTEGER bacfile_pathname_file_size(const char *pathname)
 
 /**
  * @brief Read a local file into a buffer via the bacfile backend without
- *  requiring a BACnet File object.
+ *  requiring a BACnet File object or remote allowlist entry.
  * @param pathname - internal file system path and name
  * @param buffer - data store from the file
  * @param buffer_size - in bytes
@@ -776,8 +818,13 @@ uint32_t bacfile_pathname_read(
     size_t bytes_read = 0;
 
     if (pathname) {
-        bytes_read =
-            bacfile_read_stream_data_callback(pathname, 0, buffer, buffer_size);
+        if (bacfile_local_read_stream_data_cb) {
+            bytes_read = bacfile_local_read_stream_data_cb(
+                pathname, 0, buffer, buffer_size);
+        } else {
+            bytes_read = bacfile_read_stream_data_callback(
+                pathname, 0, buffer, buffer_size);
+        }
     }
 
     return (uint32_t)bytes_read;
@@ -785,7 +832,7 @@ uint32_t bacfile_pathname_read(
 
 /**
  * @brief Write a local file from a buffer via the bacfile backend without
- *  requiring a BACnet File object.
+ *  requiring a BACnet File object or remote allowlist entry.
  * @param pathname - internal file system path and name
  * @param buffer - data store for the file
  * @param buffer_size - in bytes
@@ -797,8 +844,13 @@ uint32_t bacfile_pathname_write(
     size_t bytes_written = 0;
 
     if (pathname) {
-        bytes_written = bacfile_write_stream_data_callback(
-            pathname, 0, buffer, buffer_size);
+        if (bacfile_local_write_stream_data_cb) {
+            bytes_written = bacfile_local_write_stream_data_cb(
+                pathname, 0, buffer, buffer_size);
+        } else {
+            bytes_written = bacfile_write_stream_data_callback(
+                pathname, 0, buffer, buffer_size);
+        }
     }
 
     return (uint32_t)bytes_written;

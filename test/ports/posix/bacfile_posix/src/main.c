@@ -401,6 +401,39 @@ static void test_stream_write_past_end(void)
     remove_test_file();
 }
 
+static void test_local_isolated_from_allowlist(void)
+{
+    const char *local_file = "bacfile_posix_local_key.tmp";
+    const uint8_t key_bytes[] = "PRIVATE-KEY";
+    uint8_t buffer[32] = { 0 };
+
+    (void)unlink(local_file);
+    /* local_file is outside the allowed "files" directory */
+    zassert_false(filename_path_valid(local_file), NULL);
+    zassert_equal(
+        bacfile_posix_write_stream_data(
+            local_file, 0, key_bytes, sizeof(key_bytes) - 1),
+        0, NULL);
+    /* device-local I/O succeeds without allowlisting the key path */
+    zassert_equal(
+        bacfile_posix_local_write_stream_data(
+            local_file, 0, key_bytes, sizeof(key_bytes) - 1),
+        sizeof(key_bytes) - 1, NULL);
+    zassert_equal(
+        bacfile_posix_local_file_size(local_file), sizeof(key_bytes) - 1, NULL);
+    zassert_equal(
+        bacfile_posix_local_read_stream_data(
+            local_file, 0, buffer, sizeof(buffer)),
+        sizeof(key_bytes) - 1, NULL);
+    zassert_equal(memcmp(buffer, key_bytes, sizeof(key_bytes) - 1), 0, NULL);
+    /* remote POSIX functions still reject the un-allowlisted file */
+    zassert_equal(bacfile_posix_file_size(local_file), 0, NULL);
+    zassert_equal(
+        bacfile_posix_read_stream_data(local_file, 0, buffer, sizeof(buffer)),
+        0, NULL);
+    (void)unlink(local_file);
+}
+
 void test_main(void)
 {
     (void)mkdir(test_dir, 0755);
@@ -419,7 +452,8 @@ void test_main(void)
         ztest_unit_test(test_record_no_trailing_newline),
         ztest_unit_test(test_record_write_past_end),
         ztest_unit_test(test_record_long_line),
-        ztest_unit_test(test_record_count));
+        ztest_unit_test(test_record_count),
+        ztest_unit_test(test_local_isolated_from_allowlist));
 
     ztest_run_test_suite(bacfile_posix_tests);
     filename_allowed_dir_clear();
