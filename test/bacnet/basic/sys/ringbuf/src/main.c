@@ -374,8 +374,8 @@ static void testRingBufPopElementEdgeCases(void)
 
     zassert_false(Ringbuf_Pop_Element(NULL, elem_a, out), NULL);
 
-    status = Ringbuf_Initialize(
-        &test_buffer, data_store, sizeof(data_store), 4, 4);
+    status =
+        Ringbuf_Initialize(&test_buffer, data_store, sizeof(data_store), 4, 4);
     zassert_true(status, NULL);
 
     zassert_true(Ringbuf_Put(&test_buffer, elem_a), NULL);
@@ -390,8 +390,8 @@ static void testRingBufPopElementEdgeCases(void)
     zassert_equal(first[0], 1, NULL);
 
     /* wrapped indices: Ringbuf_Put_Front sets tail=UINT_MAX */
-    status = Ringbuf_Initialize(
-        &test_buffer, data_store, sizeof(data_store), 4, 4);
+    status =
+        Ringbuf_Initialize(&test_buffer, data_store, sizeof(data_store), 4, 4);
     zassert_true(status, NULL);
     zassert_true(Ringbuf_Put_Front(&test_buffer, elem_a), NULL);
     zassert_true(Ringbuf_Put(&test_buffer, elem_b), NULL);
