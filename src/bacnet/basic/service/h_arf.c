@@ -179,8 +179,7 @@ int handler_atomic_read_file_encode(
                             apdu, service_data->invoke_id, &data);
                         pdu_len += len;
                     } else {
-                        DEBUG_PRINTF(
-                            "ARF: file_access_denied! Sending Error!");
+                        DEBUG_PRINTF("ARF: file_access_denied! Sending Error!");
                         error = true;
                         error_code = ERROR_CODE_FILE_ACCESS_DENIED;
                     }

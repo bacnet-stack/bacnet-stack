@@ -535,7 +535,6 @@ static void test_BACnet_File_Access_internal_object(void)
     uint8_t apdu[MAX_APDU] = { 0 };
     uint8_t buffer[8] = { 0 };
     uint32_t object_instance = 6;
-    bool status;
 
     bacfile_init();
     filename_allowed_dir_clear();
