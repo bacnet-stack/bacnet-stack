@@ -275,6 +275,23 @@ size_t filename_allowed_dir_count(void)
 }
 
 /**
+ * @brief Return whether path validation is usable for the BACnet File access
+ *  services.
+ * @return true if at least one allowed directory is configured, or if path
+ *  restriction is compiled out. Returns false when the allowlist is empty so
+ *  that callers can fail closed instead of treating an empty allowlist as
+ *  allow-all.
+ */
+bool filename_allowed_dirs_configured(void)
+{
+#if BACNET_FILE_PATH_RESTRICTED
+    return (Allowed_Dir_Count > 0U);
+#else
+    return true;
+#endif
+}
+
+/**
  * @brief Return the normalized allowed directory at the given index.
  * @param index Zero-based index into the allowed directory list.
  * @return Pointer to the allowed directory string, or NULL if out of range.

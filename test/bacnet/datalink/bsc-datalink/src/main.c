@@ -1689,6 +1689,8 @@ static void netport_object_init(
     bacfile_create(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE);
     bacfile_pathname_set(
         BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, filename_ca_cert);
+    /* device-internal credential files are not exposed to remote services */
+    bacfile_remote_access_set(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, false);
     bacfile_write(
         BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, ca_cert_chain,
         (uint32_t)ca_cert_chain_size);
@@ -1698,6 +1700,8 @@ static void netport_object_init(
     bacfile_create(BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE);
     bacfile_pathname_set(
         BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, filename_cert);
+    /* device-internal credential files are not exposed to remote services */
+    bacfile_remote_access_set(BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, false);
     bacfile_write(
         BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, cert_chain,
         (uint32_t)cert_chain_size);
@@ -1707,6 +1711,9 @@ static void netport_object_init(
     bacfile_create(BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE);
     bacfile_pathname_set(
         BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE, filename_key);
+    /* device-internal credential files are not exposed to remote services */
+    bacfile_remote_access_set(
+        BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE, false);
     bacfile_write(
         BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE, key, (uint32_t)key_size);
     Network_Port_Certificate_Key_File_Set(

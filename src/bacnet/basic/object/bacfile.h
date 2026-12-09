@@ -68,6 +68,14 @@ bool bacfile_read_only(uint32_t instance);
 BACNET_STACK_EXPORT
 bool bacfile_read_only_set(uint32_t object_instance, bool read_only);
 
+/* File objects that are used internally by the device (for example the
+   BACnet/SC certificate and private key files) are not exposed to the remote
+   File access services. */
+BACNET_STACK_EXPORT
+bool bacfile_remote_access(uint32_t object_instance);
+BACNET_STACK_EXPORT
+bool bacfile_remote_access_set(uint32_t object_instance, bool access);
+
 BACNET_STACK_EXPORT
 bool bacfile_file_access_stream(uint32_t object_instance);
 BACNET_STACK_EXPORT
@@ -117,6 +125,8 @@ BACNET_STACK_EXPORT
 bool bacfile_pathname_set(uint32_t instance, const char *pathname);
 BACNET_STACK_EXPORT
 uint32_t bacfile_pathname_instance(const char *pathname);
+BACNET_STACK_EXPORT
+bool bacfile_pathname_internal(const char *pathname);
 
 BACNET_STACK_EXPORT
 uint32_t

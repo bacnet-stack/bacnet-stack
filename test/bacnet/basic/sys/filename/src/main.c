@@ -111,6 +111,8 @@ static void testFilenameAllowedDirs(void)
     filename_allowed_dir_clear();
     zassert_equal(filename_allowed_dir_count(), 0U, NULL);
     zassert_true(filename_path_valid("conf/secrets.ini"), NULL);
+    /* callers that must fail closed use the configured() helper */
+    zassert_false(filename_allowed_dirs_configured(), NULL);
 
     /* invalid directory registrations are rejected */
     zassert_false(filename_allowed_dir_add(NULL), NULL);
@@ -129,6 +131,7 @@ static void testFilenameAllowedDirs(void)
     zassert_true(filename_allowed_dir_add("files/"), NULL);
     zassert_true(filename_allowed_dir_add("uploads/"), NULL);
     zassert_equal(filename_allowed_dir_count(), 2U, NULL);
+    zassert_true(filename_allowed_dirs_configured(), NULL);
     zassert_equal(strcmp(filename_allowed_dir_get(0), "files"), 0, NULL);
     zassert_equal(strcmp(filename_allowed_dir_get(1), "uploads"), 0, NULL);
     zassert_is_null(filename_allowed_dir_get(2), NULL);

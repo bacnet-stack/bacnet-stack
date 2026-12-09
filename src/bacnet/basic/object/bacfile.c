@@ -43,6 +43,9 @@ struct object_data {
     bool File_Access_Stream : 1;
     bool Read_Only : 1;
     bool Archive : 1;
+    /* false for File objects that are only accessed by the device itself,
+       such as the BACnet/SC certificate and private key files */
+    bool Remote_Access : 1;
 };
 /* Key List for storing the object data sorted by instance number  */
 static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
@@ -205,6 +208,30 @@ uint32_t bacfile_pathname_instance(const char *pathname)
 }
 
 /**
+ * @brief Determine if a pathname belongs to a File object that is kept
+ *  internal to the device, such as a BACnet/SC certificate or private key.
+ *  Such files may be read by the device itself but are not exposed to the
+ *  remote File access services, and their paths are not subject to the
+ *  remote allowed directory list.
+ * @param pathname - internal file system path and name
+ * @return true if the pathname belongs to a device-internal File object
+ */
+bool bacfile_pathname_internal(const char *pathname)
+{
+    uint32_t object_instance;
+
+    if (!pathname) {
+        return false;
+    }
+    object_instance = bacfile_pathname_instance(pathname);
+    if (object_instance == BACNET_MAX_INSTANCE) {
+        return false;
+    }
+
+    return !bacfile_remote_access(object_instance);
+}
+
+/**
  * For a given object instance-number, loads the object-name into
  * a characterstring. Note that the object name must be unique
  * within this device.
@@ -319,25 +346,55 @@ bool bacfile_valid_instance(uint32_t object_instance)
 }
 
 /**
- * @brief Determines the number of objects
+ * @brief Determines the number of objects that are visible to the BACnet
+ *  object model. Device-internal File objects are not counted.
  * @return  Number of objects
  */
 unsigned bacfile_count(void)
 {
-    return Keylist_Count(Object_List);
+    unsigned count = 0U;
+    int total = 0;
+    int index = 0;
+    struct object_data *pObject;
+
+    total = Keylist_Count(Object_List);
+    for (index = 0; index < total; index++) {
+        pObject = Keylist_Data_Index(Object_List, index);
+        if (pObject && pObject->Remote_Access) {
+            count++;
+        }
+    }
+
+    return count;
 }
 
 /**
  * @brief Determines the object instance-number for a given 0..N index
- * of objects where N is the object count
+ * of objects where N is the object count. Device-internal File objects are
+ * skipped so that they do not appear in the Device Object_List.
  * @param  find_index - 0..N value
  * @return  object instance-number for the given index
  */
 uint32_t bacfile_index_to_instance(unsigned find_index)
 {
     KEY key = UINT32_MAX;
+    unsigned count = 0U;
+    int total = 0;
+    int index = 0;
+    struct object_data *pObject;
 
-    Keylist_Index_Key(Object_List, find_index, &key);
+    total = Keylist_Count(Object_List);
+    for (index = 0; index < total; index++) {
+        pObject = Keylist_Data_Index(Object_List, index);
+        if (!pObject || !pObject->Remote_Access) {
+            continue;
+        }
+        if (count == find_index) {
+            Keylist_Index_Key(Object_List, index, &key);
+            break;
+        }
+        count++;
+    }
 
     return key;
 }
@@ -773,7 +830,14 @@ static bool bacfile_description_write(
             if (!pathname) {
                 wp_data->error_class = ERROR_CLASS_PROPERTY;
                 wp_data->error_code = ERROR_CODE_NO_SPACE_TO_WRITE_PROPERTY;
-            } else if (!filename_path_valid(pathname)) {
+            } else if (
+                /* fail closed instead of treating an empty allowlist as
+                   allow-all for the File access services */
+                !filename_allowed_dirs_configured() ||
+                !filename_path_valid(pathname) ||
+                /* do not let a remote peer re-target an exposed File object
+                   at a device-internal file, such as a TLS private key */
+                bacfile_pathname_internal(pathname)) {
                 free(pathname);
                 wp_data->error_class = ERROR_CLASS_PROPERTY;
                 wp_data->error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
@@ -986,6 +1050,49 @@ bool bacfile_read_only_set(uint32_t object_instance, bool read_only)
 }
 
 /**
+ * @brief For a given object instance-number, returns whether the File object
+ *  is exposed to the remote File access services.
+ * @param  object_instance - object-instance number of the object
+ * @return  true if the object is accessible to remote services
+ */
+bool bacfile_remote_access(uint32_t object_instance)
+{
+    bool status = false;
+    struct object_data *pObject;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        status = pObject->Remote_Access;
+    }
+
+    return status;
+}
+
+/**
+ * @brief Sets whether the File object is exposed to the remote File access
+ *  services. Device-internal files, such as the BACnet/SC certificate and
+ *  private key files, are created with remote access disabled: the device
+ *  itself may still read them, but ReadProperty, WriteProperty, AtomicReadFile
+ *  and AtomicWriteFile do not.
+ * @param object_instance - object-instance number of the object
+ * @param access - true to expose the object to remote services
+ * @return true if the file exists and the flag was set
+ */
+bool bacfile_remote_access_set(uint32_t object_instance, bool access)
+{
+    bool status = false;
+    struct object_data *pObject;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        pObject->Remote_Access = access;
+        status = true;
+    }
+
+    return status;
+}
+
+/**
  * @brief
  * @param  object_instance - object-instance number of the object
  * @param  bdatetime
@@ -1057,6 +1164,12 @@ int bacfile_read_property(BACNET_READ_PROPERTY_DATA *rpdata)
     if ((rpdata == NULL) || (rpdata->application_data == NULL) ||
         (rpdata->application_data_len == 0)) {
         return 0;
+    }
+    if (!bacfile_remote_access(rpdata->object_instance)) {
+        /* device-internal files are not visible to remote services */
+        rpdata->error_class = ERROR_CLASS_OBJECT;
+        rpdata->error_code = ERROR_CODE_UNKNOWN_OBJECT;
+        return BACNET_STATUS_ERROR;
     }
     apdu = rpdata->application_data;
     switch (rpdata->object_property) {
@@ -1137,6 +1250,12 @@ bool bacfile_write_property(BACNET_WRITE_PROPERTY_DATA *wp_data)
         wp_data->error_code = ERROR_CODE_UNKNOWN_OBJECT;
         return false;
     }
+    if (!bacfile_remote_access(wp_data->object_instance)) {
+        /* device-internal files are not visible to remote services */
+        wp_data->error_class = ERROR_CLASS_OBJECT;
+        wp_data->error_code = ERROR_CODE_UNKNOWN_OBJECT;
+        return false;
+    }
     /* decode the some of the request */
     len = bacapp_decode_application_data(
         wp_data->application_data, wp_data->application_data_len, &value);
@@ -1160,6 +1279,13 @@ bool bacfile_write_property(BACNET_WRITE_PROPERTY_DATA *wp_data)
             /* If the file size can be changed by writing to the file,
                and File_Access_Method is STREAM_ACCESS, then this property
                shall be writable. */
+            if (!filename_allowed_dirs_configured()) {
+                /* fail closed: no backing-file modifications without an
+                   allowed directory list */
+                wp_data->error_class = ERROR_CLASS_PROPERTY;
+                wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
+                break;
+            }
             status = write_property_type_valid(
                 wp_data, &value, BACNET_APPLICATION_TAG_UNSIGNED_INT);
             if (status) {
@@ -1274,6 +1400,13 @@ bool bacfile_read_stream_data(BACNET_ATOMIC_READ_FILE_DATA *data)
     if (!data) {
         return false;
     }
+    if (!bacfile_remote_access(data->object_instance) ||
+        !filename_allowed_dirs_configured()) {
+        /* device-internal files and an unconfigured allowlist fail closed */
+        octetstring_truncate(&data->fileData[0], 0);
+        data->endOfFile = true;
+        return false;
+    }
     pathname = bacfile_pathname(data->object_instance);
     if (pathname) {
         found = true;
@@ -1322,6 +1455,13 @@ bool bacfile_read_record_data(BACNET_ATOMIC_READ_FILE_DATA *data)
     size_t total_records = 0;
 
     if (!data) {
+        return false;
+    }
+    if (!bacfile_remote_access(data->object_instance) ||
+        !filename_allowed_dirs_configured()) {
+        /* device-internal files and an unconfigured allowlist fail closed */
+        data->endOfFile = true;
+        data->type.record.RecordCount = 0;
         return false;
     }
     max_records =
@@ -1385,6 +1525,11 @@ bool bacfile_write_stream_data(BACNET_ATOMIC_WRITE_FILE_DATA *data)
     if (!data) {
         return false;
     }
+    if (!bacfile_remote_access(data->object_instance) ||
+        !filename_allowed_dirs_configured()) {
+        /* device-internal files and an unconfigured allowlist fail closed */
+        return false;
+    }
     if (bacfile_read_only(data->object_instance)) {
         /* if the file is read-only, then we cannot write to it */
         return false;
@@ -1422,6 +1567,11 @@ bool bacfile_write_record_data(const BACNET_ATOMIC_WRITE_FILE_DATA *data)
     size_t i = 0;
 
     if (!data) {
+        return false;
+    }
+    if (!bacfile_remote_access(data->object_instance) ||
+        !filename_allowed_dirs_configured()) {
+        /* device-internal files and an unconfigured allowlist fail closed */
         return false;
     }
     if (bacfile_read_only(data->object_instance)) {
@@ -1578,6 +1728,7 @@ uint32_t bacfile_create(uint32_t object_instance)
             pObject->Read_Only = false;
             pObject->Archive = false;
             pObject->File_Access_Stream = true;
+            pObject->Remote_Access = true;
             /* add to list */
             index = Keylist_Data_Add(Object_List, object_instance, pObject);
             if (index < 0) {

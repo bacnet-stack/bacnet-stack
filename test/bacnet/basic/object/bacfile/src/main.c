@@ -68,6 +68,9 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
     bacfile_init();
     object_instance = bacfile_create(object_instance);
     zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    /* the File access services fail closed until a directory is allowed */
+    filename_allowed_dir_clear();
+    zassert_true(filename_allowed_dir_add("files"), NULL);
 
     rp_data.object_type = OBJECT_FILE;
     rp_data.object_instance = object_instance;
@@ -170,6 +173,7 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
     zassert_true(
         strcmp(bacfile_file_type(object_instance), test_file_type) == 0, NULL);
 
+    filename_allowed_dir_clear();
     rp_data.object_property = PROP_FILE_TYPE;
     rp_data.application_data = apdu;
     rp_data.application_data_len = sizeof(apdu);
@@ -224,6 +228,8 @@ static void test_BACnet_File_Read_Record_Data_late_start(void)
 
     Record_File_Total_Records = capacity * 3;
     bacfile_init();
+    filename_allowed_dir_clear();
+    zassert_true(filename_allowed_dir_add("files"), NULL);
     bacfile_read_record_data_callback_set(test_record_read);
     object_instance = bacfile_create(1);
     zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
@@ -277,6 +283,7 @@ static void test_BACnet_File_Read_Record_Data_late_start(void)
     zassert_equal(data.type.record.RecordCount, 0, NULL);
 
     bacfile_read_record_data_callback_set(NULL);
+    filename_allowed_dir_clear();
     bacfile_cleanup();
 }
 static size_t test_record_count(const char *pathname)
@@ -302,6 +309,8 @@ static void test_BACnet_File_Read_Record_Data_end_of_file(void)
 
     Record_File_Total_Records = capacity * 2;
     bacfile_init();
+    filename_allowed_dir_clear();
+    zassert_true(filename_allowed_dir_add("files"), NULL);
     bacfile_read_record_data_callback_set(test_record_read);
     bacfile_record_count_callback_set(test_record_count);
     object_instance = bacfile_create(1);
@@ -342,6 +351,7 @@ static void test_BACnet_File_Read_Record_Data_end_of_file(void)
 
     bacfile_record_count_callback_set(NULL);
     bacfile_read_record_data_callback_set(NULL);
+    filename_allowed_dir_clear();
     bacfile_cleanup();
 }
 
@@ -380,6 +390,8 @@ static void test_BACnet_File_Write_Record_Data_failure(void)
     size_t i;
 
     bacfile_init();
+    filename_allowed_dir_clear();
+    zassert_true(filename_allowed_dir_add("files"), NULL);
     bacfile_write_record_data_callback_set(test_record_write);
     object_instance = bacfile_create(1);
     zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
@@ -412,6 +424,179 @@ static void test_BACnet_File_Write_Record_Data_failure(void)
     zassert_equal(Record_Write_Calls, 0, NULL);
 
     bacfile_write_record_data_callback_set(NULL);
+    filename_allowed_dir_clear();
+    bacfile_cleanup();
+}
+
+/* simulated stream data for the internal read regression test */
+static size_t test_stream_read(
+    const char *pathname,
+    int32_t fileStartPosition,
+    uint8_t *fileData,
+    size_t fileDataLen)
+{
+    size_t len = 4;
+
+    (void)pathname;
+    (void)fileStartPosition;
+    if (len > fileDataLen) {
+        len = fileDataLen;
+    }
+    memset(fileData, 'K', len);
+
+    return len;
+}
+
+/**
+ * @brief The File access services fail closed when no allowed directory is
+ *  configured: an empty allowlist must not be treated as allow-all.
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacfile_tests, test_BACnet_File_Access_denied_without_allowed_dirs)
+#else
+static void test_BACnet_File_Access_denied_without_allowed_dirs(void)
+#endif
+{
+    BACNET_ATOMIC_READ_FILE_DATA read_data = { 0 };
+    BACNET_ATOMIC_WRITE_FILE_DATA write_data = { 0 };
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    BACNET_CHARACTER_STRING char_string = { 0 };
+    uint32_t object_instance = 1;
+    bool status;
+
+    bacfile_init();
+    filename_allowed_dir_clear();
+    zassert_equal(filename_allowed_dir_count(), 0U, NULL);
+    object_instance = bacfile_create(object_instance);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    zassert_true(bacfile_pathname_set(object_instance, "files/data.bin"), NULL);
+
+    /* stream and record access are denied with an empty allowlist */
+    read_data.object_instance = object_instance;
+    read_data.access = FILE_STREAM_ACCESS;
+    zassert_false(bacfile_read_stream_data(&read_data), NULL);
+    zassert_true(read_data.endOfFile, NULL);
+    read_data.access = FILE_RECORD_ACCESS;
+    zassert_false(bacfile_read_record_data(&read_data), NULL);
+    zassert_true(read_data.endOfFile, NULL);
+    write_data.object_instance = object_instance;
+    zassert_false(bacfile_write_stream_data(&write_data), NULL);
+    zassert_false(bacfile_write_record_data(&write_data), NULL);
+
+    /* Description writes fail closed instead of accepting any relative path */
+    wp_data.object_type = OBJECT_FILE;
+    wp_data.object_instance = object_instance;
+    wp_data.array_index = BACNET_ARRAY_ALL;
+    wp_data.priority = BACNET_NO_PRIORITY;
+    zassert_true(
+        characterstring_init_ansi(&char_string, "files/other.bin"), NULL);
+    wp_data.object_property = PROP_DESCRIPTION;
+    wp_data.application_data_len = encode_application_character_string(
+        wp_data.application_data, &char_string);
+    status = bacfile_write_property(&wp_data);
+    zassert_false(status, NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+
+    /* File Size writes (backing-file truncation) also fail closed */
+    wp_data.object_property = PROP_FILE_SIZE;
+    wp_data.application_data_len =
+        encode_application_unsigned(wp_data.application_data, 0);
+    zassert_false(bacfile_write_property(&wp_data), NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_WRITE_ACCESS_DENIED, NULL);
+
+    /* a configured directory restores legitimate File access */
+    zassert_true(filename_allowed_dir_add("files"), NULL);
+    zassert_true(bacfile_read_stream_data(&read_data), NULL);
+    wp_data.object_property = PROP_DESCRIPTION;
+    wp_data.application_data_len = encode_application_character_string(
+        wp_data.application_data, &char_string);
+    status = bacfile_write_property(&wp_data);
+    zassert_true(status, NULL);
+
+    filename_allowed_dir_clear();
+    bacfile_cleanup();
+}
+
+/**
+ * @brief A File object that is internal to the device is not visible to, or
+ *  accessible by, the remote File access services, but the device can still
+ *  read it (regression test for the BACnet/SC private key File object).
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacfile_tests, test_BACnet_File_Access_internal_object)
+#else
+static void test_BACnet_File_Access_internal_object(void)
+#endif
+{
+    BACNET_ATOMIC_READ_FILE_DATA read_data = { 0 };
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    BACNET_READ_PROPERTY_DATA rp_data = { 0 };
+    BACNET_CHARACTER_STRING char_string = { 0 };
+    uint8_t apdu[MAX_APDU] = { 0 };
+    uint8_t buffer[8] = { 0 };
+    uint32_t object_instance = 6;
+    bool status;
+
+    bacfile_init();
+    filename_allowed_dir_clear();
+    zassert_true(filename_allowed_dir_add("files"), NULL);
+    object_instance = bacfile_create(object_instance);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    zassert_true(
+        bacfile_pathname_set(object_instance, "files/private.key"), NULL);
+    zassert_true(bacfile_remote_access(object_instance), NULL);
+    zassert_true(bacfile_remote_access_set(object_instance, false), NULL);
+    zassert_false(bacfile_remote_access(object_instance), NULL);
+
+    /* device-internal File objects are not enumerated in the Object_List */
+    zassert_equal(bacfile_count(), 0U, NULL);
+    zassert_equal(bacfile_index_to_instance(0), UINT32_MAX, NULL);
+
+    /* the internal path is recognized as such, e.g. by the POSIX backend */
+    zassert_true(bacfile_pathname_internal("files/private.key"), NULL);
+    zassert_false(bacfile_pathname_internal("files/public.bin"), NULL);
+
+    /* remote ReadProperty and WriteProperty are denied */
+    rp_data.object_type = OBJECT_FILE;
+    rp_data.object_instance = object_instance;
+    rp_data.array_index = BACNET_ARRAY_ALL;
+    rp_data.application_data = apdu;
+    rp_data.application_data_len = sizeof(apdu);
+    rp_data.object_property = PROP_DESCRIPTION;
+    zassert_equal(bacfile_read_property(&rp_data), BACNET_STATUS_ERROR, NULL);
+    zassert_equal(rp_data.error_code, ERROR_CODE_UNKNOWN_OBJECT, NULL);
+    zassert_true(
+        characterstring_init_ansi(&char_string, "files/other.key"), NULL);
+    wp_data.object_type = OBJECT_FILE;
+    wp_data.object_instance = object_instance;
+    wp_data.array_index = BACNET_ARRAY_ALL;
+    wp_data.priority = BACNET_NO_PRIORITY;
+    wp_data.object_property = PROP_DESCRIPTION;
+    wp_data.application_data_len = encode_application_character_string(
+        wp_data.application_data, &char_string);
+    zassert_false(bacfile_write_property(&wp_data), NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_UNKNOWN_OBJECT, NULL);
+
+    /* remote File access services are denied */
+    read_data.object_instance = object_instance;
+    read_data.access = FILE_STREAM_ACCESS;
+    zassert_false(bacfile_read_stream_data(&read_data), NULL);
+    zassert_true(read_data.endOfFile, NULL);
+    read_data.access = FILE_RECORD_ACCESS;
+    zassert_false(bacfile_read_record_data(&read_data), NULL);
+
+    /* the device itself can still read the credential file internally */
+    bacfile_read_stream_data_callback_set(test_stream_read);
+    zassert_true(
+        bacfile_read(object_instance, buffer, (uint32_t)sizeof(buffer)) > 0,
+        NULL);
+    bacfile_read_stream_data_callback_set(NULL);
+
+    /* the flag can be restored for an ordinary File object */
+    zassert_true(bacfile_remote_access_set(object_instance, true), NULL);
+    zassert_equal(bacfile_count(), 1U, NULL);
+
+    filename_allowed_dir_clear();
     bacfile_cleanup();
 }
 
@@ -430,7 +615,9 @@ void test_main(void)
             test_BACnet_File_Object_name_description_file_type_write),
         ztest_unit_test(test_BACnet_File_Read_Record_Data_late_start),
         ztest_unit_test(test_BACnet_File_Read_Record_Data_end_of_file),
-        ztest_unit_test(test_BACnet_File_Write_Record_Data_failure));
+        ztest_unit_test(test_BACnet_File_Write_Record_Data_failure),
+        ztest_unit_test(test_BACnet_File_Access_denied_without_allowed_dirs),
+        ztest_unit_test(test_BACnet_File_Access_internal_object));
 
     ztest_run_test_suite(bacfile_tests);
 }

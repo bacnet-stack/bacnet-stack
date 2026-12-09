@@ -23,6 +23,7 @@
 #include "bacnet/basic/object/netport.h"
 #include "bacnet/basic/object/bacfile.h"
 #include "bacnet/basic/object/sc_netport.h"
+#include "bacnet/basic/sys/filename.h"
 #include "bacnet/datalink/bip.h"
 #include "bacnet/datalink/bsc/bvlc-sc.h"
 #include "bacnet/datalink/bsc/bsc-util.h"
@@ -765,6 +766,8 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     }
     bacfile_pathname_set(
         BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, filename_ca_1_cert);
+    /* device-internal credential file: never exposed to remote services */
+    bacfile_remote_access_set(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, false);
     debug_log_fprintf(
         DEBUG_LOG_DEBUG, stderr, "Issuer Certificate 1 file %u path=%s\n",
         file_instance, bacfile_pathname(file_instance));
@@ -781,6 +784,9 @@ void dlenv_network_port_bsc_init(uint32_t instance)
         }
         bacfile_pathname_set(
             BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, filename_ca_2_cert);
+        /* device-internal credential file: not exposed to remote services */
+        bacfile_remote_access_set(
+            BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, false);
         debug_log_fprintf(
             DEBUG_LOG_DEBUG, stderr, "Issuer Certificate 2 file %u path=%s\n",
             file_instance, bacfile_pathname(file_instance));
@@ -803,6 +809,8 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     }
     bacfile_pathname_set(
         BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, filename_cert);
+    /* device-internal credential file: never exposed to remote services */
+    bacfile_remote_access_set(BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, false);
     debug_log_fprintf(
         DEBUG_LOG_DEBUG, stderr, "Operational Certificate file %u path=%s\n",
         file_instance, bacfile_pathname(file_instance));
@@ -825,6 +833,9 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     }
     bacfile_pathname_set(
         BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE, filename_key);
+    /* device-internal credential file: never exposed to remote services */
+    bacfile_remote_access_set(
+        BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE, false);
     debug_log_fprintf(
         DEBUG_LOG_DEBUG, stderr, "Certificate Key file %u path=%s\n",
         file_instance, bacfile_pathname(file_instance));
@@ -1096,6 +1107,24 @@ void dlenv_init_no_device_registration(uint8_t port_type)
     char *pEnv = NULL;
 
 #if defined(BACDL_BSC)
+    /* The File access services fail closed until an allowed directory is
+       configured. Applications other than bacserv (bacbasic, bacgateway, ...)
+       do not call filename_allowed_dir_add() themselves, so configure a
+       default allowlist here: BACNET_FILE_ALLOWED_DIRS when it is set and
+       valid, otherwise the same "files" directory that bacserv uses. */
+    if (filename_allowed_dir_count() == 0U) {
+        const char *allowed_dirs = getenv("BACNET_FILE_ALLOWED_DIRS");
+
+        if (!allowed_dirs || (allowed_dirs[0] == '\0') ||
+            (filename_allowed_dirs_parse(allowed_dirs) == 0U)) {
+            if (!filename_allowed_dir_add("files")) {
+                debug_log_fprintf(
+                    DEBUG_LOG_ERROR, stderr,
+                    "Failed to configure the default File allowed "
+                    "directory\n");
+            }
+        }
+    }
     /* initialize the POSIX file objects */
     bacfile_posix_init();
     debug_log_fprintf(

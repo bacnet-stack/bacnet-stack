@@ -20,6 +20,25 @@
 #include "bacfile-posix.h"
 
 /**
+ * @brief Validate a pathname for a file system operation.
+ *  File objects that are kept internal to the device, such as the BACnet/SC
+ *  certificate and private key files, are opened by the device itself and are
+ *  not subject to the remote allowed directory list. All other paths must pass
+ *  the filename_path_valid() checks, which fail closed when no allowed
+ *  directory is configured.
+ * @param pathname - name of the file
+ * @return true if the path may be used for the file operation
+ */
+static bool pathname_valid(const char *pathname)
+{
+    if (bacfile_pathname_internal(pathname)) {
+        return true;
+    }
+
+    return filename_path_valid(pathname);
+}
+
+/**
  * @brief Determines the file size for a given file
  * @param  pFile - file handle
  * @return  file size in bytes, or 0 if not found
@@ -49,7 +68,7 @@ size_t bacfile_posix_file_size(const char *pathname)
     long file_position = 0;
     size_t file_size = 0;
 
-    if (filename_path_valid(pathname)) {
+    if (pathname_valid(pathname)) {
         pFile = fopen(pathname, "rb");
         if (pFile) {
             file_position = fsize(pFile);
@@ -148,7 +167,7 @@ bool bacfile_posix_file_size_set(const char *pathname, size_t file_size)
     size_t current_size = 0;
 
     /* Validate the input path before doing any file operations. */
-    if (!filename_path_valid(pathname)) {
+    if (!pathname_valid(pathname)) {
         return false;
     }
 
@@ -201,7 +220,7 @@ size_t bacfile_posix_read_stream_data(
         /* invalid file start position */
         return 0;
     }
-    if (filename_path_valid(pathname)) {
+    if (pathname_valid(pathname)) {
         pFile = fopen(pathname, "rb");
         if (pFile) {
             if (fileStartPosition > fsize(pFile)) {
@@ -249,7 +268,7 @@ size_t bacfile_posix_write_stream_data(
     FILE *pFile = NULL;
     long size = 0;
 
-    if (filename_path_valid(pathname)) {
+    if (pathname_valid(pathname)) {
         if (fileStartPosition == 0) {
             /* open the file as a clean slate when starting at 0 */
             pFile = fopen(pathname, "wb");
@@ -327,7 +346,7 @@ size_t bacfile_posix_record_count(const char *pathname)
     FILE *pFile;
     size_t count = 0;
 
-    if (filename_path_valid(pathname)) {
+    if (pathname_valid(pathname)) {
         pFile = fopen(pathname, "rb");
         if (pFile) {
             while (record_line_copy(pFile, NULL)) {
@@ -597,7 +616,7 @@ bool bacfile_posix_write_record_data(
     const uint8_t *fileData,
     size_t fileDataLen)
 {
-    if (!filename_path_valid(pathname) || (fileStartRecord < -1)) {
+    if (!pathname_valid(pathname) || (fileStartRecord < -1)) {
         return false;
     }
     if (fileDataLen > 0) {
@@ -653,7 +672,7 @@ bool bacfile_posix_read_record_data(
     size_t len = 0;
     int c;
 
-    if ((fileStartRecord < 0) || !fileData || !filename_path_valid(pathname)) {
+    if ((fileStartRecord < 0) || !fileData || !pathname_valid(pathname)) {
         return false;
     }
     pFile = fopen(pathname, "rb");

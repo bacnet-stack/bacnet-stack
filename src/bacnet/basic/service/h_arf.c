@@ -170,14 +170,20 @@ int handler_atomic_read_file_encode(
                 } else if (
                     data.type.stream.requestedOctetCount <=
                     octetstring_capacity(&data.fileData[0])) {
-                    bacfile_read_stream_data(&data);
-                    DEBUG_PRINTF(
-                        "ARF: Stream offset %d, %d octets.\n",
-                        (int)data.type.stream.fileStartPosition,
-                        (int)data.type.stream.requestedOctetCount);
-                    len = arf_ack_encode_apdu(
-                        apdu, service_data->invoke_id, &data);
-                    pdu_len += len;
+                    if (bacfile_read_stream_data(&data)) {
+                        DEBUG_PRINTF(
+                            "ARF: Stream offset %d, %d octets.\n",
+                            (int)data.type.stream.fileStartPosition,
+                            (int)data.type.stream.requestedOctetCount);
+                        len = arf_ack_encode_apdu(
+                            apdu, service_data->invoke_id, &data);
+                        pdu_len += len;
+                    } else {
+                        DEBUG_PRINTF(
+                            "ARF: file_access_denied! Sending Error!");
+                        error = true;
+                        error_code = ERROR_CODE_FILE_ACCESS_DENIED;
+                    }
                 } else {
                     error_code = ERROR_CODE_ABORT_SEGMENTATION_NOT_SUPPORTED;
                     error = true;

@@ -76,3 +76,12 @@ void bacfile_file_size_set_callback_set(bool (*callback)(const char *, size_t))
 {
     (void)callback;
 }
+
+/**
+ * @brief Stub: no File object is internal to the device
+ */
+bool bacfile_pathname_internal(const char *pathname)
+{
+    (void)pathname;
+    return false;
+}
