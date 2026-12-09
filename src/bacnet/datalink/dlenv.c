@@ -690,27 +690,11 @@ static bool dlenv_hub_connection_status_check(uint32_t instance)
 static void dlenv_bsc_allow_cert_parent_dir(const char *pathname)
 {
     const char *env_dirs = getenv("BACNET_FILE_ALLOWED_DIRS");
-    const char *last_sep = NULL;
-    const char *sep_fwd = NULL;
-    const char *sep_back = NULL;
-    char dir[256];
-    size_t len = 0;
 
-    if ((env_dirs && (env_dirs[0] != '\0')) || !pathname) {
+    if (env_dirs && (env_dirs[0] != '\0')) {
         return;
     }
-    sep_fwd = strrchr(pathname, '/');
-    sep_back = strrchr(pathname, '\\');
-    last_sep = (sep_back > sep_fwd) ? sep_back : sep_fwd;
-    if (!last_sep) {
-        return;
-    }
-    len = (size_t)(last_sep - pathname);
-    if ((len > 0U) && (len < sizeof(dir))) {
-        memcpy(dir, pathname, len);
-        dir[len] = '\0';
-        (void)filename_allowed_dir_add(dir);
-    }
+    (void)filename_allowed_parent_dir_add(pathname);
 }
 #endif
 
@@ -867,7 +851,13 @@ void dlenv_network_port_bsc_init(uint32_t instance)
             "long!\n");
         return;
     }
-    (void)filename_denied_path_add(filename_key);
+    if (!filename_denied_path_add(filename_key)) {
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "Failed to protect "
+            "BACNET_SC_OPERATIONAL_CERTIFICATE_PRIVATE_KEY_FILE path!\n");
+        exit(1);
+    }
     debug_log_fprintf(
         DEBUG_LOG_DEBUG, stderr, "Certificate Key file path=%s\n",
         filename_key);

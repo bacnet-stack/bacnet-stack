@@ -181,6 +181,10 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
     zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
     zassert_equal(wp_data.error_code, ERROR_CODE_WRITE_ACCESS_DENIED, NULL);
     zassert_false(bacfile_read_only(object_instance), NULL);
+    /* locked File objects also reject DeleteObject removal */
+    zassert_false(bacfile_delete(object_instance), NULL);
+    zassert_true(bacfile_valid_instance(object_instance), NULL);
+    zassert_true(bacfile_pathname_locked(object_instance), NULL);
     zassert_true(bacfile_pathname_locked_set(object_instance, false), NULL);
     filename_allowed_dir_clear();
 
@@ -218,6 +222,10 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
     status =
         characterstring_ansi_same(&value.type.Character_String, test_file_type);
     zassert_true(status, NULL);
+
+    /* once unlocked, the File object can be deleted */
+    zassert_true(bacfile_delete(object_instance), NULL);
+    zassert_false(bacfile_valid_instance(object_instance), NULL);
 
     bacfile_cleanup();
 }

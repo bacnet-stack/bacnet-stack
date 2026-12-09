@@ -198,10 +198,11 @@ bool bacfile_pathname_locked(uint32_t object_instance)
 
 /**
  * @brief Lock or unlock the File object's pathname (Description) against
- *  remote WriteProperty modifications while keeping file data writable
- *  via AtomicWriteFile when Read_Only is false.
+ *  remote WriteProperty modifications and DeleteObject removal while
+ *  keeping file data writable via AtomicWriteFile when Read_Only is false.
  * @param object_instance - object-instance number of the object
  * @param locked - true to reject remote WriteProperty to PROP_DESCRIPTION
+ *  and bacfile_delete()
  * @return true if object was found and updated
  */
 bool bacfile_pathname_locked_set(uint32_t object_instance, bool locked)
@@ -1756,7 +1757,7 @@ uint32_t bacfile_create(uint32_t object_instance)
 }
 
 /**
- * @brief Deletes an object
+ * @brief Deletes an object unless its pathname is locked
  * @param object_instance - object-instance number of the object
  * @return true if the object-instance was deleted
  */
@@ -1765,6 +1766,10 @@ bool bacfile_delete(uint32_t object_instance)
     bool status = false;
     struct object_data *pObject = NULL;
 
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject && pObject->Pathname_Locked) {
+        return false;
+    }
     pObject = Keylist_Data_Delete(Object_List, object_instance);
     if (pObject) {
         bacnet_character_cstring_free(&pObject->Pathname);

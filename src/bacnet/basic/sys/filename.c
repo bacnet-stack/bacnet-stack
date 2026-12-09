@@ -310,6 +310,45 @@ bool filename_allowed_dir_add(const char *dir)
 }
 
 /**
+ * @brief Extract the parent directory from a relative file pathname and add
+ *  it to the allowed directory list via filename_allowed_dir_add().
+ * @param pathname Relative file pathname (e.g. "certs/ca_cert.pem").
+ * @return true if parent directory was added (or already present),
+ *  false if pathname is invalid, has no parent directory, or list is full.
+ */
+bool filename_allowed_parent_dir_add(const char *pathname)
+{
+#if BACNET_FILE_PATH_RESTRICTED
+    char dir[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
+    size_t len;
+    size_t last_sep = 0U;
+    size_t i;
+    bool found_sep = false;
+
+    if (!filename_path_lexical_valid(pathname)) {
+        return false;
+    }
+    len = strlen(pathname);
+    for (i = 0; i < len; i++) {
+        if (is_path_sep(pathname[i])) {
+            last_sep = i;
+            found_sep = true;
+        }
+    }
+    if (!found_sep || (last_sep == 0U) || (last_sep + 1U >= len) ||
+        (last_sep >= sizeof(dir))) {
+        return false;
+    }
+    memcpy(dir, pathname, last_sep);
+    dir[last_sep] = '\0';
+    return filename_allowed_dir_add(dir);
+#else
+    (void)pathname;
+    return true;
+#endif
+}
+
+/**
  * @brief Clear all entries from the allowed directory list.
  */
 void filename_allowed_dir_clear(void)

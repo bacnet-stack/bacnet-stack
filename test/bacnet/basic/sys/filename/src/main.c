@@ -191,6 +191,39 @@ static void testFilenameAllowedDirs(void)
 
     filename_allowed_dir_clear();
     zassert_equal(filename_allowed_dir_count(), 0U, NULL);
+
+    /* parent directory extraction for relative file pathnames */
+    zassert_false(filename_allowed_parent_dir_add(NULL), NULL);
+    zassert_false(filename_allowed_parent_dir_add(""), NULL);
+    zassert_false(filename_allowed_parent_dir_add("ca_cert.pem"), NULL);
+    zassert_false(filename_allowed_parent_dir_add("/etc/ca_cert.pem"), NULL);
+    zassert_false(filename_allowed_parent_dir_add("../certs/ca.pem"), NULL);
+    zassert_false(filename_allowed_parent_dir_add("certs/sub/.."), NULL);
+    zassert_false(filename_allowed_parent_dir_add("certs/"), NULL);
+    zassert_equal(filename_allowed_dir_count(), 0U, NULL);
+
+    zassert_true(
+        filename_allowed_parent_dir_add("certs/server_cert.pem"), NULL);
+    zassert_true(filename_allowed_parent_dir_add("certs/ca_cert.pem"), NULL);
+    zassert_true(filename_allowed_parent_dir_add("certs/sub/issuer.pem"), NULL);
+    zassert_equal(filename_allowed_dir_count(), 2U, NULL);
+    zassert_equal(strcmp(filename_allowed_dir_get(0), "certs"), 0, NULL);
+    zassert_equal(strcmp(filename_allowed_dir_get(1), "certs/sub"), 0, NULL);
+    zassert_true(filename_path_valid("certs/server_cert.pem"), NULL);
+    zassert_true(filename_path_valid("certs/sub/issuer.pem"), NULL);
+#if defined(_WIN32)
+    zassert_true(
+        filename_allowed_parent_dir_add("win_certs\\ca_cert.pem"), NULL);
+    zassert_true(filename_allowed_parent_dir_add("mix/sub\\issuer.pem"), NULL);
+    zassert_true(filename_path_valid("win_certs\\ca_cert.pem"), NULL);
+    zassert_true(filename_path_valid("mix/sub\\issuer.pem"), NULL);
+#else
+    zassert_false(
+        filename_allowed_parent_dir_add("win_certs\\ca_cert.pem"), NULL);
+#endif
+
+    filename_allowed_dir_clear();
+    zassert_equal(filename_allowed_dir_count(), 0U, NULL);
 }
 
 /**
