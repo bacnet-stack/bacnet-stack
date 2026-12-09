@@ -353,6 +353,76 @@ static void testRingBufNextElementSizeSmall(void)
         sizeof(data_store) / sizeof(data_element));
     zassert_true(status, NULL);
 }
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(ringbuf_tests, testRingBufPopElementEdgeCases)
+#else
+static void testRingBufPopElementEdgeCases(void)
+#endif
+{
+    RING_BUFFER test_buffer;
+    uint8_t data_store[4 * 4];
+    uint8_t elem_a[4] = { 1, 2, 3, 4 };
+    uint8_t elem_b[4] = { 5, 6, 7, 8 };
+    uint8_t elem_c[4] = { 9, 10, 11, 12 };
+    uint8_t foreign[4] = { 99, 99, 99, 99 };
+    uint8_t out[4] = { 0 };
+    uint8_t *first;
+    uint8_t *second;
+    uint8_t *third;
+    bool status;
+
+    zassert_false(Ringbuf_Pop_Element(NULL, elem_a, out), NULL);
+
+    status = Ringbuf_Initialize(
+        &test_buffer, data_store, sizeof(data_store), 4, 4);
+    zassert_true(status, NULL);
+
+    zassert_true(Ringbuf_Put(&test_buffer, elem_a), NULL);
+    zassert_true(Ringbuf_Put(&test_buffer, elem_b), NULL);
+    zassert_equal(Ringbuf_Count(&test_buffer), 2, NULL);
+
+    /* non-member pointer must fail without dropping any element */
+    zassert_false(Ringbuf_Pop_Element(&test_buffer, foreign, out), NULL);
+    zassert_equal(Ringbuf_Count(&test_buffer), 2, NULL);
+    first = Ringbuf_Peek(&test_buffer);
+    zassert_not_null(first, NULL);
+    zassert_equal(first[0], 1, NULL);
+
+    /* wrapped indices: Ringbuf_Put_Front sets tail=UINT_MAX */
+    status = Ringbuf_Initialize(
+        &test_buffer, data_store, sizeof(data_store), 4, 4);
+    zassert_true(status, NULL);
+    zassert_true(Ringbuf_Put_Front(&test_buffer, elem_a), NULL);
+    zassert_true(Ringbuf_Put(&test_buffer, elem_b), NULL);
+    zassert_true(Ringbuf_Put(&test_buffer, elem_c), NULL);
+    zassert_equal(Ringbuf_Count(&test_buffer), 3, NULL);
+
+    first = Ringbuf_Peek(&test_buffer);
+    zassert_not_null(first, NULL);
+    zassert_equal(first[0], 1, NULL);
+
+    second = Ringbuf_Peek_Next(&test_buffer, first);
+    zassert_not_null(second, NULL);
+    zassert_equal(second[0], 5, NULL);
+
+    third = Ringbuf_Peek_Next(&test_buffer, second);
+    zassert_not_null(third, NULL);
+    zassert_equal(third[0], 9, NULL);
+    zassert_is_null(Ringbuf_Peek_Next(&test_buffer, third), NULL);
+
+    /* pop middle element across the UINT_MAX -> 0 wrap boundary */
+    zassert_true(Ringbuf_Pop_Element(&test_buffer, second, out), NULL);
+    zassert_equal(out[0], 5, NULL);
+    zassert_equal(Ringbuf_Count(&test_buffer), 2, NULL);
+
+    first = Ringbuf_Peek(&test_buffer);
+    zassert_not_null(first, NULL);
+    zassert_equal(first[0], 1, NULL);
+    second = Ringbuf_Peek_Next(&test_buffer, first);
+    zassert_not_null(second, NULL);
+    zassert_equal(second[0], 9, NULL);
+}
 /**
  * @}
  */
@@ -367,7 +437,8 @@ void test_main(void)
         ztest_unit_test(testRingBufSizeSmall),
         ztest_unit_test(testRingBufSizeLarge),
         ztest_unit_test(testRingBufSizeInvalid),
-        ztest_unit_test(testRingBufNextElementSizeSmall));
+        ztest_unit_test(testRingBufNextElementSizeSmall),
+        ztest_unit_test(testRingBufPopElementEdgeCases));
 
     ztest_run_test_suite(ringbuf_tests);
 }
