@@ -1,6 +1,12 @@
 /**
  * @file
  * @brief A POSIX BACnet File Object implementation.
+ * @details The public bacfile_posix_* functions enforce filename_path_valid()
+ *  and the configured directory allowlist for remote BACnet AtomicReadFile,
+ *  AtomicWriteFile, and File object requests. The bacfile_posix_local_*
+ *  variants skip the remote directory allowlist and are only for device-local
+ *  files (such as backup files or private keys) that BACnet clients cannot
+ *  reach.
  * @author Steve Karg
  * @date July 2025
  * @copyright SPDX-License-Identifier: MIT
@@ -58,8 +64,14 @@ bool bacfile_posix_read_record_data(
     size_t fileIndexRecord,
     uint8_t *fileData,
     size_t fileDataLen);
+/* Device-local file helpers: these skip the remote directory allowlist and
+   are only for device-local files that BACnet clients cannot reach. */
 BACNET_STACK_EXPORT
 size_t bacfile_posix_local_file_size(const char *pathname);
+BACNET_STACK_EXPORT
+size_t bacfile_posix_local_record_count(const char *pathname);
+BACNET_STACK_EXPORT
+bool bacfile_posix_local_file_size_set(const char *pathname, size_t file_size);
 BACNET_STACK_EXPORT
 size_t bacfile_posix_local_read_stream_data(
     const char *pathname,
@@ -71,6 +83,20 @@ size_t bacfile_posix_local_write_stream_data(
     const char *pathname,
     int32_t fileStartPosition,
     const uint8_t *fileData,
+    size_t fileDataLen);
+BACNET_STACK_EXPORT
+bool bacfile_posix_local_write_record_data(
+    const char *pathname,
+    int32_t fileStartRecord,
+    size_t fileIndexRecord,
+    const uint8_t *fileData,
+    size_t fileDataLen);
+BACNET_STACK_EXPORT
+bool bacfile_posix_local_read_record_data(
+    const char *pathname,
+    int32_t fileStartRecord,
+    size_t fileIndexRecord,
+    uint8_t *fileData,
     size_t fileDataLen);
 BACNET_STACK_EXPORT
 void bacfile_posix_init(void);

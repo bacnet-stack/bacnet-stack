@@ -19,6 +19,14 @@ The git repositories are hosted at the following sites:
 
 ### Added
 
+* Added device-local POSIX BACnet File helpers
+  bacfile_posix_local_write_record_data(),
+  bacfile_posix_local_read_record_data(), bacfile_posix_local_record_count(),
+  and bacfile_posix_local_file_size_set() in ports/posix/bacfile-posix.c to
+  allow device-local record and file-size operations without bypassing the
+  remote directory allowlist enforced by the public bacfile_posix_*
+  functions. Added unit tests. (#1693)
+
 ### Changed
 
 ### Fixed
