@@ -482,6 +482,52 @@ static void testKeyListGeometricGrowth(void)
     Keylist_Delete(list);
 }
 
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(keylist_tests, testKeyListDataSet)
+#else
+static void testKeyListDataSet(void)
+#endif
+{
+    OS_Keylist list;
+    char *data1 = "Joshua";
+    char *data2 = "Anna";
+    char *data3 = "Mary";
+    char *updated = "Updated";
+    char *data;
+    int index;
+
+    /* NULL list must return -1 */
+    zassert_equal(Keylist_Data_Set(NULL, 1, updated), -1, NULL);
+
+    list = Keylist_Create();
+    zassert_not_null(list, NULL);
+
+    /* empty list must return -1 */
+    zassert_equal(Keylist_Data_Set(list, 1, updated), -1, NULL);
+
+    zassert_equal(Keylist_Data_Add(list, 10, data1), 0, NULL);
+    zassert_equal(Keylist_Data_Add(list, 30, data3), 1, NULL);
+
+    /* missing keys before, between, and after existing keys must return -1 */
+    zassert_equal(Keylist_Data_Set(list, 5, updated), -1, NULL);
+    zassert_equal(Keylist_Data_Set(list, 20, updated), -1, NULL);
+    zassert_equal(Keylist_Data_Set(list, 40, updated), -1, NULL);
+    zassert_equal(Keylist_Count(list), 2, NULL);
+
+    /* existing keys are updated in place and return their index */
+    index = Keylist_Data_Set(list, 10, data2);
+    zassert_equal(index, 0, NULL);
+    data = Keylist_Data(list, 10);
+    zassert_equal(data, data2, NULL);
+
+    index = Keylist_Data_Set(list, 30, updated);
+    zassert_equal(index, 1, NULL);
+    data = Keylist_Data(list, 30);
+    zassert_equal(data, updated, NULL);
+
+    Keylist_Delete(list);
+}
+
 /* test the encode and decode macros */
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST(keylist_tests, testKeySample)
@@ -535,7 +581,7 @@ void test_main(void)
         ztest_unit_test(testKeyListLarge),
         ztest_unit_test(testKeyListNextEmptyKey),
         ztest_unit_test(testKeyListGeometricGrowth),
-        ztest_unit_test(testKeySample));
+        ztest_unit_test(testKeyListDataSet), ztest_unit_test(testKeySample));
 
     ztest_run_test_suite(keylist_tests);
 }
