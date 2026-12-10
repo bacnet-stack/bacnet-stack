@@ -43,6 +43,7 @@ struct object_data {
     bool File_Access_Stream : 1;
     bool Read_Only : 1;
     bool Archive : 1;
+    bool Pathname_Locked : 1;
 };
 /* Key List for storing the object data sorted by instance number  */
 static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
@@ -127,8 +128,12 @@ void BACfile_Writable_Property_List(
     if (properties) {
         *properties = Writable_Properties;
         pObject = Keylist_Data(Object_List, object_instance);
-        if (pObject && pObject->Read_Only) {
-            *properties = &Writable_Properties[2];
+        if (pObject) {
+            if (pObject->Read_Only) {
+                *properties = &Writable_Properties[2];
+            } else if (pObject->Pathname_Locked) {
+                *properties = &Writable_Properties[1];
+            }
         }
     }
 }
@@ -167,6 +172,48 @@ bool bacfile_pathname_set(uint32_t object_instance, const char *pathname)
     pObject = Keylist_Data(Object_List, object_instance);
     if (pObject) {
         status = bacnet_character_cstring_set(&pObject->Pathname, pathname);
+    }
+
+    return status;
+}
+
+/**
+ * @brief Return whether the File object's pathname (Description) is locked
+ *  against remote WriteProperty modifications.
+ * @param object_instance - object-instance number of the object
+ * @return true if pathname is locked, false otherwise
+ */
+bool bacfile_pathname_locked(uint32_t object_instance)
+{
+    struct object_data *pObject;
+    bool status = false;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        status = pObject->Pathname_Locked;
+    }
+
+    return status;
+}
+
+/**
+ * @brief Lock or unlock the File object's pathname (Description) against
+ *  remote WriteProperty modifications and DeleteObject removal while
+ *  keeping file data writable via AtomicWriteFile when Read_Only is false.
+ * @param object_instance - object-instance number of the object
+ * @param locked - true to reject remote WriteProperty to PROP_DESCRIPTION
+ *  and bacfile_delete()
+ * @return true if object was found and updated
+ */
+bool bacfile_pathname_locked_set(uint32_t object_instance, bool locked)
+{
+    struct object_data *pObject;
+    bool status = false;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        pObject->Pathname_Locked = locked;
+        status = true;
     }
 
     return status;
@@ -563,7 +610,7 @@ bool bacfile_record_count(uint32_t object_instance, size_t *count)
         return false;
     }
     pathname = bacfile_pathname(object_instance);
-    if (!pathname) {
+    if (!pathname || filename_path_denied(pathname)) {
         return false;
     }
     if (count) {
@@ -698,6 +745,118 @@ uint32_t bacfile_write_offset(
     return (uint32_t)file_size;
 }
 
+/* Optional device-local storage callbacks for non-BACnet files (such as
+   private keys) that are isolated from the remote BACnet File allowlist. */
+static size_t (*bacfile_local_file_size_cb)(const char *) = NULL;
+static size_t (*bacfile_local_read_stream_data_cb)(
+    const char *, int32_t, uint8_t *, size_t) = NULL;
+static size_t (*bacfile_local_write_stream_data_cb)(
+    const char *, int32_t, const uint8_t *, size_t) = NULL;
+
+/**
+ * @brief Sets the device-local callback function for getting file size
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_file_size_callback_set(size_t (*callback)(const char *))
+{
+    bacfile_local_file_size_cb = callback;
+}
+
+/**
+ * @brief Sets the device-local callback function for reading stream data
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_read_stream_data_callback_set(
+    size_t (*callback)(const char *, int32_t, uint8_t *, size_t))
+{
+    bacfile_local_read_stream_data_cb = callback;
+}
+
+/**
+ * @brief Sets the device-local callback function for writing stream data
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_write_stream_data_callback_set(
+    size_t (*callback)(const char *, int32_t, const uint8_t *, size_t))
+{
+    bacfile_local_write_stream_data_cb = callback;
+}
+
+/**
+ * @brief Determines the file size for a local file via the bacfile backend
+ *  without requiring a BACnet File object or remote allowlist entry.
+ * @param pathname - internal file system path and name
+ * @return file size in bytes, or 0 if not found
+ */
+BACNET_UNSIGNED_INTEGER bacfile_pathname_file_size(const char *pathname)
+{
+    BACNET_UNSIGNED_INTEGER file_size = 0;
+
+    if (pathname) {
+        if (bacfile_local_file_size_cb) {
+            file_size =
+                (BACNET_UNSIGNED_INTEGER)bacfile_local_file_size_cb(pathname);
+        } else {
+            file_size =
+                (BACNET_UNSIGNED_INTEGER)bacfile_file_size_callback(pathname);
+        }
+    }
+
+    return file_size;
+}
+
+/**
+ * @brief Read a local file into a buffer via the bacfile backend without
+ *  requiring a BACnet File object or remote allowlist entry.
+ * @param pathname - internal file system path and name
+ * @param buffer - data store from the file
+ * @param buffer_size - in bytes
+ * @return number of bytes read, or 0 if not successful
+ */
+uint32_t bacfile_pathname_read(
+    const char *pathname, uint8_t *buffer, uint32_t buffer_size)
+{
+    size_t bytes_read = 0;
+
+    if (pathname) {
+        if (bacfile_local_read_stream_data_cb) {
+            bytes_read = bacfile_local_read_stream_data_cb(
+                pathname, 0, buffer, buffer_size);
+        } else {
+            bytes_read = bacfile_read_stream_data_callback(
+                pathname, 0, buffer, buffer_size);
+        }
+    }
+
+    return (uint32_t)bytes_read;
+}
+
+/**
+ * @brief Write a local file from a buffer via the bacfile backend without
+ *  requiring a BACnet File object or remote allowlist entry.
+ * @param pathname - internal file system path and name
+ * @param buffer - data store for the file
+ * @param buffer_size - in bytes
+ * @return number of bytes written, or 0 if not successful
+ */
+uint32_t bacfile_pathname_write(
+    const char *pathname, const uint8_t *buffer, uint32_t buffer_size)
+{
+    size_t bytes_written = 0;
+
+    if (pathname) {
+        if (bacfile_local_write_stream_data_cb) {
+            bytes_written = bacfile_local_write_stream_data_cb(
+                pathname, 0, buffer, buffer_size);
+        } else {
+            bytes_written = bacfile_write_stream_data_callback(
+                pathname, 0, buffer, buffer_size);
+        }
+    }
+
+    return (uint32_t)bytes_written;
+}
+
 /**
  * @brief Determines the file size for a given file
  * @param  pFile - file handle
@@ -709,7 +868,7 @@ BACNET_UNSIGNED_INTEGER bacfile_file_size(uint32_t object_instance)
     BACNET_UNSIGNED_INTEGER file_size = 0;
 
     pathname = bacfile_pathname(object_instance);
-    if (pathname) {
+    if (pathname && !filename_path_denied(pathname)) {
         file_size =
             (BACNET_UNSIGNED_INTEGER)bacfile_file_size_callback(pathname);
     }
@@ -765,7 +924,7 @@ static bool bacfile_description_write(
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
-        if (pObject->Read_Only) {
+        if (pObject->Read_Only || pObject->Pathname_Locked) {
             wp_data->error_class = ERROR_CLASS_PROPERTY;
             wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
         } else if (characterstring_utf8_valid(cstring)) {
@@ -773,7 +932,9 @@ static bool bacfile_description_write(
             if (!pathname) {
                 wp_data->error_class = ERROR_CLASS_PROPERTY;
                 wp_data->error_code = ERROR_CODE_NO_SPACE_TO_WRITE_PROPERTY;
-            } else if (!filename_path_valid(pathname)) {
+            } else if (
+                !filename_path_valid(pathname) ||
+                filename_path_denied(pathname)) {
                 free(pathname);
                 wp_data->error_class = ERROR_CLASS_PROPERTY;
                 wp_data->error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
@@ -847,9 +1008,12 @@ bool bacfile_file_size_set(
     if (pObject) {
         if (!pObject->Read_Only) {
             if (pObject->File_Access_Stream) {
-                status = bacfile_file_size_set_callback(
-                    bacnet_character_cstring_value_const(&pObject->Pathname),
-                    file_size);
+                const char *pathname =
+                    bacnet_character_cstring_value_const(&pObject->Pathname);
+                if (pathname && !filename_path_denied(pathname)) {
+                    status =
+                        bacfile_file_size_set_callback(pathname, file_size);
+                }
             }
         }
     }
@@ -1275,7 +1439,7 @@ bool bacfile_read_stream_data(BACNET_ATOMIC_READ_FILE_DATA *data)
         return false;
     }
     pathname = bacfile_pathname(data->object_instance);
-    if (pathname) {
+    if (pathname && !filename_path_denied(pathname)) {
         found = true;
         file_size = bacfile_file_size_callback(pathname);
         if ((data->type.stream.fileStartPosition >= 0) &&
@@ -1327,7 +1491,7 @@ bool bacfile_read_record_data(BACNET_ATOMIC_READ_FILE_DATA *data)
     max_records =
         BACNET_MIN(data->type.record.RecordCount, ARRAY_SIZE(data->fileData));
     pathname = bacfile_pathname(data->object_instance);
-    if (pathname) {
+    if (pathname && !filename_path_denied(pathname)) {
         found = true;
     }
     if (found && (data->type.record.fileStartRecord >= 0) &&
@@ -1390,7 +1554,7 @@ bool bacfile_write_stream_data(BACNET_ATOMIC_WRITE_FILE_DATA *data)
         return false;
     }
     pathname = bacfile_pathname(data->object_instance);
-    if (pathname) {
+    if (pathname && !filename_path_denied(pathname)) {
         status = true;
         /* note: If 'File Start Position' parameter has the special
            value -1, then the write operation shall be treated
@@ -1432,7 +1596,7 @@ bool bacfile_write_record_data(const BACNET_ATOMIC_WRITE_FILE_DATA *data)
         return false;
     }
     pathname = bacfile_pathname(data->object_instance);
-    if (pathname) {
+    if (pathname && !filename_path_denied(pathname)) {
         found = true;
         /* If 'File Start Record' parameter has the special
             value -1, then the write operation shall be treated
@@ -1593,7 +1757,7 @@ uint32_t bacfile_create(uint32_t object_instance)
 }
 
 /**
- * @brief Deletes an object
+ * @brief Deletes an object unless its pathname is locked
  * @param object_instance - object-instance number of the object
  * @return true if the object-instance was deleted
  */
@@ -1602,6 +1766,10 @@ bool bacfile_delete(uint32_t object_instance)
     bool status = false;
     struct object_data *pObject = NULL;
 
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject && pObject->Pathname_Locked) {
+        return false;
+    }
     pObject = Keylist_Data_Delete(Object_List, object_instance);
     if (pObject) {
         bacnet_character_cstring_free(&pObject->Pathname);
