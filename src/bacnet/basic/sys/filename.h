@@ -21,9 +21,13 @@ extern "C" {
 BACNET_STACK_EXPORT
 const char *filename_remove_path(const char *filename_in);
 BACNET_STACK_EXPORT
+bool filename_path_lexical_valid(const char *pathname);
+BACNET_STACK_EXPORT
 bool filename_path_valid(const char *pathname);
 BACNET_STACK_EXPORT
 bool filename_allowed_dir_add(const char *dir);
+BACNET_STACK_EXPORT
+bool filename_allowed_parent_dir_add(const char *pathname);
 BACNET_STACK_EXPORT
 void filename_allowed_dir_clear(void);
 BACNET_STACK_EXPORT
@@ -32,6 +36,12 @@ BACNET_STACK_EXPORT
 const char *filename_allowed_dir_get(size_t index);
 BACNET_STACK_EXPORT
 size_t filename_allowed_dirs_parse(const char *dirs);
+BACNET_STACK_EXPORT
+bool filename_denied_path_add(const char *pathname);
+BACNET_STACK_EXPORT
+void filename_denied_path_clear(void);
+BACNET_STACK_EXPORT
+bool filename_path_denied(const char *pathname);
 
 #ifdef __cplusplus
 }

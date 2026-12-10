@@ -76,3 +76,32 @@ void bacfile_file_size_set_callback_set(bool (*callback)(const char *, size_t))
 {
     (void)callback;
 }
+
+/**
+ * @brief Sets the device-local callback function for getting file size
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_file_size_callback_set(size_t (*callback)(const char *))
+{
+    (void)callback;
+}
+
+/**
+ * @brief Sets the device-local callback function for reading stream data
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_read_stream_data_callback_set(
+    size_t (*callback)(const char *, int32_t, uint8_t *, size_t))
+{
+    (void)callback;
+}
+
+/**
+ * @brief Sets the device-local callback function for writing stream data
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_write_stream_data_callback_set(
+    size_t (*callback)(const char *, int32_t, const uint8_t *, size_t))
+{
+    (void)callback;
+}
