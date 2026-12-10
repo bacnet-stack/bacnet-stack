@@ -434,6 +434,138 @@ static void test_local_isolated_from_allowlist(void)
     (void)unlink(local_file);
 }
 
+static void test_local_record_and_size_set(void)
+{
+    const char *local_file = "local-test.dat";
+    const uint8_t rec0[] = "record-zero";
+    const uint8_t rec1[] = "record-one";
+    const uint8_t rec0_short[] = "r0";
+    uint8_t buffer[32] = { 0 };
+    size_t current_size = 0;
+
+    (void)unlink(local_file);
+    filename_allowed_dir_clear();
+
+    /* with no allowed directories, bare filename is rejected by public API */
+    zassert_false(filename_path_valid(local_file), NULL);
+    zassert_false(
+        bacfile_posix_write_record_data(
+            local_file, 0, 0, rec0, sizeof(rec0) - 1),
+        NULL);
+    zassert_false(
+        bacfile_posix_read_record_data(
+            local_file, 0, 0, buffer, sizeof(buffer)),
+        NULL);
+    zassert_equal(bacfile_posix_record_count(local_file), 0U, NULL);
+    zassert_false(bacfile_posix_file_size_set(local_file, 0U), NULL);
+
+    /* local record write: success cases (create, append, shrink in place) */
+    zassert_true(
+        bacfile_posix_local_write_record_data(
+            local_file, 0, 0, rec0, sizeof(rec0) - 1),
+        NULL);
+    zassert_true(
+        bacfile_posix_local_write_record_data(
+            local_file, -1, 0, rec1, sizeof(rec1) - 1),
+        NULL);
+    /* local record count: success case */
+    zassert_equal(bacfile_posix_local_record_count(local_file), 2U, NULL);
+    /* public record count still rejects the bare filename */
+    zassert_equal(bacfile_posix_record_count(local_file), 0U, NULL);
+
+    /* local record read: success cases */
+    zassert_true(
+        bacfile_posix_local_read_record_data(
+            local_file, 0, 0, buffer, sizeof(buffer)),
+        NULL);
+    zassert_equal(memcmp(buffer, rec0, sizeof(rec0) - 1), 0, NULL);
+    zassert_true(
+        bacfile_posix_local_read_record_data(
+            local_file, 1, 0, buffer, sizeof(buffer)),
+        NULL);
+    zassert_equal(memcmp(buffer, rec1, sizeof(rec1) - 1), 0, NULL);
+    /* public record read still rejects the bare filename */
+    zassert_false(
+        bacfile_posix_read_record_data(
+            local_file, 0, 0, buffer, sizeof(buffer)),
+        NULL);
+
+    /* replacing with a shorter record exercises file_truncate on local path */
+    zassert_true(
+        bacfile_posix_local_write_record_data(
+            local_file, 0, 0, rec0_short, sizeof(rec0_short) - 1),
+        NULL);
+    zassert_equal(bacfile_posix_local_record_count(local_file), 2U, NULL);
+    zassert_true(
+        bacfile_posix_local_read_record_data(
+            local_file, 0, 0, buffer, sizeof(buffer)),
+        NULL);
+    zassert_equal(strcmp((const char *)buffer, "r0"), 0, NULL);
+    zassert_true(
+        bacfile_posix_local_read_record_data(
+            local_file, 1, 0, buffer, sizeof(buffer)),
+        NULL);
+    zassert_equal(strcmp((const char *)buffer, "record-one"), 0, NULL);
+
+    /* local record write: error cases */
+    zassert_false(
+        bacfile_posix_local_write_record_data(
+            local_file, -2, 0, rec0, sizeof(rec0) - 1),
+        NULL);
+    zassert_false(
+        bacfile_posix_local_write_record_data(NULL, 0, 0, rec0, 1), NULL);
+    zassert_false(
+        bacfile_posix_local_write_record_data("", 0, 0, rec0, 1), NULL);
+    zassert_false(
+        bacfile_posix_local_write_record_data(local_file, 0, 0, NULL, 1), NULL);
+
+    /* local record read: error cases */
+    zassert_false(
+        bacfile_posix_local_read_record_data(local_file, 0, 0, NULL, 8), NULL);
+    zassert_false(
+        bacfile_posix_local_read_record_data(
+            local_file, -1, 0, buffer, sizeof(buffer)),
+        NULL);
+    zassert_false(
+        bacfile_posix_local_read_record_data(
+            NULL, 0, 0, buffer, sizeof(buffer)),
+        NULL);
+    zassert_false(
+        bacfile_posix_local_read_record_data("", 0, 0, buffer, sizeof(buffer)),
+        NULL);
+    zassert_false(
+        bacfile_posix_local_read_record_data(
+            local_file, 2, 0, buffer, sizeof(buffer)),
+        NULL);
+
+    /* local record count: error cases */
+    zassert_equal(bacfile_posix_local_record_count(NULL), 0U, NULL);
+    zassert_equal(bacfile_posix_local_record_count(""), 0U, NULL);
+
+    /* local file-size-set: error cases and success cases */
+    current_size = bacfile_posix_local_file_size(local_file);
+    zassert_true(current_size > 0U, NULL);
+    zassert_false(bacfile_posix_local_file_size_set(NULL, 0U), NULL);
+    zassert_false(bacfile_posix_local_file_size_set("", 0U), NULL);
+    zassert_false(
+        bacfile_posix_local_file_size_set(local_file, current_size + 10U),
+        NULL);
+    /* public file-size-set still rejects the bare filename */
+    zassert_false(bacfile_posix_file_size_set(local_file, current_size), NULL);
+    zassert_false(bacfile_posix_file_size_set(local_file, 0U), NULL);
+    /* same size succeeds as no-op, zero truncates */
+    zassert_true(
+        bacfile_posix_local_file_size_set(local_file, current_size), NULL);
+    zassert_equal(
+        bacfile_posix_local_file_size(local_file), current_size, NULL);
+    zassert_true(bacfile_posix_local_file_size_set(local_file, 0U), NULL);
+    zassert_equal(bacfile_posix_local_file_size(local_file), 0U, NULL);
+    zassert_equal(bacfile_posix_local_record_count(local_file), 0U, NULL);
+
+    (void)unlink(local_file);
+    zassert_true(filename_allowed_dir_add(test_dir), NULL);
+}
+
 void test_main(void)
 {
     (void)mkdir(test_dir, 0755);
@@ -453,7 +585,8 @@ void test_main(void)
         ztest_unit_test(test_record_write_past_end),
         ztest_unit_test(test_record_long_line),
         ztest_unit_test(test_record_count),
-        ztest_unit_test(test_local_isolated_from_allowlist));
+        ztest_unit_test(test_local_isolated_from_allowlist),
+        ztest_unit_test(test_local_record_and_size_set));
 
     ztest_run_test_suite(bacfile_posix_tests);
     filename_allowed_dir_clear();
