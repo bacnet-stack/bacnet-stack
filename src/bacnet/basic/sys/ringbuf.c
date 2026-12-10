@@ -152,17 +152,12 @@ void *Ringbuf_Peek(RING_BUFFER const *b)
  */
 void *Ringbuf_Peek_Next(RING_BUFFER const *b, const void *data_element)
 {
-    unsigned count;
-    unsigned step;
     unsigned index; /* list index */
     uint8_t *this_element;
     uint8_t *next_element = NULL; /* return value */
-
-    count = Ringbuf_Count(b);
-    if ((count > 1) && (data_element != NULL)) {
-        /* stop before the last element to avoid walking off end of ring */
-        for (step = 0; step < (count - 1); step++) {
-            index = b->tail + step;
+    if (!Ringbuf_Empty(b) && data_element != NULL) {
+        /* Use (b->head-1) here to avoid walking off end of ring */
+        for (index = b->tail; index < b->head - 1; index++) {
             /* Find the specified data_element */
             this_element =
                 b->buffer + ((index % b->element_count) * b->element_size);
@@ -219,26 +214,19 @@ bool Ringbuf_Pop_Element(
     RING_BUFFER *b, const uint8_t *this_element, uint8_t *data_element)
 {
     bool status = false; /* return value */
-    bool found = false;
     uint8_t *ring_data = NULL; /* used to help point ring data */
     uint8_t *prev_data;
-    unsigned count;
-    unsigned step;
-    unsigned found_step = 0;
     unsigned index; /* list index */
+    unsigned this_index = b->head; /* index of element to remove */
     unsigned i; /* loop counter */
-
-    if (!Ringbuf_Empty(b) && (this_element != NULL)) {
-        count = Ringbuf_Count(b);
-        for (step = 0; step < count; step++) {
-            index = b->tail + step;
+    if (!Ringbuf_Empty(b) && this_element != NULL) {
+        for (index = b->tail; index < b->head; index++) {
             /* Find the specified data_element */
             ring_data =
                 b->buffer + ((index % b->element_count) * b->element_size);
             if (this_element == ring_data) {
                 /* Found the specified element, copy the data if required */
-                found = true;
-                found_step = step;
+                this_index = index;
                 if (data_element) {
                     for (i = 0; i < b->element_size; i++) {
                         data_element[i] = ring_data[i];
@@ -247,10 +235,9 @@ bool Ringbuf_Pop_Element(
                 break;
             }
         }
-        if (found) {
+        if (this_index < b->head) {
             /* Found a match, move elements up the list to fill the gap */
-            for (step = found_step; step > 0; step--) {
-                index = b->tail + step;
+            for (index = this_index; index > b->tail; index--) {
                 /* Get pointers to current and previous data_elements */
                 ring_data =
                     b->buffer + ((index % b->element_count) * b->element_size);
@@ -260,9 +247,9 @@ bool Ringbuf_Pop_Element(
                     ring_data[i] = prev_data[i];
                 }
             }
-            b->tail++;
-            status = true;
         }
+        b->tail++;
+        status = true;
     }
 
     return status;
