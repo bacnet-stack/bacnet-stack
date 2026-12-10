@@ -39,18 +39,17 @@ static long fsize(FILE *pFile)
 }
 
 /**
- * @brief Determines the file size for a device-local file without enforcing
- *  the remote BACnet File directory allowlist.
- * @param pathname - name of the file to get the size for
- * @return file size in bytes, or 0 if not found
+ * @brief Determines the file size for a given file
+ * @param  pathname - name of the file to get the size for
+ * @return  file size in bytes, or 0 if not found
  */
-size_t bacfile_posix_local_file_size(const char *pathname)
+size_t bacfile_posix_file_size(const char *pathname)
 {
     FILE *pFile = NULL;
     long file_position = 0;
     size_t file_size = 0;
 
-    if (pathname && (pathname[0] != '\0')) {
+    if (filename_path_valid(pathname)) {
         pFile = fopen(pathname, "rb");
         if (pFile) {
             file_position = fsize(pFile);
@@ -66,20 +65,6 @@ size_t bacfile_posix_local_file_size(const char *pathname)
     }
 
     return file_size;
-}
-
-/**
- * @brief Determines the file size for a given file
- * @param  pathname - name of the file to get the size for
- * @return  file size in bytes, or 0 if not found
- */
-size_t bacfile_posix_file_size(const char *pathname)
-{
-    if (!filename_path_valid(pathname)) {
-        return 0;
-    }
-
-    return bacfile_posix_local_file_size(pathname);
 }
 
 /**
@@ -194,47 +179,6 @@ bool bacfile_posix_file_size_set(const char *pathname, size_t file_size)
 }
 
 /**
- * @brief Reads stream data from a device-local file without enforcing the
- *  remote BACnet File directory allowlist.
- * @param pathname - name of the file to read from
- * @param fileStartPosition - starting position in the file
- * @param fileData - data buffer to read into
- * @param fileDataLen - size of the data buffer
- * @return number of bytes read, or 0 if not successful
- */
-size_t bacfile_posix_local_read_stream_data(
-    const char *pathname,
-    int32_t fileStartPosition,
-    uint8_t *fileData,
-    size_t fileDataLen)
-{
-    FILE *pFile = NULL;
-    size_t len = 0;
-
-    if ((fileStartPosition < 0) || !pathname || (pathname[0] == '\0')) {
-        /* invalid file start position or pathname */
-        return 0;
-    }
-    pFile = fopen(pathname, "rb");
-    if (pFile) {
-        if (fileStartPosition > fsize(pFile)) {
-            /* invalid file start position */
-            fclose(pFile);
-            return 0;
-        }
-        (void)fseek(pFile, fileStartPosition, SEEK_SET);
-        len = fread(fileData, 1, fileDataLen, pFile);
-        fclose(pFile);
-    } else {
-        debug_log_fprintf(
-            DEBUG_LOG_DEBUG, stderr, "Failed to open %s for reading!\n",
-            pathname);
-    }
-
-    return len;
-}
-
-/**
  * @brief Reads stream data from a file
  * @param pathname - name of the file to read from
  * @param fileStartPosition - starting position in the file
@@ -250,72 +194,32 @@ size_t bacfile_posix_read_stream_data(
     uint8_t *fileData,
     size_t fileDataLen)
 {
-    if (!filename_path_valid(pathname)) {
-        return 0;
-    }
-
-    return bacfile_posix_local_read_stream_data(
-        pathname, fileStartPosition, fileData, fileDataLen);
-}
-
-/**
- * @brief Writes stream data to a device-local file without enforcing the
- *  remote BACnet File directory allowlist.
- * @param pathname - name of the file to write to
- * @param fileStartPosition - starting position in the file
- * @param fileData - data buffer to write from
- * @param fileDataLen - size of the data buffer
- * @return number of bytes written, or 0 if not successful
- */
-size_t bacfile_posix_local_write_stream_data(
-    const char *pathname,
-    int32_t fileStartPosition,
-    const uint8_t *fileData,
-    size_t fileDataLen)
-{
-    size_t bytes_written = 0;
     FILE *pFile = NULL;
-    long size = 0;
+    size_t len = 0;
 
-    if (!pathname || (pathname[0] == '\0')) {
+    if (fileStartPosition < 0) {
+        /* invalid file start position */
         return 0;
     }
-    if (fileStartPosition == 0) {
-        /* open the file as a clean slate when starting at 0 */
-        pFile = fopen(pathname, "wb");
-    } else if (fileStartPosition == -1) {
-        /* If 'File Start Position' parameter has the special
-           value -1, then the write operation shall be treated
-           as an append to the current end of file. */
-        pFile = fopen(pathname, "ab+");
-    } else if (fileStartPosition > 0) {
-        /* open for update */
-        pFile = fopen(pathname, "rb+");
+    if (filename_path_valid(pathname)) {
+        pFile = fopen(pathname, "rb");
         if (pFile) {
-            /* limit the gap, which would be filled with zero bytes */
-            size = (fseek(pFile, 0L, SEEK_END) == 0) ? ftell(pFile) : -1L;
-            if ((size < 0) ||
-                ((fileStartPosition > size) &&
-                 ((fileStartPosition - size) >
-                  BACNET_FILE_POSIX_MAX_PAD_BYTES))) {
+            if (fileStartPosition > fsize(pFile)) {
+                /* invalid file start position */
                 fclose(pFile);
                 return 0;
             }
-        }
-    }
-    if (pFile) {
-        if (fileStartPosition != -1) {
             (void)fseek(pFile, fileStartPosition, SEEK_SET);
+            len = fread(fileData, 1, fileDataLen, pFile);
+            fclose(pFile);
+        } else {
+            debug_log_fprintf(
+                DEBUG_LOG_DEBUG, stderr, "Failed to open %s for reading!\n",
+                pathname);
         }
-        bytes_written = fwrite(fileData, 1, fileDataLen, pFile);
-        fclose(pFile);
-    } else {
-        debug_log_fprintf(
-            DEBUG_LOG_DEBUG, stderr, "Failed to open %s for writing!\n",
-            pathname);
     }
 
-    return bytes_written;
+    return len;
 }
 
 /**
@@ -341,12 +245,48 @@ size_t bacfile_posix_write_stream_data(
     const uint8_t *fileData,
     size_t fileDataLen)
 {
-    if (!filename_path_valid(pathname)) {
-        return 0;
+    size_t bytes_written = 0;
+    FILE *pFile = NULL;
+    long size = 0;
+
+    if (filename_path_valid(pathname)) {
+        if (fileStartPosition == 0) {
+            /* open the file as a clean slate when starting at 0 */
+            pFile = fopen(pathname, "wb");
+        } else if (fileStartPosition == -1) {
+            /* If 'File Start Position' parameter has the special
+               value -1, then the write operation shall be treated
+               as an append to the current end of file. */
+            pFile = fopen(pathname, "ab+");
+        } else if (fileStartPosition > 0) {
+            /* open for update */
+            pFile = fopen(pathname, "rb+");
+            if (pFile) {
+                /* limit the gap, which would be filled with zero bytes */
+                size = (fseek(pFile, 0L, SEEK_END) == 0) ? ftell(pFile) : -1L;
+                if ((size < 0) ||
+                    ((fileStartPosition > size) &&
+                     ((fileStartPosition - size) >
+                      BACNET_FILE_POSIX_MAX_PAD_BYTES))) {
+                    fclose(pFile);
+                    return 0;
+                }
+            }
+        }
+        if (pFile) {
+            if (fileStartPosition != -1) {
+                (void)fseek(pFile, fileStartPosition, SEEK_SET);
+            }
+            bytes_written = fwrite(fileData, 1, fileDataLen, pFile);
+            fclose(pFile);
+        } else {
+            debug_log_fprintf(
+                DEBUG_LOG_DEBUG, stderr, "Failed to open %s for writing!\n",
+                pathname);
+        }
     }
 
-    return bacfile_posix_local_write_stream_data(
-        pathname, fileStartPosition, fileData, fileDataLen);
+    return bytes_written;
 }
 
 /**
@@ -761,9 +701,4 @@ void bacfile_posix_init(void)
     bacfile_file_size_callback_set(bacfile_posix_file_size);
     bacfile_record_count_callback_set(bacfile_posix_record_count);
     bacfile_file_size_set_callback_set(bacfile_posix_file_size_set);
-    bacfile_local_file_size_callback_set(bacfile_posix_local_file_size);
-    bacfile_local_read_stream_data_callback_set(
-        bacfile_posix_local_read_stream_data);
-    bacfile_local_write_stream_data_callback_set(
-        bacfile_posix_local_write_stream_data);
 }

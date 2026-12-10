@@ -26,20 +26,10 @@
 #define BACNET_FILE_ALLOWED_DIR_LEN_MAX 256U
 #endif
 
-/* maximum number of denied exact paths */
-#ifndef BACNET_FILE_DENIED_PATHS_MAX
-#define BACNET_FILE_DENIED_PATHS_MAX 8U
-#endif
-
-static char Denied_Paths[BACNET_FILE_DENIED_PATHS_MAX]
-                        [BACNET_FILE_ALLOWED_DIR_LEN_MAX];
-static size_t Denied_Path_Count;
-
 #if BACNET_FILE_PATH_RESTRICTED
 static char Allowed_Dirs[BACNET_FILE_ALLOWED_DIRS_MAX]
                         [BACNET_FILE_ALLOWED_DIR_LEN_MAX];
 static size_t Allowed_Dir_Count;
-#endif
 
 /**
  * @brief Return true if character is a native path separator.
@@ -74,7 +64,6 @@ static bool path_char_equal(char a, char b)
 #endif
 }
 
-#if BACNET_FILE_PATH_RESTRICTED
 /**
  * @brief Validate lexical safety of a relative path (no traversal, absolute
  *  prefixes, drive letters, consecutive separators, dot segments, or control
@@ -82,7 +71,7 @@ static bool path_char_equal(char a, char b)
  * @param pathname Path to validate.
  * @return true if lexically safe, false otherwise.
  */
-bool filename_path_lexical_valid(const char *pathname)
+static bool filename_path_lexical_valid(const char *pathname)
 {
     size_t path_len;
     size_t i;
@@ -159,10 +148,10 @@ bool filename_path_lexical_valid(const char *pathname)
 
 /**
  * @brief Check whether a validated pathname resides inside one of the
- *  configured allowed directories. Fails closed when no allowed directories
- *  are configured.
+ *  configured allowed directories.
  * @param pathname Lexically valid relative pathname.
- * @return true if pathname is inside an allowed directory, false otherwise.
+ * @return true if pathname is inside an allowed directory (or no allowlist
+ *  is configured), false otherwise.
  */
 static bool filename_path_in_allowed_dirs(const char *pathname)
 {
@@ -172,11 +161,7 @@ static bool filename_path_in_allowed_dirs(const char *pathname)
     bool match;
 
     if (Allowed_Dir_Count == 0U) {
-        debug_log_fprintf(
-            DEBUG_LOG_ERROR, stderr,
-            "No allowed directories configured; rejecting path: %s\n",
-            pathname);
-        return false;
+        return true;
     }
     for (i = 0; i < Allowed_Dir_Count; i++) {
         dir_len = strlen(Allowed_Dirs[i]);
@@ -200,50 +185,7 @@ static bool filename_path_in_allowed_dirs(const char *pathname)
 
     return false;
 }
-#else
-bool filename_path_lexical_valid(const char *pathname)
-{
-    return (pathname != NULL) && (pathname[0] != '\0');
-}
 #endif
-
-/**
- * @brief Check whether a pathname matches an explicitly denied path.
- *  Remains active even when BACNET_FILE_PATH_RESTRICTED is 0.
- * @param pathname Pathname to check.
- * @return true if pathname is explicitly denied, false otherwise.
- */
-bool filename_path_denied(const char *pathname)
-{
-    size_t i;
-    size_t j;
-    size_t path_len;
-    bool same;
-
-    if (!pathname) {
-        return false;
-    }
-    path_len = strlen(pathname);
-    for (i = 0; i < Denied_Path_Count; i++) {
-        if (strlen(Denied_Paths[i]) == path_len) {
-            same = true;
-            for (j = 0; j < path_len; j++) {
-                if (!path_char_equal(pathname[j], Denied_Paths[i][j])) {
-                    same = false;
-                    break;
-                }
-            }
-            if (same) {
-                debug_log_fprintf(
-                    DEBUG_LOG_ERROR, stderr, "Path is explicitly denied: %s\n",
-                    pathname);
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
 
 /**
  * @brief Add a relative directory to the allowed directory list for
@@ -305,45 +247,6 @@ bool filename_allowed_dir_add(const char *dir)
     return true;
 #else
     (void)dir;
-    return true;
-#endif
-}
-
-/**
- * @brief Extract the parent directory from a relative file pathname and add
- *  it to the allowed directory list via filename_allowed_dir_add().
- * @param pathname Relative file pathname (e.g. "certs/ca_cert.pem").
- * @return true if parent directory was added (or already present),
- *  false if pathname is invalid, has no parent directory, or list is full.
- */
-bool filename_allowed_parent_dir_add(const char *pathname)
-{
-#if BACNET_FILE_PATH_RESTRICTED
-    char dir[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
-    size_t len;
-    size_t last_sep = 0U;
-    size_t i;
-    bool found_sep = false;
-
-    if (!filename_path_lexical_valid(pathname)) {
-        return false;
-    }
-    len = strlen(pathname);
-    for (i = 0; i < len; i++) {
-        if (is_path_sep(pathname[i])) {
-            last_sep = i;
-            found_sep = true;
-        }
-    }
-    if (!found_sep || (last_sep == 0U) || (last_sep + 1U >= len) ||
-        (last_sep >= sizeof(dir))) {
-        return false;
-    }
-    memcpy(dir, pathname, last_sep);
-    dir[last_sep] = '\0';
-    return filename_allowed_dir_add(dir);
-#else
-    (void)pathname;
     return true;
 #endif
 }
@@ -432,68 +335,6 @@ size_t filename_allowed_dirs_parse(const char *dirs)
     }
 
     return added;
-}
-
-/**
- * @brief Add a file path to the denied path list so BACnet File object
- *  access rejects it (e.g., private keys stored alongside public certificates).
- *  Remains active even when BACNET_FILE_PATH_RESTRICTED is 0.
- * @param pathname Path to deny.
- * @return true if added (or already present), false if invalid or list is full.
- */
-bool filename_denied_path_add(const char *pathname)
-{
-    char normalized[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
-    size_t len;
-    size_t i;
-    size_t j;
-    bool same;
-
-    if (!pathname || (pathname[0] == '\0')) {
-        return false;
-    }
-    len = strlen(pathname);
-    if ((len >= sizeof(normalized)) || is_path_sep(pathname[len - 1])) {
-        return false;
-    }
-    for (i = 0; i < len; i++) {
-        if ((unsigned char)pathname[i] < 0x20U) {
-            return false;
-        }
-        normalized[i] = is_path_sep(pathname[i]) ? '/' : pathname[i];
-    }
-    normalized[len] = '\0';
-    for (i = 0; i < Denied_Path_Count; i++) {
-        if (strlen(Denied_Paths[i]) == len) {
-            same = true;
-            for (j = 0; j < len; j++) {
-                if (!path_char_equal(Denied_Paths[i][j], normalized[j])) {
-                    same = false;
-                    break;
-                }
-            }
-            if (same) {
-                return true;
-            }
-        }
-    }
-    if (Denied_Path_Count >= BACNET_FILE_DENIED_PATHS_MAX) {
-        debug_log_fprintf(
-            DEBUG_LOG_ERROR, stderr, "Denied path list is full (max %u)\n",
-            (unsigned)BACNET_FILE_DENIED_PATHS_MAX);
-        return false;
-    }
-    memcpy(Denied_Paths[Denied_Path_Count], normalized, len + 1U);
-    Denied_Path_Count++;
-    return true;
-}
-
-/**
- * @brief Clear all entries from the denied path list.
- */
-void filename_denied_path_clear(void)
-{
-    Denied_Path_Count = 0U;
 }
 
 /**

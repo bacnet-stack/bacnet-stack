@@ -13,13 +13,6 @@
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
-#if !defined(ZEPHYR_PLATFORM)
-#if defined(_WIN32)
-#include <direct.h>
-#else
-#include <sys/stat.h>
-#endif
-#endif
 #include <zephyr/ztest.h>
 #include <bacnet/bacenum.h>
 #include <bacnet/basic/object/bacfile.h>
@@ -32,7 +25,6 @@
 #include <bacnet/datalink/bsc/bsc-event.h>
 #include <bacnet/bacdef.h>
 #include <bacnet/basic/sys/debug.h>
-#include <bacnet/basic/sys/filename.h>
 #include <bacfile-posix.h>
 
 unsigned char ca_key[] = {
@@ -1329,7 +1321,7 @@ unsigned char server_cert[] = {
 bool init_zephyr_env(void);
 #else
 /* A leading "./" is a dot segment. filename_path_valid() rejects it. */
-#define FILE_PREFIX "certs/"
+#define FILE_PREFIX ""
 #endif
 
 /* Netport constants */
@@ -1690,16 +1682,6 @@ static void netport_object_init(
     const char *filename_cert = FILE_PREFIX "cert.pem";
     const char *filename_key = FILE_PREFIX "key.pem";
 
-#if !defined(ZEPHYR_PLATFORM)
-#if defined(_WIN32)
-    (void)_mkdir("certs");
-#else
-    (void)mkdir("certs", 0755);
-#endif
-    (void)filename_allowed_dir_add("certs");
-    (void)filename_denied_path_add(filename_key);
-#endif
-
     Network_Port_Init();
     Network_Port_Object_Instance_Number_Set(0, instance);
     Network_Port_Type_Set(instance, PORT_TYPE_BSC);
@@ -1722,12 +1704,13 @@ static void netport_object_init(
     Network_Port_Operational_Certificate_File_Set(
         instance, BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE);
 
-    zassert_equal(
-        bacfile_pathname_write(filename_key, key, (uint32_t)key_size),
-        (uint32_t)key_size, NULL);
-    zassert_true(
-        Network_Port_Certificate_Key_File_Path_Set(instance, filename_key),
-        NULL);
+    bacfile_create(BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE);
+    bacfile_pathname_set(
+        BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE, filename_key);
+    bacfile_write(
+        BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE, key, (uint32_t)key_size);
+    Network_Port_Certificate_Key_File_Set(
+        instance, BSC_CERTIFICATE_SIGNING_REQUEST_FILE_INSTANCE);
 
     Network_Port_SC_Local_UUID_Set(instance, (BACNET_UUID *)local_uuid);
 

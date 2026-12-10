@@ -116,10 +116,6 @@ const char *bacfile_pathname(uint32_t instance);
 BACNET_STACK_EXPORT
 bool bacfile_pathname_set(uint32_t instance, const char *pathname);
 BACNET_STACK_EXPORT
-bool bacfile_pathname_locked(uint32_t object_instance);
-BACNET_STACK_EXPORT
-bool bacfile_pathname_locked_set(uint32_t object_instance, bool locked);
-BACNET_STACK_EXPORT
 uint32_t bacfile_pathname_instance(const char *pathname);
 
 BACNET_STACK_EXPORT
@@ -140,24 +136,6 @@ uint32_t bacfile_write_offset(
     int32_t offset,
     const uint8_t *buffer,
     uint32_t buffer_size);
-
-/* device-local file backend helpers for non-BACnet files (e.g. private keys) */
-BACNET_STACK_EXPORT
-BACNET_UNSIGNED_INTEGER bacfile_pathname_file_size(const char *pathname);
-BACNET_STACK_EXPORT
-uint32_t bacfile_pathname_read(
-    const char *pathname, uint8_t *buffer, uint32_t buffer_size);
-BACNET_STACK_EXPORT
-uint32_t bacfile_pathname_write(
-    const char *pathname, const uint8_t *buffer, uint32_t buffer_size);
-BACNET_STACK_EXPORT
-void bacfile_local_file_size_callback_set(size_t (*callback)(const char *));
-BACNET_STACK_EXPORT
-void bacfile_local_read_stream_data_callback_set(
-    size_t (*callback)(const char *, int32_t, uint8_t *, size_t));
-BACNET_STACK_EXPORT
-void bacfile_local_write_stream_data_callback_set(
-    size_t (*callback)(const char *, int32_t, const uint8_t *, size_t));
 
 BACNET_STACK_EXPORT
 void bacfile_write_stream_data_callback_set(

@@ -59,20 +59,6 @@ bool bacfile_posix_read_record_data(
     uint8_t *fileData,
     size_t fileDataLen);
 BACNET_STACK_EXPORT
-size_t bacfile_posix_local_file_size(const char *pathname);
-BACNET_STACK_EXPORT
-size_t bacfile_posix_local_read_stream_data(
-    const char *pathname,
-    int32_t fileStartPosition,
-    uint8_t *fileData,
-    size_t fileDataLen);
-BACNET_STACK_EXPORT
-size_t bacfile_posix_local_write_stream_data(
-    const char *pathname,
-    int32_t fileStartPosition,
-    const uint8_t *fileData,
-    size_t fileDataLen);
-BACNET_STACK_EXPORT
 void bacfile_posix_init(void);
 
 #ifdef __cplusplus

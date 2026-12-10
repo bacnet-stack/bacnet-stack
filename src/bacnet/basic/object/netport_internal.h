@@ -92,9 +92,7 @@ typedef struct BACnetSCAttributes_T {
     BACNET_SC_FAILED_CONNECTION_REQUEST SC_Failed_Connection_Requests
         [BSC_CONF_FAILED_CONNECTION_STATUS_MAX_NUM];
     uint8_t SC_Failed_Connection_Requests_Count;
-    /* Local-only private key path; never exposed as a BACnet File object
-       or Network_Port property (ANSI/ASHRAE 135-2024 AB.7.4.1.3). */
-    char Certificate_Key_File_Path[BACNET_URI_LENGTH];
+    uint32_t Certificate_Key_File;
     BACNET_UUID Local_UUID;
 } BACNET_SC_PARAMS;
 

@@ -22,7 +22,6 @@
 #include <bacnet/apdu.h>
 #include <bacnet/datalink/datalink.h>
 #include <bacnet/basic/object/device.h>
-#include <bacnet/basic/sys/filename.h>
 #include <bacnet/timestamp.h>
 /* me */
 #include <bacnet/basic/object/bacfile.h>
@@ -1814,54 +1813,28 @@ int Network_Port_SC_Failed_Connection_Requests_Encode(
     return apdu_len;
 }
 
-/**
- * @brief Get the local-only operational private key file path for a
- *  BACnet/SC Network Port object.
- * @param object_instance [in] BACnet network port object instance number
- * @return Pointer to the NUL-terminated path string, or NULL if not found.
- */
-const char *Network_Port_Certificate_Key_File_Path(uint32_t object_instance)
+uint32_t Network_Port_Certificate_Key_File(uint32_t object_instance)
 {
+    uint32_t id = 0;
     BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
     if (!params) {
-        return NULL;
+        return 0;
     }
 
-    return params->Certificate_Key_File_Path;
+    id = params->Certificate_Key_File;
+
+    return id;
 }
 
-/**
- * @brief Set the local-only operational private key file path for a
- *  BACnet/SC Network Port object.
- * @param object_instance [in] BACnet network port object instance number
- * @param pathname [in] Path to the private key file, or NULL to clear.
- * @return true if set successfully, false otherwise.
- * @note The function registers pathname on the denied-path list before it
- *  stores the path. If registration fails, the configured key stays unchanged.
- */
-bool Network_Port_Certificate_Key_File_Path_Set(
-    uint32_t object_instance, const char *pathname)
+bool Network_Port_Certificate_Key_File_Set(
+    uint32_t object_instance, uint32_t value)
 {
     BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
-    size_t len;
-
     if (!params) {
         return false;
     }
-    if (!pathname || (pathname[0] == '\0')) {
-        params->Certificate_Key_File_Path[0] = '\0';
-        return true;
-    }
-    len = strlen(pathname);
-    if (len >= sizeof(params->Certificate_Key_File_Path)) {
-        return false;
-    }
-    /* Register the denied path before the function stores it.
-       If registration fails, leave the configured key unchanged. */
-    if (!filename_denied_path_add(pathname)) {
-        return false;
-    }
-    memcpy(params->Certificate_Key_File_Path, pathname, len + 1U);
+
+    params->Certificate_Key_File = value;
 
     return true;
 }

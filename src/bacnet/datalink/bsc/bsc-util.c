@@ -138,51 +138,6 @@ static bool bsc_node_load_cert_bacfile(
 }
 
 /**
- * @brief Load private key via the bacfile backend without exposing it
- *  as a BACnet File object
- * @param pathname - path to the private key file
- * @param pbuf - pointer to the allocated buffer
- * @param psize - pointer to the buffer size
- * @return true if successful, else false
- */
-static bool
-bsc_node_load_key_file(const char *pathname, uint8_t **pbuf, size_t *psize)
-{
-    uint32_t file_length;
-    uint8_t *buf;
-    BACNET_UNSIGNED_INTEGER file_size;
-
-    file_size = bacfile_pathname_file_size(pathname);
-    if (file_size == 0) {
-        debug_log_fprintf(
-            DEBUG_LOG_ERROR, stderr, "BSC: Can't read key file %s\n",
-            pathname ? pathname : "(null)");
-        return false;
-    }
-    *psize = (size_t)file_size + ZERO_BYTE;
-    buf = calloc(1, *psize);
-    if (buf == NULL) {
-        *psize = 0;
-        return false;
-    }
-    file_length =
-        bacfile_pathname_read(pathname, buf, (uint32_t)(*psize - ZERO_BYTE));
-#ifdef CONFIG_MBEDTLS
-    buf[*psize - 1] = 0;
-#endif
-    if (file_length == 0) {
-        debug_log_fprintf(
-            DEBUG_LOG_ERROR, stderr, "BSC: Can't read %s file\n", pathname);
-        free(buf);
-        *psize = 0;
-        return false;
-    }
-    *pbuf = buf;
-
-    return true;
-}
-
-/**
  * @brief Fill BACnet/SC node configuration from network port object
  * @param bsc_conf - pointer to the BACnet/SC node configuration
  * @param event_func - event function
@@ -193,7 +148,6 @@ bool bsc_node_conf_fill_from_netport(
 {
     uint32_t instance;
     uint32_t file_instance;
-    const char *key_path;
 
     instance = Network_Port_Index_To_Instance(0);
     bsc_conf->ca_cert_chain = NULL;
@@ -215,9 +169,10 @@ bool bsc_node_conf_fill_from_netport(
         return false;
     }
 
-    key_path = Network_Port_Certificate_Key_File_Path(instance);
-    if (!bsc_node_load_key_file(
-            key_path, &bsc_conf->key, &bsc_conf->key_size)) {
+    file_instance = Network_Port_Certificate_Key_File(instance);
+    bsc_conf->key_size = bacfile_file_size(file_instance) + 1;
+    if (!bsc_node_load_cert_bacfile(
+            file_instance, &bsc_conf->key, &bsc_conf->key_size)) {
         bsc_node_conf_cleanup(bsc_conf);
         return false;
     }
@@ -323,7 +278,6 @@ void bsc_set_timestamp(BACNET_DATE_TIME *timestamp)
 bool bsc_cert_files_check(uint32_t netport_instance)
 {
     uint32_t file_instance;
-    const char *key_path;
 
     file_instance = Network_Port_Issuer_Certificate_File(netport_instance, 0);
     if (bacfile_file_size(file_instance) == 0) {
@@ -346,12 +300,12 @@ bool bsc_cert_files_check(uint32_t netport_instance)
         return false;
     }
 
-    key_path = Network_Port_Certificate_Key_File_Path(netport_instance);
-    if (bacfile_pathname_file_size(key_path) == 0) {
+    file_instance = Network_Port_Certificate_Key_File(netport_instance);
+    if (bacfile_file_size(file_instance) == 0) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
-            "BSC: Certificate Key file size=0. Path=%s\n",
-            key_path ? key_path : "(null)");
+            "BSC: Certificate Key file %u size=0. Path=%s\n", file_instance,
+            bacfile_pathname(file_instance));
         return false;
     }
 
