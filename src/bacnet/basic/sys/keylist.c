@@ -238,6 +238,8 @@ int Keylist_Data_Set(OS_Keylist list, KEY key, void *data)
         /* key exists, replace data */
         node = list->array[index];
         node->data = data;
+    } else {
+        index = -1;
     }
 
     return index;
