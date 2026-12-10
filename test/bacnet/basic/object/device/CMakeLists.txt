@@ -23,8 +23,6 @@ set(ZTST_DIR "${TST_DIR}/ztest/src")
 add_compile_definitions(
     BACNET_BIG_ENDIAN=0
     CONFIG_ZTEST=1
-    # two Network Port objects, for test_Device_Network_Port_Property_List_Instance
-    BACNET_NETWORK_PORTS_MAX=2
     )
 
 include_directories(

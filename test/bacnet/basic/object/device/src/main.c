@@ -17,7 +17,6 @@
 #endif
 #include <bacnet/basic/object/bacfile.h>
 #include <bacnet/basic/object/loop.h>
-#include <bacnet/basic/object/netport.h>
 #include <bacnet/create_object.h>
 #include <bacnet/basic/service/h_apdu.h>
 #if defined(BACDL_MSTP)
@@ -334,50 +333,6 @@ static void test_Device_Write_Property_Max_Info_Frames_Range(void)
         zassert_equal(wpdata.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
         zassert_equal(dlmstp_max_info_frames(), 5, NULL);
     }
-}
-#endif
-
-#if (BACNET_PROTOCOL_REVISION >= 17)
-/**
- * @brief Test that the property lists of a Network Port object are those
- *  of its own instance, whose network type differs from the first port's.
- */
-#if defined(CONFIG_ZTEST_NEW_API)
-ZTEST(device_tests, test_Device_Network_Port_Property_List_Instance)
-#else
-static void test_Device_Network_Port_Property_List_Instance(void)
-#endif
-{
-    struct special_property_list_t property_list = { 0 };
-    const int32_t *required = NULL;
-    const int32_t *optional = NULL;
-    const int32_t *proprietary = NULL;
-
-    Device_Init(NULL);
-    zassert_true(Network_Port_Object_Instance_Number_Set(0, 1), NULL);
-    zassert_true(Network_Port_Type_Set(1, PORT_TYPE_BIP), NULL);
-    zassert_true(Network_Port_Object_Instance_Number_Set(1, 2), NULL);
-    zassert_true(Network_Port_Type_Set(2, PORT_TYPE_MSTP), NULL);
-
-    Device_Objects_Property_List(OBJECT_NETWORK_PORT, 2, &property_list);
-    Network_Port_Property_List(2, &required, &optional, &proprietary);
-    zassert_equal(property_list.Optional.pList, optional, NULL);
-    zassert_true(
-        property_list_member(property_list.Optional.pList, PROP_MAX_MASTER),
-        NULL);
-    zassert_false(
-        property_list_member(
-            property_list.Optional.pList, PROP_BACNET_IP_UDP_PORT),
-        NULL);
-
-    Device_Objects_Property_List(OBJECT_NETWORK_PORT, 1, &property_list);
-    zassert_true(
-        property_list_member(
-            property_list.Optional.pList, PROP_BACNET_IP_UDP_PORT),
-        NULL);
-    zassert_false(
-        property_list_member(property_list.Optional.pList, PROP_MAX_MASTER),
-        NULL);
 }
 #endif
 
@@ -1935,12 +1890,6 @@ static void test_Device_End_Restore_Create_Failure(void)
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(device_tests, NULL, NULL, NULL, NULL, NULL);
 #else
-#if (BACNET_PROTOCOL_REVISION >= 17)
-#define TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE \
-    ztest_unit_test(test_Device_Network_Port_Property_List_Instance),
-#else
-#define TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-#endif
 #if (BACNET_PROTOCOL_REVISION >= 14)
 #define TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT \
     ztest_unit_test(test_Device_Write_Property_Nesting_Limit),
@@ -1957,9 +1906,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Device_Backup_Failure_Timeout_Internal_Access),
+        TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+            test_Device_Backup_Failure_Timeout_Internal_Access),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
         ztest_unit_test(test_Routed_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Routed_Device_DCC_Remains_Blocked),
@@ -1979,9 +1927,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Routed_Device_Object_Name_Database_Revision),
+        TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+            test_Routed_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Routed_Device_DCC_Remains_Blocked),
         ztest_unit_test(test_Routed_Device_Reinitialize),
         ztest_unit_test(test_Routed_Device_Read_Property_Instance),
@@ -1996,9 +1943,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Device_Backup_Failure_Timeout_Internal_Access),
+        TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+            test_Device_Backup_Failure_Timeout_Internal_Access),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
         ztest_unit_test(test_Device_Create_Object_Limits),
         ztest_unit_test(test_Device_End_Restore_Create_Failure));
@@ -2011,9 +1957,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Max_Info_Frames_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Device_Create_Object_Limits));
+        TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+            test_Device_Create_Object_Limits));
 #else
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),
@@ -2022,9 +1967,8 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Device_Create_Object_Limits));
+        TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+            test_Device_Create_Object_Limits));
 #endif
 
     ztest_run_test_suite(device_tests);

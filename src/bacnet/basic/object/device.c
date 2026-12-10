@@ -1304,6 +1304,7 @@ void Device_Objects_Property_List(
     struct object_functions *pObject = NULL;
     const int32_t *proprietary_property_list = NULL;
 
+    (void)object_instance;
     pPropertyList->Required.pList = NULL;
     pPropertyList->Optional.pList = NULL;
     pPropertyList->Proprietary.pList = NULL;
@@ -1314,19 +1315,6 @@ void Device_Objects_Property_List(
      */
 
     pObject = Device_Object_Functions_Find(object_type);
-#if (BACNET_PROTOCOL_REVISION >= 17)
-    if ((pObject != NULL) &&
-        (pObject->Object_RPM_List == Network_Port_Property_Lists)) {
-        /* the optional properties of a Network Port object depend on
-           its network type, so use the lists of this instance */
-        Network_Port_Property_List(
-            object_instance, &pPropertyList->Required.pList,
-            &pPropertyList->Optional.pList, &pPropertyList->Proprietary.pList);
-        pObject = NULL;
-    }
-#else
-    (void)object_instance;
-#endif
     if ((pObject != NULL) && (pObject->Object_RPM_List != NULL)) {
         pObject->Object_RPM_List(
             &pPropertyList->Required.pList, &pPropertyList->Optional.pList,
