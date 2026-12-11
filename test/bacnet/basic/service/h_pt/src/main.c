@@ -40,12 +40,13 @@ static void make_service_data(
     sd->segmented_message = segmented;
 }
 
-static uint8_t extract_pdu_type(const uint8_t *buffer)
+static uint8_t extract_pdu_type(const uint8_t *buffer, uint16_t buffer_len)
 {
     BACNET_NPDU_DATA npdu_data;
     int apdu_offset;
 
-    apdu_offset = npdu_decode(buffer, NULL, NULL, &npdu_data);
+    apdu_offset =
+        bacnet_npdu_decode(buffer, buffer_len, NULL, NULL, &npdu_data);
     if (apdu_offset > 0) {
         return buffer[apdu_offset] & 0xF0;
     }
@@ -89,9 +90,11 @@ static void testHandlerPT_EmptyRequest(void)
         transmit_buffer, NULL, 0, &src, &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
     zassert_equal(
-        extract_pdu_type(transmit_buffer), (uint8_t)PDU_TYPE_REJECT,
+        extract_pdu_type(transmit_buffer, (uint16_t)len),
+        (uint8_t)PDU_TYPE_REJECT,
         "Expected PDU_TYPE_REJECT (0x%02x), got 0x%02x",
-        (unsigned)PDU_TYPE_REJECT, (unsigned)extract_pdu_type(transmit_buffer));
+        (unsigned)PDU_TYPE_REJECT,
+        (unsigned)extract_pdu_type(transmit_buffer, (uint16_t)len));
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -119,9 +122,10 @@ static void testHandlerPT_SegmentedMessage(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
     zassert_equal(
-        extract_pdu_type(transmit_buffer), (uint8_t)PDU_TYPE_ABORT,
-        "Expected PDU_TYPE_ABORT (0x%02x), got 0x%02x",
-        (unsigned)PDU_TYPE_ABORT, (unsigned)extract_pdu_type(transmit_buffer));
+        extract_pdu_type(transmit_buffer, (uint16_t)len),
+        (uint8_t)PDU_TYPE_ABORT, "Expected PDU_TYPE_ABORT (0x%02x), got 0x%02x",
+        (unsigned)PDU_TYPE_ABORT,
+        (unsigned)extract_pdu_type(transmit_buffer, (uint16_t)len));
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -151,10 +155,11 @@ static void testHandlerPT_ValidRequestSucceeds(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
     zassert_equal(
-        extract_pdu_type(transmit_buffer), (uint8_t)PDU_TYPE_COMPLEX_ACK,
+        extract_pdu_type(transmit_buffer, (uint16_t)len),
+        (uint8_t)PDU_TYPE_COMPLEX_ACK,
         "Expected PDU_TYPE_COMPLEX_ACK (0x%02x), got 0x%02x",
         (unsigned)PDU_TYPE_COMPLEX_ACK,
-        (unsigned)extract_pdu_type(transmit_buffer));
+        (unsigned)extract_pdu_type(transmit_buffer, (uint16_t)len));
 
     handler_confirmed_private_transfer_callback_set(NULL);
 }
@@ -186,9 +191,10 @@ static void testHandlerPT_CallbackError(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
     zassert_equal(
-        extract_pdu_type(transmit_buffer), (uint8_t)PDU_TYPE_ERROR,
-        "Expected PDU_TYPE_ERROR (0x%02x), got 0x%02x",
-        (unsigned)PDU_TYPE_ERROR, (unsigned)extract_pdu_type(transmit_buffer));
+        extract_pdu_type(transmit_buffer, (uint16_t)len),
+        (uint8_t)PDU_TYPE_ERROR, "Expected PDU_TYPE_ERROR (0x%02x), got 0x%02x",
+        (unsigned)PDU_TYPE_ERROR,
+        (unsigned)extract_pdu_type(transmit_buffer, (uint16_t)len));
 
     handler_confirmed_private_transfer_callback_set(NULL);
 }

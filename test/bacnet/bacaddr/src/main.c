@@ -266,12 +266,6 @@ static void test_BACnetAddress_Codec(void)
     zassert_equal(value.net, test_value.net, NULL);
     zassert_equal(value.mac_len, test_value.mac_len, NULL);
     zassert_equal(value.mac_len, 6, NULL);
-    /* test deprecated function */
-    test_len = decode_bacnet_address(apdu, &test_value);
-    zassert_equal(len, test_len, NULL);
-    zassert_equal(value.net, test_value.net, NULL);
-    zassert_equal(value.mac_len, test_value.mac_len, NULL);
-    zassert_equal(value.mac_len, 6, NULL);
     /* negative tests - NULL value */
     test_len = bacnet_address_decode(apdu, sizeof(apdu), NULL);
     zassert_equal(len, test_len, NULL);
@@ -304,15 +298,6 @@ static void test_BACnetAddress_Codec(void)
     zassert_equal(len, test_len, NULL);
     test_len = bacnet_address_context_decode(
         apdu, sizeof(apdu), tag_number, &test_value);
-    zassert_equal(len, test_len, NULL);
-    zassert_equal(test_value.len, value.len, NULL);
-    zassert_equal(test_value.len, 3, NULL);
-    zassert_equal(test_value.adr[0], value.adr[0], NULL);
-    zassert_equal(test_value.adr[1], value.adr[1], NULL);
-    zassert_equal(test_value.adr[2], value.adr[2], NULL);
-    zassert_equal(test_value.mac_len, 0, NULL);
-    /* validate deprecated function */
-    test_len = decode_context_bacnet_address(apdu, tag_number, &test_value);
     zassert_equal(len, test_len, NULL);
     zassert_equal(test_value.len, value.len, NULL);
     zassert_equal(test_value.len, 3, NULL);

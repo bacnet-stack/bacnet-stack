@@ -70,14 +70,6 @@ int bacnet_timestamp_context_decode(
     uint8_t tag_number,
     BACNET_TIMESTAMP *value);
 
-BACNET_STACK_DEPRECATED("Use bacnet_timestamp_decode() instead")
-BACNET_STACK_EXPORT
-int bacapp_decode_timestamp(const uint8_t *apdu, BACNET_TIMESTAMP *value);
-BACNET_STACK_DEPRECATED("Use bacnet_timestamp_context_decode() instead")
-BACNET_STACK_EXPORT
-int bacapp_decode_context_timestamp(
-    const uint8_t *apdu, uint8_t tag_number, BACNET_TIMESTAMP *value);
-
 BACNET_STACK_EXPORT
 bool bacapp_timestamp_init_ascii(
     BACNET_TIMESTAMP *timestamp, const char *ascii);

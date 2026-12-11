@@ -108,7 +108,8 @@ static void testHandlerAWF_EmptyRequest(void)
     pdu_len = handler_atomic_write_file_encode(
         transmit_buffer, NULL, 0, &src, &npdu_data, &service_data);
     zassert_true(pdu_len > 0, "encoding failed: len=%d", pdu_len);
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)pdu_len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_REJECT,
         "Expected PDU_TYPE_REJECT (0x%02x), got 0x%02x",
@@ -150,7 +151,8 @@ static void testHandlerAWF_InvalidStreamStartPosition(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_ERROR,
         "Expected PDU_TYPE_ERROR (0x%02x) for fileStartPosition=-2, got 0x%02x",
@@ -190,7 +192,8 @@ static void testHandlerAWF_ValidStreamWrite(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_COMPLEX_ACK,
         "Expected PDU_TYPE_COMPLEX_ACK (0x%02x) for valid stream write, "
@@ -231,7 +234,8 @@ static void testHandlerAWF_ValidStreamAppend(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_COMPLEX_ACK,
         "Expected PDU_TYPE_COMPLEX_ACK (0x%02x) for stream append "
@@ -274,7 +278,8 @@ static void testHandlerAWF_InvalidRecordStartPosition(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_ERROR,
         "Expected PDU_TYPE_ERROR (0x%02x) for fileStartRecord=-2, got 0x%02x",
@@ -314,7 +319,8 @@ static void testHandlerAWF_ValidRecordWrite(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_COMPLEX_ACK,
         "Expected PDU_TYPE_COMPLEX_ACK (0x%02x) for valid record write, "
@@ -359,7 +365,8 @@ static void testHandlerAWF_ValidRecordAppend(void)
     Bacfile_Record_Count_Result = 0;
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_COMPLEX_ACK,
         "Expected PDU_TYPE_COMPLEX_ACK (0x%02x) for record append "
@@ -397,7 +404,8 @@ static int32_t record_write_ack_start(int32_t start, size_t records)
     Bacfile_Record_Count_Known = false;
     Bacfile_Record_Count_Result = 0;
     zassert_true(len > 0, "encoding failed: len=%d", len);
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_COMPLEX_ACK, NULL);
     len = awf_ack_decode_apdu(
@@ -452,7 +460,8 @@ static uint8_t record_append_pdu_type(bool known, size_t records)
     Bacfile_Record_Count_Known = false;
     Bacfile_Record_Count_Result = 0;
     zassert_true(len > 0, "encoding failed: len=%d", len);
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
 
     return transmit_buffer[apdu_offset];
 }
@@ -503,7 +512,8 @@ static void testHandlerAWF_RecordWriteFailure(void)
         transmit_buffer, service_request, (uint16_t)service_len, &src,
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_ERROR, NULL);
 }
 
@@ -545,7 +555,8 @@ static void testHandlerAWF_StreamRequestOnRecordFile(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_ERROR,
         "Expected PDU_TYPE_ERROR (0x%02x) for stream request on a "
@@ -591,7 +602,8 @@ static void testHandlerAWF_RecordRequestOnStreamFile(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_ERROR,
         "Expected PDU_TYPE_ERROR (0x%02x) for record request on a "

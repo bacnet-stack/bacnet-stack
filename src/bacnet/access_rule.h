@@ -41,9 +41,6 @@ extern "C" {
 
 BACNET_STACK_EXPORT
 int bacapp_encode_access_rule(uint8_t *apdu, const BACNET_ACCESS_RULE *rule);
-BACNET_STACK_DEPRECATED("Use bacnet_access_rule_decode() instead")
-BACNET_STACK_EXPORT
-int bacapp_decode_access_rule(const uint8_t *apdu, BACNET_ACCESS_RULE *rule);
 
 BACNET_STACK_EXPORT
 int bacnet_access_rule_decode(

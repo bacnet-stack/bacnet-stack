@@ -63,9 +63,6 @@ bool OctetString_Value_Present_Value_Set(
 BACNET_STACK_EXPORT
 bool OctetString_Value_Present_Value_Get(
     uint32_t object_instance, BACNET_OCTET_STRING *value);
-BACNET_STACK_DEPRECATED("Use OctetString_Value_Present_Value_Get() instead")
-BACNET_STACK_EXPORT
-BACNET_OCTET_STRING *OctetString_Value_Present_Value(uint32_t object_instance);
 
 BACNET_STACK_EXPORT
 bool OctetString_Value_Present_Value_Buffer_Set(

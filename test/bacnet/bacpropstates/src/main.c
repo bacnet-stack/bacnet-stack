@@ -33,7 +33,7 @@ static void testPropStates(void)
     data.state.booleanValue = true;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(
         test_len, apdu_len, "apdu_len=%d test_len=%d", apdu_len, test_len);
     zassert_equal(data.tag, test_data.tag, NULL);
@@ -44,7 +44,7 @@ static void testPropStates(void)
     data.state.binaryValue = BINARY_ACTIVE;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(data.state.binaryValue, test_data.state.binaryValue, NULL);
@@ -54,7 +54,7 @@ static void testPropStates(void)
     data.state.eventType = EVENT_BUFFER_READY;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(data.state.eventType, test_data.state.eventType, NULL);
@@ -64,7 +64,7 @@ static void testPropStates(void)
     data.state.polarity = POLARITY_REVERSE;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(data.state.polarity, test_data.state.polarity, NULL);
@@ -74,7 +74,7 @@ static void testPropStates(void)
     data.state.programChange = PROGRAM_REQUEST_RESTART;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(
@@ -85,7 +85,7 @@ static void testPropStates(void)
     data.state.programState = PROGRAM_STATE_HALTED;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(data.state.programState, test_data.state.programState, NULL);
@@ -95,7 +95,7 @@ static void testPropStates(void)
     data.state.programError = PROGRAM_ERROR_LOAD_FAILED;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(data.state.programError, test_data.state.programError, NULL);
@@ -105,7 +105,7 @@ static void testPropStates(void)
     data.state.reliability = RELIABILITY_COMMUNICATION_FAILURE;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(data.state.reliability, test_data.state.reliability, NULL);
@@ -115,7 +115,7 @@ static void testPropStates(void)
     data.state.state = EVENT_STATE_FAULT;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(data.state.state, test_data.state.state, NULL);
@@ -125,7 +125,7 @@ static void testPropStates(void)
     data.state.systemStatus = STATUS_OPERATIONAL_READ_ONLY;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(data.state.systemStatus, test_data.state.systemStatus, NULL);
@@ -135,7 +135,7 @@ static void testPropStates(void)
     data.state.units = UNITS_BARS;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(data.state.units, test_data.state.units, NULL);
@@ -145,7 +145,7 @@ static void testPropStates(void)
     data.state.unsignedValue = 0xdeadbeef;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(
@@ -156,7 +156,7 @@ static void testPropStates(void)
     data.state.lifeSafetyMode = LIFE_SAFETY_MODE_ON;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(
@@ -167,7 +167,7 @@ static void testPropStates(void)
     data.state.lifeSafetyState = LIFE_SAFETY_STATE_ABNORMAL;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(
@@ -178,7 +178,7 @@ static void testPropStates(void)
     data.state.restartReason = RESTART_REASON_COLDSTART;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(
@@ -189,7 +189,7 @@ static void testPropStates(void)
     data.state.doorAlarmState = DOOR_ALARM_STATE_ALARM;
     apdu_len = bacapp_encode_property_state(apdu, &data);
     memset(&test_data, 0, sizeof(test_data));
-    test_len = bacapp_decode_property_state(apdu, &test_data);
+    test_len = bacapp_property_state_decode(apdu, apdu_len, &test_data);
     zassert_equal(test_len, apdu_len, NULL);
     zassert_equal(data.tag, test_data.tag, NULL);
     zassert_equal(

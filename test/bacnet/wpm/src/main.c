@@ -119,7 +119,9 @@ static void testWritePropertyMultiple(void)
         zassert_not_equal(len, 0, NULL);
         offset += len;
         /* Opening tag 1 - List of Properties */
-        status = decode_is_opening_tag_number(&apdu[offset++], 1);
+        status = bacnet_is_opening_tag_number(
+            &apdu[offset], apdu_len - offset, 1, NULL);
+        offset++;
         zassert_not_equal(status, false, NULL);
         do {
             /* decode a 'Property Identifier':
@@ -141,7 +143,8 @@ static void testWritePropertyMultiple(void)
                 (unsigned long)wp_data.object_property,
                 (unsigned long)wp_data.priority, (long)wp_data.array_index);
             /* Closing tag 1 - List of Properties */
-            if (decode_is_closing_tag_number(&apdu[offset], 1)) {
+            if (bacnet_is_closing_tag_number(
+                    &apdu[offset], apdu_len - offset, 1, NULL)) {
                 tag_number = 1;
                 offset++;
             } else {

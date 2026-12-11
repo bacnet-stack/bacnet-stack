@@ -155,9 +155,9 @@ static void testBACDCodeTags(void)
 #endif
 {
     uint8_t apdu[MAX_APDU] = { 0 };
-    uint8_t tag_number = 0, test_tag_number = 0;
+    uint8_t tag_number = 0;
     int len = 0, test_len = 0, tag_len = 0;
-    uint32_t value = 0, test_value = 0, tag_len_value_type = 0;
+    uint32_t value = 0, tag_len_value_type = 0;
     unsigned i = 0, j = 0;
     BACNET_TAG tag = { 0 };
     bool status = false;
@@ -166,24 +166,12 @@ static void testBACDCodeTags(void)
         len = encode_opening_tag(&apdu[0], tag_number);
         test_len = get_apdu_len(IS_EXTENDED_TAG_NUMBER(apdu[0]), 0);
         zassert_equal(len, test_len, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-        status = decode_is_opening_tag(&apdu[0]);
-        zassert_true(status, NULL);
-#endif
         status = bacnet_is_opening_tag(apdu, 1);
         zassert_true(status, NULL);
         status = bacnet_is_opening_tag(apdu, 0);
         zassert_false(status, NULL);
         test_len = encode_opening_tag(NULL, tag_number);
         zassert_equal(len, test_len, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-        len = decode_tag_number_and_value(&apdu[0], &test_tag_number, &value);
-        zassert_equal(value, 0, NULL);
-        zassert_equal(len, test_len, NULL);
-        zassert_equal(tag_number, test_tag_number, NULL);
-        status = decode_is_opening_tag_number(apdu, tag_number);
-        zassert_true(status, NULL);
-#endif
         zassert_true(IS_OPENING_TAG(apdu[0]), NULL);
         zassert_false(IS_CLOSING_TAG(apdu[0]), NULL);
         test_len = bacnet_tag_decode(apdu, sizeof(apdu), &tag);
@@ -194,10 +182,6 @@ static void testBACDCodeTags(void)
         len = encode_closing_tag(&apdu[0], tag_number);
         test_len = get_apdu_len(IS_EXTENDED_TAG_NUMBER(apdu[0]), 0);
         zassert_equal(len, test_len, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-        status = decode_is_closing_tag(&apdu[0]);
-        zassert_true(status, NULL);
-#endif
         status = bacnet_is_closing_tag(apdu, 1);
         zassert_true(status, NULL);
         status = bacnet_is_closing_tag(apdu, 0);
@@ -208,14 +192,6 @@ static void testBACDCodeTags(void)
         zassert_true(test_len > 0, NULL);
         zassert_false(tag.opening, NULL);
         zassert_true(tag.closing, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-        len = decode_tag_number_and_value(&apdu[0], &test_tag_number, &value);
-        zassert_equal(len, test_len, NULL);
-        zassert_equal(value, 0, NULL);
-        zassert_equal(tag_number, test_tag_number, NULL);
-        status = decode_is_closing_tag_number(apdu, tag_number);
-        zassert_true(status, NULL);
-#endif
         zassert_false(IS_OPENING_TAG(apdu[0]), NULL);
         zassert_true(IS_CLOSING_TAG(apdu[0]), NULL);
         /* test the len-value-type portion */
@@ -223,14 +199,6 @@ static void testBACDCodeTags(void)
         for (i = 0; i < 32; i++) {
             /* non-context tag = application tag */
             len = encode_tag(&apdu[0], tag_number, false, value);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-            len = decode_tag_number_and_value(
-                &apdu[0], &test_tag_number, &test_value);
-            zassert_equal(tag_number, test_tag_number, NULL);
-            zassert_equal(value, test_value, NULL);
-            test_len = get_apdu_len(IS_EXTENDED_TAG_NUMBER(apdu[0]), value);
-            zassert_equal(len, test_len, NULL);
-#endif
             test_len = bacnet_tag_decode(apdu, sizeof(apdu), &tag);
             zassert_equal(len, test_len, NULL);
             zassert_equal(tag.number, tag_number, NULL);
@@ -243,18 +211,6 @@ static void testBACDCodeTags(void)
             zassert_false(tag.opening, NULL);
             status = bacnet_is_context_specific(apdu, sizeof(apdu));
             zassert_false(status, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-            status = decode_is_context_tag(apdu, tag_number);
-            zassert_false(status, NULL);
-            status =
-                decode_is_context_tag_with_length(apdu, tag_number, &tag_len);
-            zassert_false(status, NULL);
-#endif
-            len = bacnet_tag_number_and_value_decode(
-                apdu, sizeof(apdu), &test_tag_number, &test_value);
-            zassert_equal(len, test_len, NULL);
-            zassert_equal(tag_number, test_tag_number, NULL);
-            zassert_equal(value, test_value, NULL);
             /* context tag */
             len = encode_tag(&apdu[0], tag_number, true, value);
             test_len = bacnet_tag_decode(apdu, sizeof(apdu), &tag);
@@ -269,18 +225,6 @@ static void testBACDCodeTags(void)
             zassert_false(tag.opening, NULL);
             status = bacnet_is_context_specific(apdu, sizeof(apdu));
             zassert_true(status, NULL);
-            len = bacnet_tag_number_and_value_decode(
-                apdu, sizeof(apdu), &test_tag_number, &test_value);
-            zassert_equal(len, test_len, NULL);
-            zassert_equal(tag_number, test_tag_number, NULL);
-            zassert_equal(value, test_value, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-            status = decode_is_context_tag(apdu, tag_number);
-            zassert_true(status, NULL);
-            status =
-                decode_is_context_tag_with_length(apdu, tag_number, &tag_len);
-            zassert_true(status, NULL);
-#endif
             /* next value */
             value = BIT(i);
         }
@@ -508,21 +452,11 @@ static void testBACDCodeEnumerated(void)
     uint32_t decoded_value = 0;
     int i = 0, apdu_len = 0;
     int len = 0, null_len = 0;
-    uint8_t tag_number = 0;
-    uint32_t len_value = 0;
     BACNET_TAG tag = { 0 };
 
     for (i = 0; i < 32; i++) {
         apdu_len = encode_application_enumerated(&apdu[0], value);
         null_len = encode_application_enumerated(NULL, value);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-        len = decode_tag_number_and_value(&apdu[0], &tag_number, &len_value);
-        len += decode_enumerated(&apdu[len], len_value, &decoded_value);
-        zassert_equal(decoded_value, value, NULL);
-        zassert_equal(tag_number, BACNET_APPLICATION_TAG_ENUMERATED, NULL);
-        zassert_equal(len, apdu_len, NULL);
-        zassert_equal(null_len, apdu_len, NULL);
-#endif
         len = bacnet_enumerated_application_decode(
             &apdu[0], apdu_len, &decoded_value);
         zassert_equal(decoded_value, value, NULL);
@@ -580,7 +514,6 @@ static void testBACDCodeReal(void)
     float decoded_value = 0.0F;
     uint8_t apdu[MAX_APDU] = { 0 };
     int len = 0, apdu_len = 0, null_len = 0, tag_len = 0;
-    uint8_t tag_number = 0;
     BACNET_TAG tag = { 0 };
 
 #if defined(BACNET_STACK_DEPRECATED_DISABLE)
@@ -596,17 +529,6 @@ static void testBACDCodeReal(void)
     null_len = encode_application_real(NULL, value);
     zassert_equal(apdu_len, 5, NULL);
     zassert_equal(apdu_len, null_len, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    /* len tells us how many octets were used for encoding the value */
-    uint32_t long_value = 0;
-    len = decode_tag_number_and_value(&apdu[0], &tag_number, &long_value);
-    zassert_equal(tag_number, BACNET_APPLICATION_TAG_REAL, NULL);
-    zassert_false(IS_CONTEXT_SPECIFIC(apdu[0]), NULL);
-    zassert_equal(len, 1, NULL);
-    zassert_equal(long_value, 4, NULL);
-    decode_real(&apdu[len], &decoded_value);
-    zassert_false(islessgreater(decoded_value, value), NULL);
-#endif
     null_len = bacnet_real_application_decode(apdu, apdu_len, NULL);
     zassert_equal(apdu_len, null_len, NULL);
     len = bacnet_real_application_decode(apdu, apdu_len, &decoded_value);
@@ -663,17 +585,6 @@ static void testBACDCodeDouble(void)
     null_len = encode_application_double(NULL, value);
     zassert_equal(apdu_len, 10, NULL);
     zassert_equal(apdu_len, null_len, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    uint8_t tag_number = 0;
-    uint32_t long_value = 0;
-    /* len tells us how many octets were used for encoding the value */
-    len = decode_tag_number_and_value(&apdu[0], &tag_number, &long_value);
-    zassert_equal(tag_number, BACNET_APPLICATION_TAG_DOUBLE, NULL);
-    zassert_false(IS_CONTEXT_SPECIFIC(apdu[0]), NULL);
-    zassert_equal(len, 2, NULL);
-    zassert_equal(long_value, 8, NULL);
-    decode_double(&apdu[len], &decoded_value);
-#endif
     null_len = bacnet_double_application_decode(apdu, apdu_len, NULL);
     zassert_equal(apdu_len, null_len, NULL);
     len = bacnet_double_application_decode(apdu, apdu_len, &decoded_value);
@@ -721,28 +632,9 @@ static void testBACnetDateDecodes(void)
     value.month = 10;
     value.wday = 5;
     value.year = 1945;
-    len = encode_application_date(apdu, &value);
-    test_len = decode_application_date(apdu, &test_value);
-    zassert_equal(len, test_len, NULL);
-    zassert_equal(value.day, test_value.day, NULL);
-    zassert_equal(value.month, test_value.month, NULL);
-    zassert_equal(value.wday, test_value.wday, NULL);
-    zassert_equal(value.year, test_value.year, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    len = encode_bacnet_date(apdu, &value);
-    test_len = decode_date(apdu, &test_value);
-    zassert_equal(len, test_len, "len=%d test_len=%d", len, test_len);
-    zassert_equal(value.day, test_value.day, NULL);
-    zassert_equal(value.month, test_value.month, NULL);
-    zassert_equal(value.wday, test_value.wday, NULL);
-    zassert_equal(value.year, test_value.year, NULL);
-    test_len = decode_date_safe(apdu, len, &test_value);
-    zassert_equal(test_len, len, NULL);
-    test_len = decode_date_safe(apdu, 0, &test_value);
-    zassert_equal(test_len, 0, NULL);
-#endif
     memset(&test_value, 0, sizeof(test_value));
-    test_len = decode_application_date(sample, &test_value);
+    test_len =
+        bacnet_date_application_decode(sample, sizeof(sample), &test_value);
     /* try decoding sample data captured from a bacnet device - all wildcards */
     zassert_equal(5, test_len, NULL);
     zassert_equal(0xff, test_value.day, NULL);
@@ -832,40 +724,6 @@ static void testBACnetDateRangeDecodes(void)
     zassert_equal(2155, test_data.enddate.year, NULL);
 }
 
-static void verifyBACDCodeUnsignedValue(BACNET_UNSIGNED_INTEGER value)
-{
-    /* tag (up to 2 octets) + up to 8 octets of unsigned value data */
-    uint8_t array[16] = { 0 };
-    uint8_t encoded_array[16] = { 0 };
-    BACNET_UNSIGNED_INTEGER decoded_value = 0;
-    int len = 0, null_len = 0;
-    uint8_t apdu[MAX_APDU] = { 0 };
-    uint8_t tag_number = 0;
-    uint32_t len_value = 0;
-
-    len_value = encode_application_unsigned(&array[0], value);
-    len = decode_tag_number_and_value(&array[0], &tag_number, &len_value);
-    len = decode_unsigned(&array[len], len_value, &decoded_value);
-    zassert_equal(
-        decoded_value, value, "value=%lu decoded_value=%lu\n",
-        (unsigned long)value, (unsigned long)decoded_value);
-    encode_application_unsigned(&encoded_array[0], decoded_value);
-    zassert_equal(memcmp(&array[0], &encoded_array[0], sizeof(array)), 0, NULL);
-    /* an unsigned will take up to 4 octects */
-    /* plus a one octet for the tag */
-    len = encode_application_unsigned(&apdu[0], value);
-    null_len = encode_application_unsigned(NULL, value);
-    zassert_equal(len, null_len, NULL);
-    /* apdu_len varies... */
-    len = decode_tag_number_and_value(&apdu[0], &tag_number, NULL);
-    /* tag+length header is 1 octet when the value fits in 4 octets or
-       less, and 2 octets (extended length) when the value needs 5-8
-       octets to encode */
-    zassert_equal(len, (bacnet_unsigned_length(value) <= 4) ? 1 : 2, NULL);
-    zassert_equal(tag_number, BACNET_APPLICATION_TAG_UNSIGNED_INT, NULL);
-    zassert_false(IS_CONTEXT_SPECIFIC(apdu[0]), NULL);
-}
-
 static void test_bacnet_unsigned_value_codec(BACNET_UNSIGNED_INTEGER value)
 {
     uint8_t apdu[MAX_APDU] = { 0 };
@@ -922,10 +780,6 @@ static void testBACDCodeUnsigned(void)
 
     for (i = 0; i < max_bits; i++) {
         value = ((BACNET_UNSIGNED_INTEGER)1 << i);
-        verifyBACDCodeUnsignedValue(value - 1);
-        verifyBACDCodeUnsignedValue(value);
-        verifyBACDCodeUnsignedValue(value + 1);
-
         test_bacnet_unsigned_value_codec(value - 1);
         test_bacnet_unsigned_value_codec(value);
         test_bacnet_unsigned_value_codec(value + 1);
@@ -952,11 +806,6 @@ static void testBACnetUnsigned(void)
         null_len = encode_bacnet_unsigned(NULL, value);
         zassert_equal(apdu_len, null_len, NULL);
         len_value = apdu_len;
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-        test_len = decode_unsigned(&apdu[0], len_value, &test_value);
-        zassert_equal(apdu_len, test_len, NULL);
-        zassert_equal(value, test_value, NULL);
-#endif
         null_len = bacnet_unsigned_decode(apdu, apdu_len, len_value, NULL);
         zassert_equal(
             apdu_len, null_len, "apdu_len=%d null_len=%d value=%u", apdu_len,
@@ -982,26 +831,7 @@ static void testBACDCodeSignedValue(int32_t value)
     len = encode_application_signed(&apdu[0], value);
     null_len = encode_application_signed(NULL, value);
     zassert_equal(null_len, len, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    uint8_t tag_number = 0;
-    uint32_t len_value = 0;
-    len = decode_tag_number_and_value(&apdu[0], &tag_number, &len_value);
-    len = decode_signed(&apdu[len], len_value, &decoded_value);
-    zassert_equal(tag_number, BACNET_APPLICATION_TAG_SIGNED_INT, NULL);
-    zassert_equal(
-        decoded_value, value, "value=%ld decoded_value=%ld\n", (long)value,
-        (long)decoded_value);
-#endif
-    len = encode_application_signed(&apdu[0], value);
-    null_len = encode_application_signed(NULL, value);
-    zassert_equal(null_len, len, NULL);
     zassert_true(len > 0, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    tag_len = decode_tag_number_and_value(&apdu[0], &tag_number, NULL);
-    zassert_equal(tag_number, BACNET_APPLICATION_TAG_SIGNED_INT, NULL);
-    zassert_false(IS_CONTEXT_SPECIFIC(apdu[0]), NULL);
-    zassert_true(tag_len > 0, NULL);
-#endif
     tag_len = bacnet_tag_decode(apdu, len, &tag);
     zassert_true(tag_len > 0, NULL);
     zassert_equal(tag.number, BACNET_APPLICATION_TAG_SIGNED_INT, NULL);
@@ -1081,11 +911,6 @@ static void testBACnetSigned(void)
         len = encode_bacnet_signed(&apdu[0], value);
         null_len = encode_bacnet_signed(NULL, value);
         zassert_equal(len, null_len, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-        test_len = decode_signed(&apdu[0], len, &test_value);
-        zassert_equal(len, test_len, NULL);
-        zassert_equal(value, test_value, NULL);
-#endif
         test_len = bacnet_signed_decode(apdu, len, len, &test_value);
         zassert_equal(len, test_len, NULL);
         zassert_equal(value, test_value, NULL);
@@ -1096,12 +921,7 @@ static void testBACnetSigned(void)
     for (i = 0; i < 32; i++) {
         len = encode_bacnet_signed(&apdu[0], value);
         null_len = encode_bacnet_signed(NULL, value);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-        test_len = decode_signed(&apdu[0], len, &test_value);
         zassert_equal(len, null_len, NULL);
-        zassert_equal(len, test_len, NULL);
-        zassert_equal(value, test_value, NULL);
-#endif
         test_len = bacnet_signed_decode(apdu, len, len, &test_value);
         zassert_equal(len, test_len, NULL);
         zassert_equal(value, test_value, NULL);
@@ -1122,25 +942,13 @@ static void testBACDCodeOctetString(void)
     uint8_t test_apdu[MAX_APDU] = { "" };
     int i; /* for loop counter */
     int apdu_len = 0, len = 0, null_len = 0, test_len = 0;
-    uint8_t tag_number = 0;
-    uint32_t len_value = 0;
     bool status = false;
-    int diff = 0; /* for memcmp */
 
     status = octetstring_init(&value, NULL, 0);
     zassert_true(status, NULL);
     apdu_len = encode_application_octet_string(&apdu[0], &value);
     null_len = encode_application_octet_string(NULL, &value);
     zassert_equal(apdu_len, null_len, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    len = decode_tag_number_and_value(&apdu[0], &tag_number, &len_value);
-    zassert_equal(tag_number, BACNET_APPLICATION_TAG_OCTET_STRING, NULL);
-    len += decode_octet_string(&apdu[len], len_value, &test_value);
-    zassert_equal(apdu_len, len, NULL);
-    diff = memcmp(
-        octetstring_value(&value), &test_apdu[0], octetstring_length(&value));
-    zassert_equal(diff, 0, NULL);
-#endif
     for (i = 0; i < (MAX_APDU - 6); i++) {
         test_apdu[i] = '0' + (i % 10);
         status = octetstring_init(&value, test_apdu, i);
@@ -1148,16 +956,6 @@ static void testBACDCodeOctetString(void)
         apdu_len = encode_application_octet_string(apdu, &value);
         null_len = encode_application_octet_string(NULL, &value);
         zassert_equal(apdu_len, null_len, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-        len = decode_tag_number_and_value(&apdu[0], &tag_number, &len_value);
-        zassert_equal(tag_number, BACNET_APPLICATION_TAG_OCTET_STRING, NULL);
-        len += decode_octet_string(&apdu[len], len_value, &test_value);
-        zassert_equal(apdu_len, len, "test octet string=#%d\n", i);
-        diff = memcmp(
-            octetstring_value(&value), &test_apdu[0],
-            octetstring_length(&value));
-        zassert_equal(diff, 0, "test octet string=#%d\n", i);
-#endif
         test_len =
             bacnet_octet_string_application_decode(apdu, apdu_len, &test_value);
         zassert_equal(
@@ -1227,8 +1025,6 @@ static void testBACDCodeCharacterString(void)
     char test_name[MAX_APDU] = { "" };
     int i; /* for loop counter */
     int apdu_len = 0, len = 0, null_len = 0, tag_len, test_len;
-    uint8_t tag_number = 0;
-    uint32_t len_value = 0;
     int diff = 0; /* for comparison */
     bool status = false;
     BACNET_TAG tag = { 0 };
@@ -1238,20 +1034,6 @@ static void testBACDCodeCharacterString(void)
     apdu_len = encode_application_character_string(&apdu[0], &value);
     null_len = encode_application_character_string(NULL, &value);
     zassert_equal(apdu_len, null_len, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    len = decode_tag_number_and_value(&apdu[0], &tag_number, &len_value);
-    zassert_equal(tag_number, BACNET_APPLICATION_TAG_CHARACTER_STRING, NULL);
-    len += decode_character_string(&apdu[len], len_value, &test_value);
-    zassert_equal(apdu_len, len, NULL);
-    diff = memcmp(
-        characterstring_value(&value), &test_name[0],
-        characterstring_length(&value));
-    zassert_equal(diff, 0, NULL);
-    len = encode_bacnet_character_string_safe(
-        &apdu[0], sizeof(apdu), CHARACTER_UTF8, &test_name[0],
-        characterstring_length(&value) + 1);
-    zassert_equal(apdu_len, len, "len=%d apdu_len=%d", len, apdu_len);
-#endif
     for (i = 0; i < MAX_CHARACTER_STRING_BYTES - 1; i++) {
         test_name[i] = 'S';
         test_name[i + 1] = '\0';
@@ -1360,11 +1142,6 @@ static void testBACDCodeObject(void)
     apdu_len = encode_bacnet_object_id(&encoded_apdu[0], type, instance);
     null_len = encode_bacnet_object_id(NULL, type, instance);
     zassert_equal(apdu_len, null_len, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    decode_object_id(&encoded_apdu[0], &decoded_type, &decoded_instance);
-    zassert_equal(decoded_type, type, NULL);
-    zassert_equal(decoded_instance, instance, NULL);
-#endif
     encode_bacnet_object_id(&object_apdu[0], type, instance);
     zassert_equal(
         memcmp(&object_apdu[0], &encoded_apdu[0], sizeof(object_apdu)), 0,
@@ -1514,12 +1291,6 @@ static void testBACDCodeBitString(void)
             apdu, null_len, tag_number, &test_value);
         zassert_equal(bitstring_bits_used(&test_value), (bit + 1), NULL);
         zassert_true(bitstring_bit(&test_value, bit), NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-        len = decode_context_bitstring(&apdu[0], tag_number, &test_value);
-        zassert_equal(len, null_len, NULL);
-        zassert_equal(bitstring_bits_used(&test_value), (bit + 1), NULL);
-        zassert_true(bitstring_bit(&test_value, bit), NULL);
-#endif
     }
     /* test encode/decode -- false */
     bitstring_init(&value);
@@ -1569,13 +1340,6 @@ test_unsigned_context_codec(BACNET_UNSIGNED_INTEGER value, uint8_t context_tag)
     len = encode_context_unsigned(apdu, context_tag, value);
     zassert_equal(null_len, len, NULL);
     zassert_true(len > 0, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    test_len = decode_context_unsigned(apdu, context_tag, &decoded_value);
-    zassert_equal(test_len, len, NULL);
-    zassert_equal(value, decoded_value, NULL);
-    match_len = decode_context_unsigned(apdu, context_tag - 1, &decoded_value);
-    zassert_equal(match_len, BACNET_STATUS_ERROR, NULL);
-#endif
     null_len =
         bacnet_unsigned_context_decode(apdu, sizeof(apdu), context_tag, NULL);
     test_len = bacnet_unsigned_context_decode(
@@ -1623,13 +1387,6 @@ static void test_signed_context_codec(int32_t value, uint8_t context_tag)
     len = encode_context_signed(apdu, context_tag, value);
     zassert_equal(null_len, len, NULL);
     zassert_true(len > 0, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    test_len = decode_context_signed(apdu, context_tag, &decoded_value);
-    zassert_equal(test_len, len, NULL);
-    zassert_equal(value, decoded_value, NULL);
-    match_len = decode_context_signed(apdu, context_tag - 1, &decoded_value);
-    zassert_equal(match_len, BACNET_STATUS_ERROR, NULL);
-#endif
     null_len =
         bacnet_signed_context_decode(apdu, sizeof(apdu), context_tag, NULL);
     test_len = bacnet_signed_context_decode(
@@ -1681,14 +1438,6 @@ static void test_enumerated_context_codec(uint32_t value, uint8_t context_tag)
     len = encode_context_enumerated(apdu, context_tag, value);
     zassert_equal(null_len, len, NULL);
     zassert_true(len > 0, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    test_len = decode_context_enumerated(apdu, context_tag, &decoded_value);
-    zassert_equal(test_len, len, NULL);
-    zassert_equal(value, decoded_value, NULL);
-    match_len =
-        decode_context_enumerated(apdu, context_tag - 1, &decoded_value);
-    zassert_equal(match_len, BACNET_STATUS_ERROR, NULL);
-#endif
     null_len =
         bacnet_enumerated_context_decode(apdu, sizeof(apdu), context_tag, NULL);
     test_len = bacnet_enumerated_context_decode(
@@ -1775,11 +1524,6 @@ static void testFloatContextDecodes(void)
     zassert_false(islessgreater(in, out), NULL);
     zassert_equal(outLen2, 0, NULL);
 
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    outLen = decode_context_real(apdu, 10, &out);
-    zassert_equal(inLen, outLen, NULL);
-#endif
-
     inLen = encode_context_real(apdu, large_context_tag, in);
     outLen = bacnet_real_context_decode(apdu, inLen, large_context_tag, &out);
     outLen2 =
@@ -1836,11 +1580,6 @@ static void testDoubleContextDecodes(void)
     zassert_equal(inLen, outLen, NULL);
     zassert_false(islessgreater(in, out), NULL);
     zassert_equal(outLen2, 0, NULL);
-
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    outLen = decode_context_double(apdu, 10, &out);
-    zassert_equal(inLen, outLen, NULL);
-#endif
 
     inLen = encode_context_double(apdu, large_context_tag, in);
     outLen = bacnet_double_context_decode(apdu, inLen, large_context_tag, &out);
@@ -1905,10 +1644,6 @@ static void testObjectIDContextDecodes(void)
     zassert_equal(outLen2, 0, NULL);
     status = bacnet_object_id_same(in_type, in_id, out_type, out_id);
     zassert_true(status, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    outLen = decode_context_object_id(apdu, 10, &out_type, &out_id);
-    zassert_equal(inLen, outLen, NULL);
-#endif
     inLen = encode_context_object_id(apdu, large_context_tag, in_type, in_id);
     outLen = bacnet_object_id_context_decode(
         apdu, inLen, large_context_tag, &out_type, &out_id);
@@ -1944,21 +1679,22 @@ static void testCharacterStringContextDecodes(void)
     characterstring_init_ansi(&in, "This is a test");
 
     inLen = encode_context_character_string(apdu, 10, &in);
-    outLen = decode_context_character_string(apdu, 10, &out);
-    outLen2 = decode_context_character_string(apdu, 9, &out);
+    outLen = bacnet_character_string_context_decode(apdu, inLen, 10, &out);
+    outLen2 = bacnet_character_string_context_decode(apdu, inLen, 9, &out);
 
-    zassert_equal(outLen2, BACNET_STATUS_ERROR, NULL);
+    zassert_equal(outLen2, 0, NULL);
     zassert_equal(inLen, outLen, NULL);
     zassert_equal(in.length, out.length, NULL);
     zassert_equal(in.encoding, out.encoding, NULL);
     zassert_equal(strcmp(in.value, out.value), 0, NULL);
 
     inLen = encode_context_character_string(apdu, large_context_tag, &in);
-    outLen = decode_context_character_string(apdu, large_context_tag, &out);
-    outLen2 =
-        decode_context_character_string(apdu, large_context_tag - 1, &out);
+    outLen = bacnet_character_string_context_decode(
+        apdu, inLen, large_context_tag, &out);
+    outLen2 = bacnet_character_string_context_decode(
+        apdu, inLen, large_context_tag - 1, &out);
 
-    zassert_equal(outLen2, BACNET_STATUS_ERROR, NULL);
+    zassert_equal(outLen2, 0, NULL);
     zassert_equal(inLen, outLen, NULL);
     zassert_equal(in.length, out.length, NULL);
     zassert_equal(in.encoding, out.encoding, NULL);
@@ -2040,10 +1776,6 @@ static void testOctetStringContextDecodes(void)
     inLen = encode_context_octet_string(apdu, 10, &in);
     outLen = bacnet_octet_string_context_decode(apdu, inLen, 10, &out);
     outLen2 = bacnet_octet_string_context_decode(apdu, inLen, 9, &out);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    outLen = decode_context_octet_string(apdu, 10, &out);
-    zassert_equal(inLen, outLen, NULL);
-#endif
     zassert_equal(outLen2, 0, NULL);
     zassert_equal(inLen, outLen, "inLen=%d outLen=%d", inLen, outLen);
     zassert_equal(in.length, out.length, NULL);
@@ -2094,22 +1826,11 @@ static void testTimeDecodes(void)
     zassert_equal(in.hundredths, out.hundredths, NULL);
     zassert_equal(in.min, out.min, NULL);
     zassert_equal(in.sec, out.sec, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    outLen = decode_application_time(apdu, &out);
-    zassert_equal(inLen, outLen, NULL);
-#endif
     while (inLen) {
         inLen--;
         outLen2 = bacnet_time_application_decode(apdu, inLen, &out);
         zassert_true(outLen2 <= 0, NULL);
     }
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    inLen = encode_bacnet_time(apdu, &in);
-    outLen = decode_bacnet_time(apdu, &out);
-    zassert_equal(inLen, outLen, NULL);
-    outLen = decode_bacnet_time_safe(apdu, inLen, &out);
-    zassert_equal(inLen, outLen, NULL);
-#endif
 
     inLen = encode_context_time(apdu, 10, &in);
     outLen = bacnet_time_context_decode(apdu, inLen, 10, &out);
@@ -2120,10 +1841,6 @@ static void testTimeDecodes(void)
     zassert_equal(in.hundredths, out.hundredths, NULL);
     zassert_equal(in.min, out.min, NULL);
     zassert_equal(in.sec, out.sec, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    outLen = decode_context_bacnet_time(apdu, 10, &out);
-    zassert_equal(inLen, outLen, NULL);
-#endif
     inLen = encode_context_time(apdu, large_context_tag, &in);
     outLen = bacnet_time_context_decode(apdu, inLen, large_context_tag, &out);
     outLen2 =
@@ -2173,10 +1890,6 @@ static void testDateContextDecodes(void)
     zassert_equal(in.month, out.month, NULL);
     zassert_equal(in.wday, out.wday, NULL);
     zassert_equal(in.year, out.year, NULL);
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-    outLen = decode_context_date(apdu, 10, &out);
-    zassert_equal(inLen, outLen, NULL);
-#endif
 
     /* Test large tags */
     inLen = encode_context_date(apdu, large_context_tag, &in);
@@ -2324,8 +2037,6 @@ static void test_bacnet_array_encode(void)
     BACNET_UNSIGNED_INTEGER array_count = 1;
     uint8_t apdu[480] = { 0 };
     int apdu_len, len;
-    uint8_t tag_number = 0;
-    uint32_t len_value = 0;
     BACNET_UNSIGNED_INTEGER decoded_value = 0;
     BACNET_TAG tag = { 0 };
 
@@ -2351,9 +2062,9 @@ static void test_bacnet_array_encode(void)
         object_instance, apdu_index, bacnet_apdu_property_element_encode,
         array_count, apdu, sizeof(apdu));
     zassert_true(apdu_len > 0, NULL);
-    len = decode_tag_number_and_value(apdu, &tag_number, &len_value);
+    len = bacnet_tag_decode(apdu, apdu_len, &tag);
     zassert_true(len > 0, NULL);
-    zassert_equal(tag_number, BACNET_APPLICATION_TAG_OBJECT_ID, NULL);
+    zassert_equal(tag.number, BACNET_APPLICATION_TAG_OBJECT_ID, NULL);
     /* element 1 - APDU too small */
     apdu_len = bacnet_array_encode(
         object_instance, apdu_index, bacnet_apdu_property_element_encode,

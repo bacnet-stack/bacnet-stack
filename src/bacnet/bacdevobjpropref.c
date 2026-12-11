@@ -311,59 +311,6 @@ bool bacnet_device_object_property_reference_copy(
     return status;
 }
 
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-/**
- * Decode a property reference of a device object.
- *
- * BACnetDeviceObjectPropertyReference ::= SEQUENCE {
- *  object-identifier       [0] BACnetObjectIdentifier,
- *  property-identifier     [1] BACnetPropertyIdentifier,
- *  property-array-index    [2] Unsigned OPTIONAL,
- *      -- used only with array datatype
- *      -- if omitted with an array then
- *      -- the entire array is referenced
- *  device-identifier       [3] BACnetObjectIdentifier OPTIONAL
- * }
- *
- * @param apdu  Pointer to the buffer containing the data to decode.
- * @param value  Pointer to the object property reference,
- *               used to decode the data into.
- *
- * @return Bytes decoded or BACNET_STATUS_ERROR on failure.
- * @deprecated Use bacnet_device_object_property_reference_decode() instead
- */
-int bacapp_decode_device_obj_property_ref(
-    const uint8_t *apdu, BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *value)
-{
-    return bacnet_device_object_property_reference_decode(
-        apdu, MAX_APDU, value);
-}
-#endif
-
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-/**
- * Decode the opening tag and the property reference of
- * an device object and check for the closing tag as well.
- *
- * @param apdu  Pointer to the buffer containing the data to decode.
- * @param tag_number  Tag number
- * @param value  Pointer to the object property reference,
- *               used to decode the data into.
- *
- * @return Bytes decoded or BACNET_STATUS_ERROR on failure.
- * @deprecated Use bacnet_device_object_property_reference_context_decode()
- * instead
- */
-int bacapp_decode_context_device_obj_property_ref(
-    const uint8_t *apdu,
-    uint8_t tag_number,
-    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *value)
-{
-    return bacnet_device_object_property_reference_context_decode(
-        apdu, MAX_APDU, tag_number, value);
-}
-#endif
-
 /**
  * Encode the opening tag and the device object reference
  * and finally for the closing tag as well.

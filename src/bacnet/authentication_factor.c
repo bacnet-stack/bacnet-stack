@@ -131,21 +131,6 @@ int bacnet_authentication_factor_decode(
     return apdu_len;
 }
 
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-/**
- * @brief Decode the BACnetAuthenticationFactor complex data
- * @param apdu  Pointer to the buffer for decoding.
- * @param af  Pointer to the property decoded data to be stored
- * @return Bytes decoded or BACNET_STATUS_REJECT on error.
- * @deprecated Use bacnet_authentication_factor_decode() instead
- */
-int bacapp_decode_authentication_factor(
-    const uint8_t *apdu, BACNET_AUTHENTICATION_FACTOR *af)
-{
-    return bacnet_authentication_factor_decode(apdu, MAX_APDU, af);
-}
-#endif
-
 /**
  * @brief Decode the context tagged BACnetAuthenticationFactor complex data
  * @param apdu  Pointer to the buffer for decoding.
@@ -187,24 +172,6 @@ int bacnet_authentication_factor_context_decode(
 
     return apdu_len;
 }
-
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-/**
- * @brief Decode the context tagged BACnetAuthenticationFactor complex data
- * @param apdu  Pointer to the buffer for decoding.
- * @param tag  context tag number wrapping the complex data
- * @param af  Pointer to the property decoded data to be stored
- * @return Number of bytes decoded,
- *  0 if opening tag doesn't match (use to detect OPTIONAL),
- *  or BACNET_STATUS_ERROR on error.
- * @deprecated Use bacnet_authentication_factor_context_decode() instead
- */
-int bacapp_decode_context_authentication_factor(
-    const uint8_t *apdu, uint8_t tag, BACNET_AUTHENTICATION_FACTOR *af)
-{
-    return bacnet_authentication_factor_context_decode(apdu, MAX_APDU, tag, af);
-}
-#endif
 
 /**
  * @brief Compare two BACnetAuthenticationFactor values for equality

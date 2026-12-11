@@ -323,13 +323,6 @@ int bacapp_data_decode(
     uint8_t tag_data_type,
     uint32_t len_value_type,
     BACNET_APPLICATION_DATA_VALUE *value);
-BACNET_STACK_DEPRECATED("Use bacapp_data_decode() instead")
-BACNET_STACK_EXPORT
-int bacapp_decode_data(
-    const uint8_t *apdu,
-    uint8_t tag_data_type,
-    uint32_t len_value_type,
-    BACNET_APPLICATION_DATA_VALUE *value);
 
 BACNET_STACK_EXPORT
 int bacapp_decode_application_data(
@@ -354,30 +347,11 @@ int bacapp_decode_context_data(
     BACNET_APPLICATION_DATA_VALUE *value,
     BACNET_PROPERTY_ID property);
 
-BACNET_STACK_DEPRECATED("Use bacapp_encode_known_property() instead")
-BACNET_STACK_EXPORT
-int bacapp_encode_context_data(
-    uint8_t *apdu,
-    BACNET_APPLICATION_DATA_VALUE *value,
-    BACNET_PROPERTY_ID property);
-
 BACNET_STACK_EXPORT
 int bacapp_encode_context_data_value(
     uint8_t *apdu,
     uint8_t context_tag_number,
     const BACNET_APPLICATION_DATA_VALUE *value);
-
-BACNET_STACK_DEPRECATED("Use bacapp_known_property_tag() instead")
-BACNET_STACK_EXPORT
-BACNET_APPLICATION_TAG
-bacapp_context_tag_type(BACNET_PROPERTY_ID property, uint8_t tag_number);
-BACNET_STACK_DEPRECATED("Use bacapp_encode_known_property() instead")
-BACNET_STACK_EXPORT
-int bacapp_decode_generic_property(
-    const uint8_t *apdu,
-    int max_apdu_len,
-    BACNET_APPLICATION_DATA_VALUE *value,
-    BACNET_PROPERTY_ID prop);
 
 BACNET_STACK_EXPORT
 int bacapp_decode_application_tag_value(
@@ -409,26 +383,6 @@ BACNET_STACK_EXPORT
 bool bacapp_copy(
     BACNET_APPLICATION_DATA_VALUE *dest_value,
     BACNET_APPLICATION_DATA_VALUE *src_value);
-
-BACNET_STACK_DEPRECATED("Use bacnet_enclosed_data_length() instead")
-BACNET_STACK_EXPORT
-int bacapp_data_len(
-    const uint8_t *apdu, unsigned max_apdu_len, BACNET_PROPERTY_ID property);
-
-BACNET_STACK_DEPRECATED("Use bacnet_application_data_length() instead")
-BACNET_STACK_EXPORT
-int bacapp_decode_data_len(
-    const uint8_t *apdu, uint8_t tag_data_type, uint32_t len_value_type);
-
-BACNET_STACK_DEPRECATED("Use bacnet_enclosed_data_length() instead")
-BACNET_STACK_EXPORT
-int bacapp_decode_application_data_len(
-    const uint8_t *apdu, unsigned max_apdu_len);
-
-BACNET_STACK_DEPRECATED("Use bacnet_enclosed_data_length() instead")
-BACNET_STACK_EXPORT
-int bacapp_decode_context_data_len(
-    const uint8_t *apdu, unsigned max_apdu_len, BACNET_PROPERTY_ID property);
 
 BACNET_STACK_EXPORT
 int bacapp_snprintf(char *buffer, size_t count, const char *format, ...);

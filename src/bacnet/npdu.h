@@ -98,14 +98,6 @@ void npdu_encode_npdu_network(
 BACNET_STACK_EXPORT
 void npdu_copy_data(BACNET_NPDU_DATA *dest, const BACNET_NPDU_DATA *src);
 
-BACNET_STACK_DEPRECATED("Use bacnet_npdu_decode() instead")
-BACNET_STACK_EXPORT
-int npdu_decode(
-    const uint8_t *npdu,
-    BACNET_ADDRESS *dest,
-    BACNET_ADDRESS *src,
-    BACNET_NPDU_DATA *npdu_data);
-
 BACNET_STACK_EXPORT
 int bacnet_npdu_decode(
     const uint8_t *npdu,

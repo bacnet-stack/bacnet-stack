@@ -48,12 +48,13 @@ static void make_service_data(
 /**
  * Helper to extract the PDU type from the transmit buffer
  */
-static uint8_t extract_pdu_type(const uint8_t *buffer)
+static uint8_t extract_pdu_type(const uint8_t *buffer, uint16_t buffer_len)
 {
     BACNET_NPDU_DATA npdu_data;
     int apdu_offset;
 
-    apdu_offset = npdu_decode(buffer, NULL, NULL, &npdu_data);
+    apdu_offset =
+        bacnet_npdu_decode(buffer, buffer_len, NULL, NULL, &npdu_data);
     if (apdu_offset > 0) {
         /* APDU control byte: high nibble is PDU type, low nibble has flags */
         return buffer[apdu_offset] & 0xF0;
@@ -181,7 +182,8 @@ static void testHandlerRR_EmptyRequest(void)
     handler_read_range(NULL, 0, &src, &service_data);
 
     /* Verify REJECT response */
-    pdu_type = extract_pdu_type(Handler_Transmit_Buffer);
+    pdu_type = extract_pdu_type(
+        Handler_Transmit_Buffer, sizeof(Handler_Transmit_Buffer));
     zassert_equal(
         pdu_type, (uint8_t)PDU_TYPE_REJECT,
         "Expected PDU_TYPE_REJECT (0x%02x) for empty request, got 0x%02x",
@@ -211,7 +213,8 @@ static void testHandlerRR_SegmentedMessage(void)
         service_request, sizeof(service_request), &src, &service_data);
 
     /* Verify ABORT response */
-    pdu_type = extract_pdu_type(Handler_Transmit_Buffer);
+    pdu_type = extract_pdu_type(
+        Handler_Transmit_Buffer, sizeof(Handler_Transmit_Buffer));
     zassert_equal(
         pdu_type, (uint8_t)PDU_TYPE_ABORT,
         "Expected PDU_TYPE_ABORT (0x%02x) for segmented message, got 0x%02x",
@@ -243,7 +246,8 @@ static void testHandlerRR_BadEncoding(void)
     handler_read_range(service_request, 1, &src, &service_data);
 
     /* Verify ABORT response for bad encoding */
-    pdu_type = extract_pdu_type(Handler_Transmit_Buffer);
+    pdu_type = extract_pdu_type(
+        Handler_Transmit_Buffer, sizeof(Handler_Transmit_Buffer));
     zassert_equal(
         pdu_type, (uint8_t)PDU_TYPE_ABORT,
         "Expected PDU_TYPE_ABORT (0x%02x) for bad encoding, got 0x%02x",
@@ -283,7 +287,8 @@ static void testHandlerRR_NoHandlerForObjectType(void)
         service_request, (uint16_t)service_len, &src, &service_data);
 
     /* Verify ERROR response */
-    pdu_type = extract_pdu_type(Handler_Transmit_Buffer);
+    pdu_type = extract_pdu_type(
+        Handler_Transmit_Buffer, sizeof(Handler_Transmit_Buffer));
     zassert_equal(
         pdu_type, (uint8_t)PDU_TYPE_ERROR,
         "Expected PDU_TYPE_ERROR (0x%02x) for unsupported object type, got "
@@ -324,7 +329,8 @@ static void testHandlerRR_ValidRequestWithHandler(void)
         service_request, (uint16_t)service_len, &src, &service_data);
 
     /* Verify COMPLEX_ACK response */
-    pdu_type = extract_pdu_type(Handler_Transmit_Buffer);
+    pdu_type = extract_pdu_type(
+        Handler_Transmit_Buffer, sizeof(Handler_Transmit_Buffer));
     zassert_equal(
         pdu_type, (uint8_t)PDU_TYPE_COMPLEX_ACK,
         "Expected PDU_TYPE_COMPLEX_ACK (0x%02x) for valid request, got 0x%02x",
@@ -373,7 +379,8 @@ static void testHandlerRR_RangeByPosition(void)
         service_request, (uint16_t)service_len, &src, &service_data);
 
     /* Verify COMPLEX_ACK response */
-    pdu_type = extract_pdu_type(Handler_Transmit_Buffer);
+    pdu_type = extract_pdu_type(
+        Handler_Transmit_Buffer, sizeof(Handler_Transmit_Buffer));
     zassert_equal(
         pdu_type, (uint8_t)PDU_TYPE_COMPLEX_ACK,
         "Expected PDU_TYPE_COMPLEX_ACK (0x%02x) for range by position, got "
@@ -412,7 +419,8 @@ static void testHandlerRR_MissingRangeParameter(void)
         service_request, (uint16_t)service_len, &src, &service_data);
 
     /* Verify REJECT response for missing range parameter */
-    pdu_type = extract_pdu_type(Handler_Transmit_Buffer);
+    pdu_type = extract_pdu_type(
+        Handler_Transmit_Buffer, sizeof(Handler_Transmit_Buffer));
     zassert_equal(
         pdu_type, (uint8_t)PDU_TYPE_REJECT,
         "Expected PDU_TYPE_REJECT (0x%02x) for missing range parameter, got "

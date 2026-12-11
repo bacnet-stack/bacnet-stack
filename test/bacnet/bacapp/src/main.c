@@ -109,114 +109,6 @@ static void test_bacapp_decode_application_data(void)
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
-ZTEST(bacapp_tests, test_bacapp_decode_data_len)
-#else
-static void test_bacapp_decode_data_len(void)
-#endif
-{
-    uint8_t apdu[3] = { 0 };
-    uint32_t len_value_type = 0;
-    int expected_value = 0;
-
-    zassert_equal(
-        bacapp_decode_data_len(NULL, BACNET_APPLICATION_TAG_NULL, sizeof(apdu)),
-        0, NULL);
-    zassert_equal(
-        bacapp_decode_data_len(apdu, UINT8_MAX, sizeof(apdu)), 0, NULL);
-
-    expected_value = INT_MAX;
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_UNSIGNED_INT, UINT32_MAX),
-        expected_value, NULL);
-
-    zassert_equal(
-        bacapp_decode_data_len(apdu, BACNET_APPLICATION_TAG_NULL, sizeof(apdu)),
-        0, NULL);
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_BOOLEAN, sizeof(apdu)),
-        0, NULL);
-
-    len_value_type = INT32_MAX - 1;
-    expected_value = (int)len_value_type;
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_UNSIGNED_INT, len_value_type),
-        expected_value, NULL);
-
-    len_value_type = INT32_MAX - 2;
-    expected_value = (int)len_value_type;
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_SIGNED_INT, len_value_type),
-        expected_value, NULL);
-
-    len_value_type = INT32_MAX - 5;
-    expected_value = (int)len_value_type;
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_REAL, len_value_type),
-        expected_value, NULL);
-
-    len_value_type = INT32_MAX - 9;
-    expected_value = (int)len_value_type;
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_DOUBLE, len_value_type),
-        expected_value, NULL);
-
-    len_value_type = INT32_MAX - 13;
-    expected_value = (int)len_value_type;
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_OCTET_STRING, len_value_type),
-        expected_value, NULL);
-
-    len_value_type = INT32_MAX - 17;
-    expected_value = (int)len_value_type;
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_CHARACTER_STRING, len_value_type),
-        expected_value, NULL);
-
-    len_value_type = INT32_MAX - 19;
-    expected_value = (int)len_value_type;
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_BIT_STRING, len_value_type),
-        expected_value, NULL);
-
-    len_value_type = INT32_MAX - 23;
-    expected_value = (int)len_value_type;
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_ENUMERATED, len_value_type),
-        expected_value, NULL);
-
-    len_value_type = INT32_MAX - 29;
-    expected_value = (int)len_value_type;
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_DATE, len_value_type),
-        expected_value, NULL);
-
-    len_value_type = INT32_MAX - 31;
-    expected_value = (int)len_value_type;
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_TIME, len_value_type),
-        expected_value, NULL);
-
-    len_value_type = INT32_MAX - 37;
-    expected_value = (int)len_value_type;
-    zassert_equal(
-        bacapp_decode_data_len(
-            apdu, BACNET_APPLICATION_TAG_OBJECT_ID, len_value_type),
-        expected_value, NULL);
-}
-
-#if defined(CONFIG_ZTEST_NEW_API)
 ZTEST(bacapp_tests, test_bacapp_copy)
 #else
 static void test_bacapp_copy(void)
@@ -2244,7 +2136,6 @@ void test_main(void)
 {
     ztest_test_suite(
         bacapp_tests, ztest_unit_test(test_bacapp_decode_application_data),
-        ztest_unit_test(test_bacapp_decode_data_len),
         ztest_unit_test(test_bacapp_copy),
         ztest_unit_test(test_bacapp_value_list_init),
         ztest_unit_test(test_bacapp_property_value_list),

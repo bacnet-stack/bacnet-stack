@@ -379,7 +379,10 @@ static void testReadPropertyMultipleAck(void)
     zassert_equal(array_index, BACNET_ARRAY_ALL, NULL);
     len += test_len;
     /* what is the result? An error or a value? */
-    zassert_true(decode_is_opening_tag_number(&service_request[len], 4), NULL);
+    zassert_true(
+        bacnet_is_opening_tag_number(
+            &service_request[len], service_request_len - len, 4, NULL),
+        NULL);
     len++;
     /* decode the object property portion of the service request */
     /* note: if this was an array, there could have been
@@ -391,7 +394,10 @@ static void testReadPropertyMultipleAck(void)
     zassert_true(
         bacapp_same_value(&application_data[0], &test_application_data), NULL);
     len += test_len;
-    zassert_true(decode_is_closing_tag_number(&service_request[len], 4), NULL);
+    zassert_true(
+        bacnet_is_closing_tag_number(
+            &service_request[len], service_request_len - len, 4, NULL),
+        NULL);
     len++;
     /* see if there is another property */
     test_len = rpm_ack_decode_object_property(
@@ -402,7 +408,10 @@ static void testReadPropertyMultipleAck(void)
     zassert_equal(array_index, BACNET_ARRAY_ALL, NULL);
     len += test_len;
     /* what is the result value? */
-    zassert_true(decode_is_opening_tag_number(&service_request[len], 4), NULL);
+    zassert_true(
+        bacnet_is_opening_tag_number(
+            &service_request[len], service_request_len - len, 4, NULL),
+        NULL);
     len++;
     /* decode the object property portion of the service request */
     test_len = bacapp_decode_application_data(
@@ -412,7 +421,10 @@ static void testReadPropertyMultipleAck(void)
     zassert_true(
         bacapp_same_value(&application_data[1], &test_application_data), NULL);
     len += test_len;
-    zassert_true(decode_is_closing_tag_number(&service_request[len], 4), NULL);
+    zassert_true(
+        bacnet_is_closing_tag_number(
+            &service_request[len], service_request_len - len, 4, NULL),
+        NULL);
     len++;
     /* see if there is another property */
     /* this time we should fail */
@@ -442,7 +454,10 @@ static void testReadPropertyMultipleAck(void)
     zassert_equal(array_index, BACNET_ARRAY_ALL, NULL);
     len += test_len;
     /* what is the result value? */
-    zassert_true(decode_is_opening_tag_number(&service_request[len], 4), NULL);
+    zassert_true(
+        bacnet_is_opening_tag_number(
+            &service_request[len], service_request_len - len, 4, NULL),
+        NULL);
     len++;
     /* decode the object property portion of the service request */
     test_len = bacapp_decode_application_data(
@@ -452,7 +467,10 @@ static void testReadPropertyMultipleAck(void)
     zassert_true(
         bacapp_same_value(&application_data[2], &test_application_data), NULL);
     len += test_len;
-    zassert_true(decode_is_closing_tag_number(&service_request[len], 4), NULL);
+    zassert_true(
+        bacnet_is_closing_tag_number(
+            &service_request[len], service_request_len - len, 4, NULL),
+        NULL);
     len++;
     /* see if there is another property */
     test_len = rpm_ack_decode_object_property(
@@ -463,7 +481,10 @@ static void testReadPropertyMultipleAck(void)
     zassert_equal(array_index, BACNET_ARRAY_ALL, NULL);
     len += test_len;
     /* what is the result value? */
-    zassert_true(decode_is_opening_tag_number(&service_request[len], 5), NULL);
+    zassert_true(
+        bacnet_is_opening_tag_number(
+            &service_request[len], service_request_len - len, 5, NULL),
+        NULL);
     len++;
     /* it was an error reply */
     test_len = bacerror_decode_error_class_and_code(
@@ -473,7 +494,10 @@ static void testReadPropertyMultipleAck(void)
     zassert_equal(error_class, ERROR_CLASS_PROPERTY, NULL);
     zassert_equal(error_code, ERROR_CODE_UNKNOWN_PROPERTY, NULL);
     len += test_len;
-    zassert_true(decode_is_closing_tag_number(&service_request[len], 5), NULL);
+    zassert_true(
+        bacnet_is_closing_tag_number(
+            &service_request[len], service_request_len - len, 5, NULL),
+        NULL);
     len++;
     /* is there another property? */
     test_len = rpm_ack_decode_object_property(
