@@ -5,6 +5,7 @@
  * @date 2005
  * @copyright SPDX-License-Identifier: MIT
  */
+#include <limits.h>
 #include <zephyr/ztest.h>
 #include <bacnet/basic/sys/sbuf.h>
 
@@ -68,6 +69,14 @@ static void testStaticBuffer(void)
     count = sbuf_count(&sbuffer);
     zassert_equal(memcmp(data, data4, count), 0, NULL);
     zassert_equal(count, strlen(data4), NULL);
+
+    zassert_false(sbuf_put(&sbuffer, 1U, data1, UINT_MAX), NULL);
+    zassert_false(sbuf_put(&sbuffer, UINT_MAX, data1, 1U), NULL);
+    zassert_false(sbuf_put(&sbuffer, 0U, NULL, 1U), NULL);
+    zassert_equal(sbuf_count(&sbuffer), strlen(data4), NULL);
+    zassert_equal(memcmp(sbuf_data(&sbuffer), data4, strlen(data4)), 0, NULL);
+    zassert_true(sbuf_put(&sbuffer, 0U, NULL, 0U), NULL);
+    zassert_equal(sbuf_count(&sbuffer), 0, NULL);
 
     return;
 }
