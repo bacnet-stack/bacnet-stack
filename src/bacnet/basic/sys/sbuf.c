@@ -54,8 +54,8 @@ bool sbuf_put(
 { /* how many bytes to add */
     bool status = false; /* return value */
 
-    if (b && b->data) {
-        if (((offset + data_size) < b->size)) {
+    if (b && b->data && ((data != NULL) || (data_size == 0))) {
+        if ((offset < b->size) && (data_size < (b->size - offset))) {
             b->count = offset + data_size;
             while (data_size) {
                 b->data[offset] = *data;
