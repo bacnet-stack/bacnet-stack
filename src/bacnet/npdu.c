@@ -426,38 +426,6 @@ void npdu_encode_npdu_network(
  *  in section 6.2.2 of the BACnet standard.
  * @param npdu [in] Buffer holding the received NPDU header bytes (must be at
  * least 2)
- * @param dest [out] Returned with routing destination information if the NPDU
- *                   has any and if this points to non-null storage for it.
- *                   If dest->net and dest->len are 0 on return, there is no
- *                   routing destination information.
- * @param src  [out] Returned with routing source information if the NPDU
- *                   has any and if this points to non-null storage for it.
- *                   If src->net and src->len are 0 on return, there is no
- *                   routing source information.
- *                   This src describes the original source of the message when
- *                   it had to be routed to reach this BACnet Device.
- * @param npdu_data [out] Returns a filled-out structure with information
- *                   decoded from the NCPI and other NPDU
- * bytes.
- * @return On success, returns the number of bytes which were decoded from the
- *         NPDU section; if this is a  network layer message, there may
- * be more bytes left in the NPDU; if not a network msg, the APDU follows. If 0
- * or negative, there were problems with the data or arguments.
- */
-int npdu_decode(
-    const uint8_t *npdu,
-    BACNET_ADDRESS *dest,
-    BACNET_ADDRESS *src,
-    BACNET_NPDU_DATA *npdu_data)
-{
-    return bacnet_npdu_decode(npdu, MAX_NPDU, dest, src, npdu_data);
-}
-
-/** Decode the NPDU portion of a received message, particularly the NCPI byte.
- *  The Network Layer Protocol Control Information byte is described
- *  in section 6.2.2 of the BACnet standard.
- * @param npdu [in] Buffer holding the received NPDU header bytes (must be at
- * least 2)
  * @param pdu_len [in] Length of the received data to prevent overruns.
  * @param dest [out] Returned with routing destination information if the NPDU
  *                   has any and if this points to non-null storage for it.

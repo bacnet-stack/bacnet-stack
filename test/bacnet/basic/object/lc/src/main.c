@@ -667,7 +667,7 @@ static void testLoadControlStateMachine(void)
     /* FinishedSuccessfulShed */
     datetime_set_values(&bdatetime, 2007, 2, 27, 23, 0, 0, 0);
     datetime_timesync(&bdatetime.date, &bdatetime.time, false);
-    Load_Control_State_Machine_Handler();
+    Load_Control_Timer(object_instance, 1);
     zassert_equal(
         Load_Control_Present_Value(object_instance), BACNET_SHED_INACTIVE,
         NULL);

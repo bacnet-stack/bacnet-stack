@@ -140,8 +140,9 @@ static void testReadPropertyAck(void)
 
     /* since object property == object_id, decode the application data using
        the appropriate decode function */
-    test_len =
-        decode_object_id(test_data.application_data, &object, &object_instance);
+    test_len = bacnet_object_id_decode(
+        test_data.application_data, test_data.application_data_len,
+        test_data.application_data_len, &object, &object_instance);
     object_type = object;
     zassert_equal(object_type, rpdata.object_type, NULL);
     zassert_equal(object_instance, rpdata.object_instance, NULL);

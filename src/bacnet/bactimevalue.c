@@ -72,11 +72,6 @@ int bacnet_time_value_encode(uint8_t *apdu, const BACNET_TIME_VALUE *value)
     return apdu_len;
 }
 
-int bacapp_encode_time_value(uint8_t *apdu, const BACNET_TIME_VALUE *value)
-{
-    return bacnet_time_value_encode(apdu, value);
-}
-
 /**
  * @brief Encode the BACnetTimeValue as Context Tagged
  * as defined in clause 20.2.1 General Rules for Encoding BACnet Tags
@@ -105,12 +100,6 @@ int bacnet_time_value_context_encode(
     apdu_len += len;
 
     return apdu_len;
-}
-
-int bacapp_encode_context_time_value(
-    uint8_t *apdu, uint8_t tag_number, const BACNET_TIME_VALUE *value)
-{
-    return bacnet_time_value_context_encode(apdu, tag_number, value);
 }
 
 /**
@@ -431,11 +420,6 @@ int bacnet_time_value_decode(
     return apdu_len;
 }
 
-int bacapp_decode_time_value(const uint8_t *apdu, BACNET_TIME_VALUE *value)
-{
-    return bacnet_time_value_decode(apdu, MAX_APDU, value);
-}
-
 /**
  * @brief decode a context encoded BACnetTimeValue
  * @param apdu - buffer of data to be decoded
@@ -474,12 +458,6 @@ int bacnet_time_value_context_decode(
     }
 
     return apdu_len;
-}
-
-int bacapp_decode_context_time_value(
-    const uint8_t *apdu, uint8_t tag_number, BACNET_TIME_VALUE *value)
-{
-    return bacnet_time_value_context_decode(apdu, MAX_APDU, tag_number, value);
 }
 
 /**

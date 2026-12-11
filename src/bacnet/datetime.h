@@ -312,14 +312,6 @@ int bacnet_datetime_context_decode(
     uint8_t tag_number,
     BACNET_DATE_TIME *value);
 
-BACNET_STACK_DEPRECATED("Use bacnet_datetime_decode() instead")
-BACNET_STACK_EXPORT
-int bacapp_decode_datetime(const uint8_t *apdu, BACNET_DATE_TIME *value);
-BACNET_STACK_DEPRECATED("Use bacnet_datetime_context_decode() instead")
-BACNET_STACK_EXPORT
-int bacapp_decode_context_datetime(
-    const uint8_t *apdu, uint8_t tag_number, BACNET_DATE_TIME *value);
-
 BACNET_STACK_EXPORT
 bool bacnet_daterange_same(
     const BACNET_DATE_RANGE *value1, const BACNET_DATE_RANGE *value2);

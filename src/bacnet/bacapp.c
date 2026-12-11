@@ -588,29 +588,6 @@ int bacapp_data_decode(
     return len;
 }
 
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-/**
- * @brief Decode the data and store it into value.
- * @param apdu  Receive buffer
- * @param tag_data_type  Data type of the given tag
- * @param len_value_type  Count of bytes of given tag
- * @param value  Pointer to the application value structure,
- *               used to store the decoded value to.
- *
- * @return Number of octets consumed
- * @deprecated Use bacapp_data_decode() instead.
- */
-int bacapp_decode_data(
-    const uint8_t *apdu,
-    uint8_t tag_data_type,
-    uint32_t len_value_type,
-    BACNET_APPLICATION_DATA_VALUE *value)
-{
-    return bacapp_data_decode(
-        apdu, MAX_APDU, tag_data_type, len_value_type, value);
-}
-#endif
-
 /**
  * @brief Decode the BACnet Application Data
  *
@@ -719,52 +696,6 @@ bool bacapp_decode_application_data_safe(
 
     return ret;
 }
-
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-/**
- * @brief Decode the data to determine the data length
- * @param apdu  Pointer to the received data.
- * @param tag_number  Data type to be decoded.
- * @param len_value_type  Length of the data in bytes.
- * @return datalength for the given tag, or INT_MAX if out of range.
- * @deprecated Use bacnet_application_data_length() instead.
- */
-int bacapp_decode_data_len(
-    const uint8_t *apdu, uint8_t tag_number, uint32_t len_value_type)
-{
-    (void)apdu;
-    return bacnet_application_data_length(tag_number, len_value_type);
-}
-#endif
-
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-/**
- * @brief Determine the BACnet Application Data number of APDU bytes consumed
- * @param apdu - buffer of data to be decoded
- * @param apdu_size - number of bytes in the buffer
- * @return  number of bytes decoded, or zero if errors occur
- * @deprecated Use bacnet_enclosed_data_length() instead.
- */
-int bacapp_decode_application_data_len(const uint8_t *apdu, unsigned apdu_size)
-{
-    int len = 0;
-    int tag_len = 0;
-    int decode_len = 0;
-    BACNET_TAG tag = { 0 };
-
-    if (!bacnet_is_context_specific(apdu, apdu_size)) {
-        tag_len = bacnet_tag_decode(apdu, apdu_size, &tag);
-        if (tag_len > 0) {
-            len += tag_len;
-            decode_len =
-                bacnet_application_data_length(tag.number, tag.len_value_type);
-            len += decode_len;
-        }
-    }
-
-    return len;
-}
-#endif
 
 /**
  * @brief Encode a BACnet Context tagged data,
@@ -886,49 +817,6 @@ int bacapp_encode_context_data_value(
     return apdu_len;
 }
 
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-/**
- * @brief Lookup an application tag for specific context tagged data
- * @param property - object property identifier
- * @param tag_number - context tag number used in the property
- * @return application tag, or MAX_BACNET_APPLICATION_TAG if not known
- * @deprecated Use bacapp_known_property_tag() instead.
- * @note This function was accurate for data constructed as a SEQUENCE,
- * but not for data that used CHOICE. It is deprecated.
- */
-BACNET_APPLICATION_TAG
-bacapp_context_tag_type(BACNET_PROPERTY_ID property, uint8_t tag_number)
-{
-    int tag = MAX_BACNET_APPLICATION_TAG;
-
-    (void)tag_number;
-    tag = bacapp_known_property_tag(MAX_BACNET_OBJECT_TYPE, property);
-    if (tag == -1) {
-        tag = MAX_BACNET_APPLICATION_TAG;
-    }
-
-    return (BACNET_APPLICATION_TAG)tag;
-}
-#endif
-
-/**
- * @brief Encode a BACnet Context tagged data
- * @param apdu - buffer to encode to, or NULL for length
- * @param value - value to encode from
- * @param property - object property identifier
- * @return number of bytes encoded
- * @deprecated Use bacapp_encode_known_property() instead.
- */
-int bacapp_encode_context_data(
-    uint8_t *apdu,
-    BACNET_APPLICATION_DATA_VALUE *value,
-    BACNET_PROPERTY_ID property)
-{
-    BACNET_OBJECT_TYPE object_type = MAX_BACNET_OBJECT_TYPE;
-
-    return bacapp_encode_known_property(apdu, value, object_type, property);
-}
-
 /**
  * @brief Decode context encoded data
  *
@@ -950,37 +838,6 @@ int bacapp_decode_context_data(
     return bacapp_decode_known_property(
         apdu, apdu_size, value, object_type, property);
 }
-
-#if defined(BACAPP_COMPLEX_TYPES)
-/**
- * @brief Context or Application tagged property value decoding
- *
- * @param apdu - buffer of data to be decoded
- * @param apdu_size - number of bytes in the buffer
- * @param value - stores the decoded property value
- * @param property - context property identifier
- * @return  number of bytes decoded, or #BACNET_STATUS_ERROR
- * @deprecated Use bacapp_decode_known_property() instead.
- */
-int bacapp_decode_generic_property(
-    const uint8_t *apdu,
-    int apdu_size,
-    BACNET_APPLICATION_DATA_VALUE *value,
-    BACNET_PROPERTY_ID prop)
-{
-    int apdu_len = BACNET_STATUS_ERROR;
-
-    if (apdu && (apdu_size > 0)) {
-        if (IS_CONTEXT_SPECIFIC(*apdu)) {
-            apdu_len = bacapp_decode_context_data(apdu, apdu_size, value, prop);
-        } else {
-            apdu_len = bacapp_decode_application_data(apdu, apdu_size, value);
-        }
-    }
-
-    return apdu_len;
-}
-#endif
 
 /**
  * @brief Decode BACnetPriorityValue complex data - one element only
@@ -1770,32 +1627,6 @@ int bacapp_decode_known_property(
         apdu, apdu_size, value, object_type, property, BACNET_ARRAY_ALL);
 }
 
-#if defined(BACAPP_COMPLEX_TYPES)
-/**
- * @brief Determine the BACnet Context Data number of APDU bytes consumed
- * @param apdu - buffer of data to be decoded
- * @param apdu_len_max - number of bytes in the buffer
- * @param property - context property identifier
- * @return  number of bytes decoded, or zero if errors occur
- * @deprecated use bacnet_enclosed_data_length() instead
- */
-int bacapp_decode_context_data_len(
-    const uint8_t *apdu, unsigned apdu_len_max, BACNET_PROPERTY_ID property)
-{
-    int apdu_len = 0, len = 0;
-    BACNET_TAG tag = { 0 };
-
-    (void)property;
-    len = bacnet_tag_decode(&apdu[0], apdu_len_max, &tag);
-    if ((len > 0) && tag.context) {
-        apdu_len = len;
-        apdu_len += tag.len_value_type;
-    }
-
-    return apdu_len;
-}
-#endif
-
 /**
  * @brief Encode the data and store it into apdu.
  * @param apdu  Buffer to store the encoded data, or NULL for length only
@@ -2010,26 +1841,6 @@ bool bacapp_copy(
     }
 
     return status;
-}
-
-/**
- * @brief Returns the length of data between an opening tag and a closing tag.
- * Expects that the first octet contain the opening tag.
- * Include a value property identifier for context specific data
- * such as the value received in a WriteProperty request.
- *
- * @param apdu Pointer to the APDU buffer
- * @param apdu_size Bytes valid in the buffer
- * @param property ID of the property to get the length for.
- *
- * @return Length in bytes 0..N, or BACNET_STATUS_ERROR.
- * @deprecated Use bacnet_enclosed_data_length() instead.
- */
-int bacapp_data_len(
-    const uint8_t *apdu, unsigned apdu_size, BACNET_PROPERTY_ID property)
-{
-    (void)property;
-    return bacnet_enclosed_data_length(apdu, apdu_size);
 }
 
 /**

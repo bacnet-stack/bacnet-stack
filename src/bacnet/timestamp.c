@@ -282,21 +282,6 @@ int bacnet_timestamp_decode(
     return apdu_len;
 }
 
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-/**
- * @brief Decode a time stamp from the given buffer.
- * @param apdu  Pointer to the APDU buffer.
- * @param value  Pointer to the variable that shall
- *               take the time stamp values.
- * @return number of bytes decoded, or BACNET_STATUS_ERROR if an error occurs
- * @deprecated use bacnet_timestamp_decode() instead
- */
-int bacapp_decode_timestamp(const uint8_t *apdu, BACNET_TIMESTAMP *value)
-{
-    return bacnet_timestamp_decode(apdu, MAX_APDU, value);
-}
-#endif
-
 /**
  * @brief Decode a time stamp and check for opening and closing tags.
  * @param apdu  Pointer to the APDU buffer.
@@ -338,32 +323,6 @@ int bacnet_timestamp_context_decode(
 
     return apdu_len;
 }
-
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-/**
- * @brief Decode a time stamp and check for opening and closing tags.
- * @param apdu  Pointer to the APDU buffer.
- * @param tag_number  The tag number that shall
- *                    hold the time stamp.
- * @param value  Pointer to the variable that shall
- *               take the time stamp values.
- * @return number of bytes decoded, or BACNET_STATUS_ERROR if an error occurs
- * @deprecated use bacnet_timestamp_context_decode() instead
- */
-int bacapp_decode_context_timestamp(
-    const uint8_t *apdu, uint8_t tag_number, BACNET_TIMESTAMP *value)
-{
-    const uint32_t apdu_size = MAX_APDU;
-    int len;
-
-    len = bacnet_timestamp_context_decode(apdu, apdu_size, tag_number, value);
-    if (len <= 0) {
-        len = BACNET_STATUS_ERROR;
-    }
-
-    return len;
-}
-#endif
 
 /**
  * @brief Parse an ascii string for the timestamp

@@ -82,11 +82,6 @@ BACNET_STACK_EXPORT
 void *Keylist_Data_Index(OS_Keylist list, int index);
 
 /* returns the node key specified by the index */
-BACNET_STACK_DEPRECATED("Use Keylist_Index_Key() instead")
-BACNET_STACK_EXPORT
-KEY Keylist_Key(OS_Keylist list, int index);
-
-/* returns the node key specified by the index */
 BACNET_STACK_EXPORT
 bool Keylist_Index_Key(OS_Keylist list, int index, KEY *pKey);
 

@@ -107,7 +107,7 @@ static void print_help(const char *filename)
  * @see Device_Set_Object_Instance_Number, dlenv_init, Send_I_Am,
  *      datalink_receive, npdu_handler,
  *      dcc_timer_seconds, datalink_maintenance_timer,
- *      Load_Control_State_Machine_Handler, handler_cov_task,
+ *      Load_Control_Timer, handler_cov_task,
  *      tsm_timer_milliseconds
  *
  * @param argc [in] Arg count.

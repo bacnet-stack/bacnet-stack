@@ -67,7 +67,8 @@ static void testHandlerARF_EmptyRequest(void)
         transmit_buffer, NULL, 0, &src, &npdu_data, &service_data);
     zassert_true(pdu_len > 0, "encoding failed: len=%d", pdu_len);
     /* ERROR_CODE_REJECT_MISSING_REQUIRED_PARAMETER */
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)pdu_len, NULL, NULL, &npdu_data);
     pdu_type = PDU_TYPE_REJECT;
     test_pdu_type = transmit_buffer[apdu_offset];
     zassert_equal(
@@ -118,7 +119,8 @@ static void testHandlerARF_RecordCountAboveCapacity(void)
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
     /* RecordCount exceeds the buffer size: handler must still send an ACK */
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_COMPLEX_ACK,
         "Expected PDU_TYPE_COMPLEX_ACK (0x%02x) for RecordCount=2, got 0x%02x",
@@ -164,7 +166,8 @@ static void testHandlerARF_LateFileStartRecord(void)
         transmit_buffer, service_request, (uint16_t)service_len, &src,
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_COMPLEX_ACK,
         "Expected PDU_TYPE_COMPLEX_ACK (0x%02x) for fileStartRecord=100, "
@@ -212,7 +215,8 @@ static void testHandlerARF_ValidRecordRequest(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
     /* Successful read: handler must send a ComplexACK */
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_COMPLEX_ACK,
         "Expected PDU_TYPE_COMPLEX_ACK (0x%02x), got 0x%02x",
@@ -254,7 +258,8 @@ static uint8_t record_start_pdu_type(int32_t start, size_t records)
     Bacfile_Record_Count_Known = false;
     Bacfile_Record_Count_Result = 0;
     zassert_true(len > 0, "encoding failed: len=%d", len);
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
 
     return transmit_buffer[apdu_offset];
 }
@@ -311,7 +316,8 @@ static void testHandlerARF_NegativeFileStartRecord(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_ERROR,
         "Expected PDU_TYPE_ERROR (0x%02x) for fileStartRecord=-1, got 0x%02x",
@@ -358,7 +364,8 @@ static void testHandlerARF_NegativeStreamStartPosition(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_ERROR,
         "Expected PDU_TYPE_ERROR (0x%02x) for fileStartPosition=-1, got 0x%02x",
@@ -403,7 +410,8 @@ static void testHandlerARF_StreamStartPositionBeyondFile(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_ERROR,
         "Expected PDU_TYPE_ERROR (0x%02x) for fileStartPosition=100 > "
@@ -448,7 +456,8 @@ static void testHandlerARF_ValidStreamRequest(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_COMPLEX_ACK,
         "Expected PDU_TYPE_COMPLEX_ACK (0x%02x) for valid stream request, "
@@ -498,7 +507,8 @@ static void testHandlerARF_StreamRequestOnRecordFile(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_ERROR,
         "Expected PDU_TYPE_ERROR (0x%02x) for stream request on a "
@@ -549,7 +559,8 @@ static void testHandlerARF_RecordRequestOnStreamFile(void)
         &npdu_data, &service_data);
     zassert_true(len > 0, "encoding failed: len=%d", len);
 
-    apdu_offset = npdu_decode(transmit_buffer, NULL, NULL, &npdu_data);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
     zassert_equal(
         transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_ERROR,
         "Expected PDU_TYPE_ERROR (0x%02x) for record request on a "

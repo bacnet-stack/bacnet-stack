@@ -98,16 +98,6 @@ int bacapp_property_state_context_decode(
     uint8_t tag_number,
     BACNET_PROPERTY_STATE *value);
 
-BACNET_STACK_DEPRECATED("Use bacapp_property_state_decode() instead")
-BACNET_STACK_EXPORT
-int bacapp_decode_property_state(
-    const uint8_t *apdu, BACNET_PROPERTY_STATE *value);
-
-BACNET_STACK_DEPRECATED("Use bacapp_property_state_context_decode() instead")
-BACNET_STACK_EXPORT
-int bacapp_decode_context_property_state(
-    const uint8_t *apdu, uint8_t tag_number, BACNET_PROPERTY_STATE *value);
-
 BACNET_STACK_EXPORT
 int bacapp_encode_property_state(
     uint8_t *apdu, const BACNET_PROPERTY_STATE *value);

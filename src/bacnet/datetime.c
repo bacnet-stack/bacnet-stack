@@ -1411,11 +1411,6 @@ int bacnet_datetime_decode(
     return apdu_len;
 }
 
-int bacapp_decode_datetime(const uint8_t *apdu, BACNET_DATE_TIME *value)
-{
-    return bacnet_datetime_decode(apdu, MAX_APDU, value);
-}
-
 /**
  * @brief Decodes a context tagged BACnetDateTime value from APDU buffer
  * @param apdu - the APDU buffer
@@ -1451,22 +1446,6 @@ int bacnet_datetime_context_decode(
 
     return apdu_len;
 }
-
-#if defined(BACNET_STACK_DEPRECATED_DISABLE)
-/**
- * @brief Decodes a context tagged BACnetDateTime value from APDU buffer
- * @param apdu - the APDU buffer
- * @param tag_number - context tag number to be encoded
- * @param value - parameter to store the value after decoding
- * @return length of the APDU buffer decoded, or BACNET_STATUS_ERROR
- * @deprecated - use bacnet_datetime_context_decode() instead
- */
-int bacapp_decode_context_datetime(
-    const uint8_t *apdu, uint8_t tag_number, BACNET_DATE_TIME *value)
-{
-    return bacnet_datetime_context_decode(apdu, MAX_APDU, tag_number, value);
-}
-#endif
 
 /**
  * @brief Compare BACnetDateRange complex data types

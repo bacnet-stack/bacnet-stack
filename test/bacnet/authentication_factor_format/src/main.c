@@ -40,11 +40,6 @@ static void test_authentication_factor_format_context(
             data->vendor_format, test_data.vendor_format, "vendor_format");
         zassert_equal(data->vendor_id, test_data.vendor_id, "vendor_id");
     }
-    /* test the deprecated function */
-    test_len = bacapp_decode_context_authentication_factor_format(
-        apdu, tag, &test_data);
-    zassert_equal(
-        test_len, apdu_len, "test_len=%d apdu_len=%d", test_len, apdu_len);
     /* shrink the buffer, get some errors */
     while (apdu_len) {
         apdu_len--;
@@ -77,10 +72,6 @@ static void test_authentication_factor_format_positive(
             data->vendor_format, test_data.vendor_format, "vendor_format");
         zassert_equal(data->vendor_id, test_data.vendor_id, "vendor_id");
     }
-    /* test the deprecated function */
-    test_len = bacapp_decode_authentication_factor_format(apdu, &test_data);
-    zassert_equal(
-        test_len, apdu_len, "test_len=%d apdu_len=%d", test_len, apdu_len);
     /* shrink the buffer, get some errors */
     while (apdu_len) {
         apdu_len--;

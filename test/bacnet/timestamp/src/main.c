@@ -34,7 +34,8 @@ static void testTimestampSequence(void)
     memset(&testTimestampOut, 0, sizeof(testTimestampOut));
 
     len = bacapp_encode_context_timestamp(buffer, 2, &testTimestampIn);
-    test_len = bacapp_decode_context_timestamp(buffer, 2, &testTimestampOut);
+    test_len =
+        bacnet_timestamp_context_decode(buffer, len, 2, &testTimestampOut);
 
     zassert_equal(len, test_len, NULL);
     zassert_equal(testTimestampIn.tag, testTimestampOut.tag, NULL);
@@ -66,7 +67,8 @@ static void testTimestampTime(void)
     memset(&testTimestampOut, 0, sizeof(testTimestampOut));
 
     len = bacapp_encode_context_timestamp(buffer, 2, &testTimestampIn);
-    test_len = bacapp_decode_context_timestamp(buffer, 2, &testTimestampOut);
+    test_len =
+        bacnet_timestamp_context_decode(buffer, len, 2, &testTimestampOut);
 
     zassert_equal(len, test_len, NULL);
     zassert_equal(testTimestampIn.tag, testTimestampOut.tag, NULL);

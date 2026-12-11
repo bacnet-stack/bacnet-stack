@@ -81,10 +81,6 @@ BACNET_STACK_EXPORT
 void Load_Control_Writable_Property_List(
     uint32_t object_instance, const int32_t **properties);
 
-BACNET_STACK_DEPRECATED("Use Load_Control_Timer() instead")
-BACNET_STACK_EXPORT
-void Load_Control_State_Machine_Handler(void);
-
 BACNET_STACK_EXPORT
 bool Load_Control_Valid_Instance(uint32_t object_instance);
 BACNET_STACK_EXPORT
