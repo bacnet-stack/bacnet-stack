@@ -580,6 +580,8 @@ static void bip6_network_port_activate_changes(uint32_t instance)
 {
     bvlc6_bbmd_accept_fd_registrations_set(
         Network_Port_BBMD_Accept_FD_Registrations(instance));
+    /* 135-2024 §12.56.15: the object now matches the active port. */
+    Network_Port_Changes_Pending_Set(instance, false);
 }
 
 /**

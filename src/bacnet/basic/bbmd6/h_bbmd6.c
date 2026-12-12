@@ -1120,6 +1120,39 @@ static void bbmd6_address_resolution_ack_handler(
 }
 
 /**
+ * 135-2024 §U.2.6 and §U.5. Answer Forwarded-Address-Resolution when this
+ * node is the target. A node that is not a BBMD stays silent otherwise.
+ * The ACK goes to the original B/IPv6 address in the message.
+ *
+ * @param addr - B/IPv6 source address of the received message
+ * @param pdu - BVLL payload after the header
+ * @param pdu_len - number of bytes in pdu
+ */
+static void bbmd6_forwarded_address_resolution_answer(
+    const BACNET_IP6_ADDRESS *addr, const uint8_t *pdu, uint16_t pdu_len)
+{
+    int function_len = 0;
+    uint32_t vmac_src = 0;
+    uint32_t vmac_target = 0;
+    uint32_t vmac_me = 0;
+    BACNET_IP6_ADDRESS orig_addr = { 0 };
+
+    if (!addr || !pdu) {
+        return;
+    }
+    function_len = bvlc6_decode_forwarded_address_resolution(
+        pdu, pdu_len, &vmac_src, &vmac_target, &orig_addr);
+    if (!function_len) {
+        return;
+    }
+    bbmd6_add_vmac(vmac_src, &orig_addr);
+    vmac_me = Device_Object_Instance_Number();
+    if (vmac_target == vmac_me) {
+        bvlc6_send_address_resolution_ack(&orig_addr, vmac_me, vmac_src);
+    }
+}
+
+/**
  * Use this handler when you are not a BBMD.
  * Sets the BVLC6_Function_Code in case it is needed later.
  *
@@ -1274,8 +1307,9 @@ int bvlc6_bbmd_disabled_handler(
                 }
                 break;
             case BVLC6_FORWARDED_ADDRESS_RESOLUTION:
-                result_code = BVLC6_RESULT_ADDRESS_RESOLUTION_NAK;
-                send_result = true;
+                /* 135-2024 §U.5: ACK when the target is this node.
+                   Do not NAK. A non-BBMD does not forward this message. */
+                bbmd6_forwarded_address_resolution_answer(addr, pdu, pdu_len);
                 break;
             case BVLC6_ADDRESS_RESOLUTION:
                 bbmd6_address_resolution_handler(addr, pdu, pdu_len);
@@ -1403,16 +1437,14 @@ int bvlc6_bbmd_enabled_handler(
                            "registered as a foreign device.\n");
                     break;
                 }
-                if (bbmd6_address_match_self(addr)) {
-                    PRINTF("BIP6: Ignore Original-Broadcast-NPDU from me!\n");
-                    break;
-                }
                 function_len = bvlc6_decode_original_broadcast(
                     pdu, pdu_len, &vmac_src, NULL, 0, &npdu_len);
                 if (function_len) {
                     offset = header_len + (function_len - npdu_len);
                     npdu = &mtu[offset];
-                    /* 135-2024 §U.4.4: forward every local broadcast. */
+                    /* 135-2024 §U.4.4: forward every local broadcast.
+                       bvlc6_send_pdu() multicasts only, so a looped-back
+                       broadcast from this node is forwarded here. */
                     BVLC6_Buffer_Len = bvlc6_encode_forwarded_npdu(
                         &BVLC6_Buffer[0], sizeof(BVLC6_Buffer), vmac_src, addr,
                         npdu, npdu_len);
@@ -1421,15 +1453,21 @@ int bvlc6_bbmd_enabled_handler(
                         bbmd6_send_pdu_fdt(
                             &BVLC6_Buffer[0], BVLC6_Buffer_Len, NULL);
                     }
-                    /* Discard a confirmed request locally. */
-                    if (npdu_confirmed_service(npdu, npdu_len)) {
+                    if (bbmd6_address_match_self(addr)) {
+                        /* Do not deliver this NPDU again. */
                         offset = 0;
-                        PRINTF("BIP6: Original-Broadcast-NPDU: "
-                               "Confirmed Service! Discard!");
+                        PRINTF("BIP6: Original-Broadcast-NPDU from me.\n");
+                    } else {
+                        /* Discard a confirmed request locally. */
+                        if (npdu_confirmed_service(npdu, npdu_len)) {
+                            offset = 0;
+                            PRINTF("BIP6: Original-Broadcast-NPDU: "
+                                   "Confirmed Service! Discard!");
+                        }
+                        /* 135-2024 §U.5: update the VMAC table. */
+                        bbmd6_add_vmac(vmac_src, addr);
+                        bvlc6_vmac_address_set(src, vmac_src);
                     }
-                    /* 135-2024 §U.5: update the VMAC table. */
-                    bbmd6_add_vmac(vmac_src, addr);
-                    bvlc6_vmac_address_set(src, vmac_src);
                 }
                 break;
             case BVLC6_FORWARDED_NPDU:
