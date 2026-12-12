@@ -175,6 +175,20 @@ jobs:
         make clean
         make bip6
 
+  bip6-server-bbmd-apps:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v7
+    - name: Create Build Environment
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -qq libconfig-dev
+    - name: Build BACnet/IPv6 Demo Apps BBMD6=server
+      run: |
+        gcc --version
+        make clean
+        make BBMD6=server bip6
+
   mstp:
     runs-on: ubuntu-24.04
     steps:
