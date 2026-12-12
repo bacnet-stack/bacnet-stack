@@ -52,6 +52,11 @@ static uint8_t BVLC6_Function_Code = BVLC6_RESULT;
 static BACNET_IP6_ADDRESS Remote_BBMD;
 /** if we are a foreign device, store the Time-To-Live Seconds here */
 static uint16_t Remote_BBMD_TTL_Seconds;
+/**
+ * 135-2024 §12.56.39. TRUE when this BBMD accepts foreign device
+ * registrations. The value becomes active when changes are activated.
+ */
+static bool BBMD6_Accept_FD_Registrations = true;
 #ifndef BVLC6_PENDING_PDU_MAX
 #define BVLC6_PENDING_PDU_MAX 4
 #endif
@@ -563,15 +568,14 @@ static void bbmd6_send_pdu_bdt(uint8_t *mtu, unsigned int mtu_len)
 }
 
 /**
- * The send function for Broadcast Distribution Table
+ * Unicast a BVLL message to each foreign device in the FDT.
  *
- * @param addr - Points to a #BACNET_IP6_ADDRESS structure containing the
- *  source IPv6 address.
- * @param vmac_src - Source-Virtual-Address
- * @param npdu - the bytes of NPDU+APDU data to send
- * @param npdu_len - the number of bytes of NPDU+APDU data to send
+ * @param mtu - encoded BVLL message
+ * @param mtu_len - number of bytes in mtu
+ * @param exclude - FDT address to skip, or NULL to send to every entry
  */
-static void bbmd6_send_pdu_fdt(uint8_t *mtu, unsigned int mtu_len)
+static void bbmd6_send_pdu_fdt(
+    const uint8_t *mtu, unsigned int mtu_len, const BACNET_IP6_ADDRESS *exclude)
 {
     BACNET_IP6_ADDRESS my_addr = { 0 };
     unsigned i = 0; /* loop counter */
@@ -580,6 +584,11 @@ static void bbmd6_send_pdu_fdt(uint8_t *mtu, unsigned int mtu_len)
         bip6_get_addr(&my_addr);
         for (i = 0; i < MAX_FD6_ENTRIES; i++) {
             if (FD_Table[i].valid) {
+                if (exclude &&
+                    !bvlc6_address_different(
+                        exclude, &FD_Table[i].bip6_address)) {
+                    continue;
+                }
                 if (bvlc6_address_different(
                         &my_addr, &FD_Table[i].bip6_address)) {
                     bip6_send_mpdu(&FD_Table[i].bip6_address, mtu, mtu_len);
@@ -587,6 +596,329 @@ static void bbmd6_send_pdu_fdt(uint8_t *mtu, unsigned int mtu_len)
             }
         }
     }
+}
+
+/**
+ * @param addr - B/IPv6 address of a foreign device
+ * @return true when addr is a valid FDT entry
+ */
+static bool bbmd6_address_in_fdt(const BACNET_IP6_ADDRESS *addr)
+{
+    unsigned i = 0;
+
+    if (addr) {
+        for (i = 0; i < MAX_FD6_ENTRIES; i++) {
+            if (FD_Table[i].valid &&
+                !bvlc6_address_different(addr, &FD_Table[i].bip6_address)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Add or refresh an FDT entry.
+ * 135-2024 §U.4.5.5: remaining time is the supplied TTL plus 30 seconds.
+ *
+ * @param addr - B/IPv6 address of the foreign device
+ * @param ttl_seconds - Time-to-Live from the registration
+ * @return true when the entry is stored
+ */
+static bool bbmd6_fdt_add(const BACNET_IP6_ADDRESS *addr, uint16_t ttl_seconds)
+{
+    unsigned i = 0;
+    int empty = -1;
+    uint16_t ttl_remaining = 0;
+
+    if (!addr) {
+        return false;
+    }
+    if (ttl_seconds < (UINT16_MAX - 30)) {
+        ttl_remaining = (uint16_t)(ttl_seconds + 30);
+    } else {
+        ttl_remaining = UINT16_MAX;
+    }
+    for (i = 0; i < MAX_FD6_ENTRIES; i++) {
+        if (FD_Table[i].valid &&
+            !bvlc6_address_different(addr, &FD_Table[i].bip6_address)) {
+            FD_Table[i].ttl_seconds = ttl_seconds;
+            FD_Table[i].ttl_seconds_remaining = ttl_remaining;
+            return true;
+        }
+        if (!FD_Table[i].valid && (empty < 0)) {
+            empty = (int)i;
+        }
+    }
+    if (empty < 0) {
+        return false;
+    }
+    bvlc6_address_copy(&FD_Table[empty].bip6_address, addr);
+    FD_Table[empty].ttl_seconds = ttl_seconds;
+    FD_Table[empty].ttl_seconds_remaining = ttl_remaining;
+    FD_Table[empty].valid = true;
+
+    return true;
+}
+
+/**
+ * @param addr - B/IPv6 address to remove from the FDT
+ * @return true when a matching entry was cleared
+ */
+static bool bbmd6_fdt_delete(const BACNET_IP6_ADDRESS *addr)
+{
+    unsigned i = 0;
+
+    if (addr) {
+        for (i = 0; i < MAX_FD6_ENTRIES; i++) {
+            if (FD_Table[i].valid &&
+                !bvlc6_address_different(addr, &FD_Table[i].bip6_address)) {
+                FD_Table[i].valid = false;
+                FD_Table[i].ttl_seconds = 0;
+                FD_Table[i].ttl_seconds_remaining = 0;
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
+ * 135-2024 §U.4.5.3 and §U.4.5.5. Register a foreign device.
+ */
+static void bbmd6_register_foreign_device(
+    const BACNET_IP6_ADDRESS *addr,
+    const uint8_t *pdu,
+    uint16_t pdu_len,
+    uint16_t *result_code,
+    bool *send_result)
+{
+    int function_len = 0;
+    uint32_t vmac_src = 0;
+    uint16_t ttl_seconds = 0;
+
+    if (!addr || !pdu || !result_code || !send_result) {
+        return;
+    }
+    if (!BBMD6_Accept_FD_Registrations) {
+        *result_code = BVLC6_RESULT_REGISTER_FOREIGN_DEVICE_NAK;
+        *send_result = true;
+        return;
+    }
+    function_len = bvlc6_decode_register_foreign_device(
+        pdu, pdu_len, &vmac_src, &ttl_seconds);
+    if (function_len && bbmd6_fdt_add(addr, ttl_seconds)) {
+        bbmd6_add_vmac(vmac_src, addr);
+        *result_code = BVLC6_RESULT_SUCCESSFUL_COMPLETION;
+    } else {
+        *result_code = BVLC6_RESULT_REGISTER_FOREIGN_DEVICE_NAK;
+    }
+    *send_result = true;
+}
+
+/**
+ * 135-2024 §U.4.5.4. Delete one FDT entry by B/IPv6 address.
+ */
+static void bbmd6_delete_foreign_device(
+    const BACNET_IP6_ADDRESS *addr,
+    const uint8_t *pdu,
+    uint16_t pdu_len,
+    uint16_t *result_code,
+    bool *send_result)
+{
+    int function_len = 0;
+    uint32_t vmac_src = 0;
+    BACNET_IP6_ADDRESS fdt_addr = { 0 };
+
+    if (!addr || !pdu || !result_code || !send_result) {
+        return;
+    }
+    function_len =
+        bvlc6_decode_delete_foreign_device(pdu, pdu_len, &vmac_src, &fdt_addr);
+    if (function_len) {
+        bbmd6_add_vmac(vmac_src, addr);
+        if (bbmd6_fdt_delete(&fdt_addr)) {
+            *result_code = BVLC6_RESULT_SUCCESSFUL_COMPLETION;
+        } else {
+            *result_code = BVLC6_RESULT_DELETE_FOREIGN_DEVICE_NAK;
+        }
+    } else {
+        *result_code = BVLC6_RESULT_DELETE_FOREIGN_DEVICE_NAK;
+    }
+    *send_result = true;
+}
+
+static int bvlc6_send_address_resolution_ack(
+    const BACNET_IP6_ADDRESS *dest_addr, uint32_t vmac_src, uint32_t vmac_dst);
+
+/**
+ * 135-2024 §U.4.4. Distribute a foreign device broadcast.
+ */
+static void bbmd6_distribute_broadcast(
+    BACNET_IP6_ADDRESS *addr,
+    BACNET_ADDRESS *src,
+    const uint8_t *pdu,
+    uint16_t pdu_len,
+    int header_len,
+    uint16_t *result_code,
+    bool *send_result,
+    uint16_t *offset)
+{
+    int function_len = 0;
+    uint32_t vmac_src = 0;
+    const uint8_t *npdu = NULL;
+    uint16_t npdu_len = 0;
+    BACNET_IP6_ADDRESS bvlc_dest = { 0 };
+    int sent = 0;
+
+    if (!addr || !pdu || !result_code || !send_result || !offset) {
+        return;
+    }
+    if (!bbmd6_address_in_fdt(addr)) {
+        *result_code = BVLC6_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK;
+        *send_result = true;
+        *offset = 0;
+        return;
+    }
+    function_len = bvlc6_decode_distribute_broadcast_to_network(
+        pdu, pdu_len, &vmac_src, NULL, 0, &npdu_len);
+    if (!function_len) {
+        *result_code = BVLC6_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK;
+        *send_result = true;
+        *offset = 0;
+        return;
+    }
+    *offset = (uint16_t)(header_len + (function_len - npdu_len));
+    npdu = &pdu[function_len - npdu_len];
+    /* 135-2024 §U.4.4: build a Forwarded-NPDU and distribute it. */
+    BVLC6_Buffer_Len = bvlc6_encode_forwarded_npdu(
+        &BVLC6_Buffer[0], sizeof(BVLC6_Buffer), vmac_src, addr, npdu, npdu_len);
+    if (BVLC6_Buffer_Len <= 0) {
+        *result_code = BVLC6_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK;
+        *send_result = true;
+        *offset = 0;
+        return;
+    }
+    bip6_get_broadcast_addr(&bvlc_dest);
+    sent = bip6_send_mpdu(&bvlc_dest, &BVLC6_Buffer[0], BVLC6_Buffer_Len);
+    if (sent <= 0) {
+        *result_code = BVLC6_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK;
+        *send_result = true;
+        *offset = 0;
+        return;
+    }
+    bbmd6_send_pdu_bdt(&BVLC6_Buffer[0], BVLC6_Buffer_Len);
+    bbmd6_send_pdu_fdt(&BVLC6_Buffer[0], BVLC6_Buffer_Len, addr);
+    bbmd6_add_vmac(vmac_src, addr);
+    if (src) {
+        bvlc6_vmac_address_set(src, vmac_src);
+    }
+    /* Discard a confirmed request locally. Still forward the BVLL. */
+    if (npdu_confirmed_service(npdu, npdu_len)) {
+        *offset = 0;
+    }
+}
+
+/**
+ * 135-2024 §U.4.4 and §U.5. Forward Address-Resolution, or answer it.
+ */
+static void bbmd6_forward_address_resolution(
+    const BACNET_IP6_ADDRESS *addr,
+    const uint8_t *pdu,
+    uint16_t pdu_len,
+    uint16_t *result_code,
+    bool *send_result)
+{
+    int function_len = 0;
+    uint32_t vmac_src = 0;
+    uint32_t vmac_target = 0;
+    uint32_t vmac_me = 0;
+    BACNET_IP6_ADDRESS bvlc_dest = { 0 };
+    int sent = 0;
+    bool from_foreign_device = false;
+
+    if (!addr || !pdu || !result_code || !send_result) {
+        return;
+    }
+    if (bbmd6_address_match_self(addr)) {
+        return;
+    }
+    function_len =
+        bvlc6_decode_address_resolution(pdu, pdu_len, &vmac_src, &vmac_target);
+    if (!function_len) {
+        return;
+    }
+    bbmd6_add_vmac(vmac_src, addr);
+    vmac_me = Device_Object_Instance_Number();
+    if (vmac_target == vmac_me) {
+        bvlc6_send_address_resolution_ack(addr, vmac_me, vmac_src);
+        return;
+    }
+    from_foreign_device = bbmd6_address_in_fdt(addr);
+    BVLC6_Buffer_Len = bvlc6_encode_forwarded_address_resolution(
+        &BVLC6_Buffer[0], sizeof(BVLC6_Buffer), vmac_src, vmac_target, addr);
+    if (BVLC6_Buffer_Len <= 0) {
+        if (from_foreign_device) {
+            *result_code = BVLC6_RESULT_ADDRESS_RESOLUTION_NAK;
+            *send_result = true;
+        }
+        return;
+    }
+    if (from_foreign_device) {
+        bip6_get_broadcast_addr(&bvlc_dest);
+        sent = bip6_send_mpdu(&bvlc_dest, &BVLC6_Buffer[0], BVLC6_Buffer_Len);
+        bbmd6_send_pdu_bdt(&BVLC6_Buffer[0], BVLC6_Buffer_Len);
+        bbmd6_send_pdu_fdt(&BVLC6_Buffer[0], BVLC6_Buffer_Len, addr);
+        if (sent <= 0) {
+            *result_code = BVLC6_RESULT_ADDRESS_RESOLUTION_NAK;
+            *send_result = true;
+        }
+    } else {
+        /* Local multicast domain. Do not NAK this path. */
+        bbmd6_send_pdu_bdt(&BVLC6_Buffer[0], BVLC6_Buffer_Len);
+        bbmd6_send_pdu_fdt(&BVLC6_Buffer[0], BVLC6_Buffer_Len, NULL);
+    }
+}
+
+/**
+ * 135-2024 §U.4.4 and §U.5. Forward or answer Forwarded-Address-Resolution.
+ * A message that is not from a BDT peer is discarded with no BVLC-Result.
+ */
+static void bbmd6_forwarded_address_resolution(
+    const BACNET_IP6_ADDRESS *addr, const uint8_t *pdu, uint16_t pdu_len)
+{
+    int function_len = 0;
+    uint32_t vmac_src = 0;
+    uint32_t vmac_target = 0;
+    uint32_t vmac_me = 0;
+    BACNET_IP6_ADDRESS orig_addr = { 0 };
+    BACNET_IP6_ADDRESS bvlc_dest = { 0 };
+
+    if (!addr || !pdu || !bbmd6_address_in_bdt(addr)) {
+        return;
+    }
+    function_len = bvlc6_decode_forwarded_address_resolution(
+        pdu, pdu_len, &vmac_src, &vmac_target, &orig_addr);
+    if (!function_len) {
+        return;
+    }
+    bbmd6_add_vmac(vmac_src, &orig_addr);
+    vmac_me = Device_Object_Instance_Number();
+    if (vmac_target == vmac_me) {
+        bvlc6_send_address_resolution_ack(&orig_addr, vmac_me, vmac_src);
+        return;
+    }
+    BVLC6_Buffer_Len = bvlc6_encode_forwarded_address_resolution(
+        &BVLC6_Buffer[0], sizeof(BVLC6_Buffer), vmac_src, vmac_target,
+        &orig_addr);
+    if (BVLC6_Buffer_Len <= 0) {
+        return;
+    }
+    bip6_get_broadcast_addr(&bvlc_dest);
+    bip6_send_mpdu(&bvlc_dest, &BVLC6_Buffer[0], BVLC6_Buffer_Len);
+    bbmd6_send_pdu_fdt(&BVLC6_Buffer[0], BVLC6_Buffer_Len, NULL);
 }
 #endif
 
@@ -974,7 +1306,6 @@ int bvlc6_bbmd_disabled_handler(
 }
 
 #if defined(BACDL_BIP6) && BBMD6_ENABLED
-#warning FIXME: Needs ported to IPv6
 /**
  * Use this handler when you are a BBMD.
  * Sets the BVLC6_Function_Code in case it is needed later.
@@ -1030,16 +1361,17 @@ int bvlc6_bbmd_enabled_handler(
                 }
                 break;
             case BVLC6_REGISTER_FOREIGN_DEVICE:
-                result_code = BVLC6_RESULT_REGISTER_FOREIGN_DEVICE_NAK;
-                send_result = true;
+                bbmd6_register_foreign_device(
+                    addr, pdu, pdu_len, &result_code, &send_result);
                 break;
             case BVLC6_DELETE_FOREIGN_DEVICE:
-                result_code = BVLC6_RESULT_DELETE_FOREIGN_DEVICE_NAK;
-                send_result = true;
+                bbmd6_delete_foreign_device(
+                    addr, pdu, pdu_len, &result_code, &send_result);
                 break;
             case BVLC6_DISTRIBUTE_BROADCAST_TO_NETWORK:
-                result_code = BVLC6_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK;
-                send_result = true;
+                bbmd6_distribute_broadcast(
+                    addr, src, pdu, pdu_len, header_len, &result_code,
+                    &send_result, &offset);
                 break;
             case BVLC6_ORIGINAL_UNICAST_NPDU:
                 /* This message is used to send directed NPDUs to
@@ -1071,41 +1403,33 @@ int bvlc6_bbmd_enabled_handler(
                            "registered as a foreign device.\n");
                     break;
                 }
+                if (bbmd6_address_match_self(addr)) {
+                    PRINTF("BIP6: Ignore Original-Broadcast-NPDU from me!\n");
+                    break;
+                }
                 function_len = bvlc6_decode_original_broadcast(
                     pdu, pdu_len, &vmac_src, NULL, 0, &npdu_len);
                 if (function_len) {
                     offset = header_len + (function_len - npdu_len);
                     npdu = &mtu[offset];
-                    /* BTL test: verifies that the IUT will quietly
-                       discard any Confirmed-Request-PDU, whose
-                       destination address is a multicast or
-                       broadcast address, received from the
-                       network layer. */
+                    /* 135-2024 §U.4.4: forward every local broadcast. */
+                    BVLC6_Buffer_Len = bvlc6_encode_forwarded_npdu(
+                        &BVLC6_Buffer[0], sizeof(BVLC6_Buffer), vmac_src, addr,
+                        npdu, npdu_len);
+                    if (BVLC6_Buffer_Len > 0) {
+                        bbmd6_send_pdu_bdt(&BVLC6_Buffer[0], BVLC6_Buffer_Len);
+                        bbmd6_send_pdu_fdt(
+                            &BVLC6_Buffer[0], BVLC6_Buffer_Len, NULL);
+                    }
+                    /* Discard a confirmed request locally. */
                     if (npdu_confirmed_service(npdu, npdu_len)) {
                         offset = 0;
                         PRINTF("BIP6: Original-Broadcast-NPDU: "
                                "Confirmed Service! Discard!");
-                    } else {
-                        /*  Upon receipt of a BVLL Original-Broadcast-NPDU
-                            message from the local multicast domain, a BBMD
-                            shall construct a BVLL Forwarded-NPDU message and
-                            unicast it to each entry in its BDT. In addition,
-                            the constructed BVLL Forwarded-NPDU message shall
-                            be unicast to each foreign device currently in
-                            the BBMD's FDT */
-                        BVLC6_Buffer_Len = bvlc6_encode_forwarded_npdu(
-                            &BVLC6_Buffer[0], sizeof(BVLC6_Buffer), vmac_src,
-                            addr, npdu, npdu_len);
-                        bbmd6_send_pdu_bdt(&BVLC6_Buffer[0], BVLC6_Buffer_Len);
-                        bbmd6_send_pdu_fdt(&BVLC6_Buffer[0], BVLC6_Buffer_Len);
                     }
-                    if (!bbmd6_address_match_self(addr)) {
-                        /* The Virtual MAC address table shall be updated
-                           using the respective parameter values of the
-                           incoming messages. */
-                        bbmd6_add_vmac(vmac_src, addr);
-                        bvlc6_vmac_address_set(src, vmac_src);
-                    }
+                    /* 135-2024 §U.5: update the VMAC table. */
+                    bbmd6_add_vmac(vmac_src, addr);
+                    bvlc6_vmac_address_set(src, vmac_src);
                 }
                 break;
             case BVLC6_FORWARDED_NPDU:
@@ -1124,35 +1448,33 @@ int bvlc6_bbmd_enabled_handler(
                         a BBMD shall construct a BVLL Forwarded-NPDU and
                         transmit it via multicast to B/IPv6 devices in the
                         local multicast domain. */
+                    /* Keep the original source address from the message. */
                     BVLC6_Buffer_Len = bvlc6_encode_forwarded_npdu(
-                        &BVLC6_Buffer[0], sizeof(BVLC6_Buffer), vmac_src, addr,
-                        npdu, npdu_len);
-                    bip6_get_broadcast_addr(&bvlc_dest);
-                    bip6_send_mpdu(
-                        &bvlc_dest, &BVLC6_Buffer[0], BVLC6_Buffer_Len);
-                    /*  In addition, the constructed BVLL Forwarded-NPDU
-                        message shall be unicast to each foreign device in
-                        the BBMD's FDT. If the BBMD is unable to transmit
-                        the Forwarded-NPDU, or the message was not received
-                        from a BBMD which is in the receiving BBMD's BDT,
-                        no BVLC-Result shall be returned and the message
-                        shall be discarded. */
-                    bbmd6_send_pdu_fdt(&BVLC6_Buffer[0], BVLC6_Buffer_Len);
-                    if (!bbmd6_address_match_self(addr)) {
-                        /* The Virtual MAC address table shall be updated
-                           using the respective parameter values of the
-                           incoming messages. */
-                        bbmd6_add_vmac(vmac_src, &fwd_address);
-                        bvlc6_vmac_address_set(src, vmac_src);
+                        &BVLC6_Buffer[0], sizeof(BVLC6_Buffer), vmac_src,
+                        &fwd_address, npdu, npdu_len);
+                    if (BVLC6_Buffer_Len > 0) {
+                        bip6_get_broadcast_addr(&bvlc_dest);
+                        bip6_send_mpdu(
+                            &bvlc_dest, &BVLC6_Buffer[0], BVLC6_Buffer_Len);
+                        bbmd6_send_pdu_fdt(
+                            &BVLC6_Buffer[0], BVLC6_Buffer_Len, NULL);
+                    } else {
+                        offset = 0;
                     }
+                    if (npdu_confirmed_service(npdu, npdu_len)) {
+                        offset = 0;
+                    }
+                    /* 135-2024 §U.5: the original node, not the peer BBMD. */
+                    bbmd6_add_vmac(vmac_src, &fwd_address);
+                    bvlc6_vmac_address_set(src, vmac_src);
                 }
                 break;
             case BVLC6_FORWARDED_ADDRESS_RESOLUTION:
-                result_code = BVLC6_RESULT_ADDRESS_RESOLUTION_NAK;
-                send_result = true;
+                bbmd6_forwarded_address_resolution(addr, pdu, pdu_len);
                 break;
             case BVLC6_ADDRESS_RESOLUTION:
-                bbmd6_address_resolution_handler(addr, pdu, pdu_len);
+                bbmd6_forward_address_resolution(
+                    addr, pdu, pdu_len, &result_code, &send_result);
                 break;
             case BVLC6_ADDRESS_RESOLUTION_ACK:
                 bbmd6_address_resolution_ack_handler(addr, pdu, pdu_len);
@@ -1279,6 +1601,25 @@ uint8_t bvlc6_get_function_code(void)
 }
 
 /**
+ * @brief Get BBMD_Accept_FD_Registrations for B/IPv6.
+ * @return true when foreign device registration is accepted
+ */
+bool bvlc6_bbmd_accept_fd_registrations(void)
+{
+    return BBMD6_Accept_FD_Registrations;
+}
+
+/**
+ * @brief Set BBMD_Accept_FD_Registrations for B/IPv6.
+ * 135-2024 §12.56.39. Apply this when port changes are activated.
+ * @param flag - true to accept registrations
+ */
+void bvlc6_bbmd_accept_fd_registrations_set(bool flag)
+{
+    BBMD6_Accept_FD_Registrations = flag;
+}
+
+/**
  * Cleanup any memory usage
  */
 void bvlc6_cleanup(void)
@@ -1300,6 +1641,7 @@ void bvlc6_init(void)
 #endif
     BVLC6_Result_Code = BVLC6_RESULT_SUCCESSFUL_COMPLETION;
     BVLC6_Function_Code = BVLC6_RESULT;
+    BBMD6_Accept_FD_Registrations = true;
     bvlc6_address_set(
         &Remote_BBMD, 0, 0, 0, 0, 0, 0, 0, BIP6_MULTICAST_GROUP_ID);
     Remote_BBMD.port = 0;

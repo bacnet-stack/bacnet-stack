@@ -96,7 +96,7 @@ int bip6_send_mpdu(
         Test_Sent_Message_Buffer_Length = 0;
     }
 
-    return 0;
+    return (int)mtu_len;
 }
 
 /**
@@ -617,6 +617,116 @@ static void test_BVLC6_Address_To_ASCII(void)
     }
 }
 
+/**
+ * 135-2024 §U.4.4, §U.4.5.3, §U.4.5.4, §U.4.5.5, §U.5.
+ * BBMD registration, deletion, and Forwarded-NPDU source address.
+ */
+static void test_BBMD_Enabled_Foreign_Device_And_Forward(void)
+{
+    uint8_t mtu[MAX_MPDU] = { 0 };
+    uint16_t mtu_len = 0;
+    uint16_t result_code = 0;
+    uint32_t vmac_src = 0;
+    uint16_t npdu_len = 0;
+    int function_len = 0;
+    int offset = 0;
+    BACNET_ADDRESS src = { 0 };
+    BACNET_IP6_ADDRESS orig_addr = { 0 };
+    BACNET_IP6_ADDRESS decoded_addr = { 0 };
+    BACNET_IP6_FOREIGN_DEVICE_TABLE_ENTRY *fdt = NULL;
+    BACNET_IP6_BROADCAST_DISTRIBUTION_TABLE_ENTRY *bdt = NULL;
+    uint8_t npdu[4] = { 0x01, 0x00, 0x10, 0x08 };
+    unsigned sent_before = 0;
+
+    test_setup();
+    bvlc6_bbmd_accept_fd_registrations_set(true);
+    mtu_len = bvlc6_encode_register_foreign_device(
+        mtu, sizeof(mtu), TD.Device_ID, 60);
+    offset = bvlc6_bbmd_enabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Message_Type == BVLC6_RESULT);
+    function_len = bvlc6_decode_result(
+        Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length, &vmac_src,
+        &result_code);
+    assert(function_len > 0);
+    assert(result_code == BVLC6_RESULT_SUCCESSFUL_COMPLETION);
+    fdt = bvlc6_fdt_list();
+    assert(fdt);
+    assert(fdt->valid);
+    assert(fdt->ttl_seconds == 60);
+    assert(fdt->ttl_seconds_remaining == 90);
+    assert(!bvlc6_address_different(&fdt->bip6_address, &TD.BIP6_Addr));
+
+    bvlc6_maintenance_timer(90);
+    assert(!fdt->valid);
+
+    mtu_len = bvlc6_encode_register_foreign_device(
+        mtu, sizeof(mtu), TD.Device_ID, 60);
+    bvlc6_bbmd_enabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+    assert(fdt->valid);
+    mtu_len = bvlc6_encode_delete_foreign_device(
+        mtu, sizeof(mtu), IUT.Device_ID, &TD.BIP6_Addr);
+    bvlc6_bbmd_enabled_handler(&IUT.BIP6_Addr, &src, mtu, mtu_len);
+    function_len = bvlc6_decode_result(
+        Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length, &vmac_src,
+        &result_code);
+    assert(function_len > 0);
+    assert(result_code == BVLC6_RESULT_SUCCESSFUL_COMPLETION);
+    assert(!fdt->valid);
+
+    sent_before = Test_Sent_Count;
+    mtu_len = bvlc6_encode_distribute_broadcast_to_network(
+        mtu, sizeof(mtu), TD.Device_ID, npdu, sizeof(npdu));
+    offset = bvlc6_bbmd_enabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Count > sent_before);
+    assert(Test_Sent_Message_Type == BVLC6_RESULT);
+    function_len = bvlc6_decode_result(
+        Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length, &vmac_src,
+        &result_code);
+    assert(function_len > 0);
+    assert(result_code == BVLC6_RESULT_DISTRIBUTE_BROADCAST_TO_NETWORK_NAK);
+
+    bvlc6_bbmd_accept_fd_registrations_set(false);
+    mtu_len = bvlc6_encode_register_foreign_device(
+        mtu, sizeof(mtu), TD.Device_ID, 60);
+    bvlc6_bbmd_enabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+    function_len = bvlc6_decode_result(
+        Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length, &vmac_src,
+        &result_code);
+    assert(function_len > 0);
+    assert(result_code == BVLC6_RESULT_REGISTER_FOREIGN_DEVICE_NAK);
+    assert(!fdt->valid);
+
+    test_setup();
+    bdt = bvlc6_bdt_list();
+    assert(bdt);
+    bdt->valid = true;
+    bvlc6_address_copy(&bdt->bip6_address, &TD.BIP6_Addr);
+    bvlc6_address_set(&orig_addr, 0x2001, 0x0DBB, 0, 0, 0, 0, 0, 0x0099);
+    orig_addr.port = 0xBAC0;
+    mtu_len = bvlc6_encode_forwarded_npdu(
+        mtu, sizeof(mtu), TD.Device_ID, &orig_addr, npdu, sizeof(npdu));
+    offset = bvlc6_bbmd_enabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+    assert(offset > 0);
+    assert(Test_Sent_Message_Type == BVLC6_FORWARDED_NPDU);
+    assert(!bvlc6_address_different(
+        &Test_Sent_Message_Dest, &IUT.BIP6_Broadcast_Addr));
+    function_len = bvlc6_decode_forwarded_npdu(
+        Test_Sent_Message_Buffer, Test_Sent_Message_Buffer_Length, &vmac_src,
+        &decoded_addr, NULL, 0, &npdu_len);
+    assert(function_len > 0);
+    assert(vmac_src == TD.Device_ID);
+    assert(!bvlc6_address_different(&decoded_addr, &orig_addr));
+
+    sent_before = Test_Sent_Count;
+    mtu_len = bvlc6_encode_forwarded_address_resolution(
+        mtu, sizeof(mtu), TD.Device_ID, 1, &orig_addr);
+    offset = bvlc6_bbmd_enabled_handler(&orig_addr, &src, mtu, mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Count == sent_before);
+}
+
 int main(void)
 {
     test_BBMD_Header_BufferTooSmall();
@@ -629,6 +739,7 @@ int main(void)
     test_Forwarded_NPDU_Foreign_Device_Filter();
     test_VMAC_Cache_Miss_Address_Resolution();
     test_BVLC6_Address_To_ASCII();
+    test_BBMD_Enabled_Foreign_Device_And_Forward();
 
     VMAC_Cleanup();
 
