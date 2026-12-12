@@ -838,25 +838,33 @@ static void bbmd6_forward_address_resolution(
     BACNET_IP6_ADDRESS bvlc_dest = { 0 };
     int sent = 0;
     bool from_foreign_device = false;
+    bool from_self = false;
 
     if (!addr || !pdu || !result_code || !send_result) {
         return;
     }
-    if (bbmd6_address_match_self(addr)) {
-        return;
-    }
+    from_self = bbmd6_address_match_self(addr);
     function_len =
         bvlc6_decode_address_resolution(pdu, pdu_len, &vmac_src, &vmac_target);
     if (!function_len) {
         return;
     }
-    bbmd6_add_vmac(vmac_src, addr);
+    /* 135-2024 §U.5: do not learn this node's own looped-back request. */
+    if (!from_self) {
+        bbmd6_add_vmac(vmac_src, addr);
+    }
     vmac_me = Device_Object_Instance_Number();
     if (vmac_target == vmac_me) {
-        bvlc6_send_address_resolution_ack(addr, vmac_me, vmac_src);
+        if (!from_self) {
+            bvlc6_send_address_resolution_ack(addr, vmac_me, vmac_src);
+        }
         return;
     }
-    from_foreign_device = bbmd6_address_in_fdt(addr);
+    /* 135-2024 §U.4.4: a local Address-Resolution, including this node's
+       own multicast, is unicast to the BDT and the FDT. */
+    if (!from_self) {
+        from_foreign_device = bbmd6_address_in_fdt(addr);
+    }
     BVLC6_Buffer_Len = bvlc6_encode_forwarded_address_resolution(
         &BVLC6_Buffer[0], sizeof(BVLC6_Buffer), vmac_src, vmac_target, addr);
     if (BVLC6_Buffer_Len <= 0) {
@@ -1138,6 +1146,11 @@ static void bbmd6_forwarded_address_resolution_answer(
     BACNET_IP6_ADDRESS orig_addr = { 0 };
 
     if (!addr || !pdu) {
+        return;
+    }
+    /* 135-2024 §U.2.5: a foreign device receives this unicast from its BBMD. */
+    if ((Remote_BBMD.port != 0) &&
+        bvlc6_address_different(&Remote_BBMD, addr)) {
         return;
     }
     function_len = bvlc6_decode_forwarded_address_resolution(
