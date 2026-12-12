@@ -162,6 +162,15 @@ static void testLogs(void)
     zassert_true(test_buffer_size == buffer_size, NULL);
     status = Audit_Log_Buffer_Size_Set(instance, original_buffer_size);
     zassert_true(status, NULL);
+    /* shrinking an empty log must not iterate over unused capacity */
+    status = Audit_Log_Buffer_Size_Set(instance, (uint32_t)INT_MAX);
+    zassert_true(status, NULL);
+    status = Audit_Log_Buffer_Size_Set(instance, 0);
+    zassert_true(status, NULL);
+    record_count = Audit_Log_Record_Count(instance);
+    zassert_true(record_count == 0, NULL);
+    status = Audit_Log_Buffer_Size_Set(instance, original_buffer_size);
+    zassert_true(status, NULL);
     /* Log Buffer records manipulation */
     record_count = Audit_Log_Record_Count(instance);
     zassert_true(record_count == 0, NULL);
@@ -206,6 +215,19 @@ static void testLogs(void)
     zassert_true(
         BIT_CHECK(record->log_datum.log_status, LOG_STATUS_LOG_DISABLED) == 0,
         NULL);
+
+    /* shrinking a populated log must leave only buffer_size records */
+    Audit_Log_Record_Status_Insert(instance, LOG_STATUS_LOG_INTERRUPTED, true);
+    Audit_Log_Record_Status_Insert(instance, LOG_STATUS_BUFFER_PURGED, true);
+    record_count = Audit_Log_Record_Count(instance);
+    zassert_true(record_count == 3, "record_count: %d", record_count);
+    buffer_size = 1;
+    status = Audit_Log_Buffer_Size_Set(instance, buffer_size);
+    zassert_true(status, NULL);
+    test_buffer_size = Audit_Log_Buffer_Size(instance);
+    zassert_true(test_buffer_size == buffer_size, NULL);
+    record_count = Audit_Log_Record_Count(instance);
+    zassert_true(record_count == buffer_size, "record_count: %d", record_count);
 
     Audit_Log_Cleanup();
 }
