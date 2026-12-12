@@ -78,6 +78,16 @@ static dlmstp_hook_frame_rx_complete_cb Valid_Frame_Rx_Callback;
 static dlmstp_hook_frame_rx_complete_cb Valid_Frame_Not_For_Us_Rx_Callback;
 static dlmstp_hook_frame_rx_complete_cb Invalid_Frame_Rx_Callback;
 static DLMSTP_STATISTICS DLMSTP_Statistics;
+/* protects DLMSTP_Statistics: updated by the MS/TP thread,
+   read and reset by the application thread */
+static pthread_mutex_t Statistics_Mutex = PTHREAD_MUTEX_INITIALIZER;
+#define DLMSTP_STATS_INC(counter)                \
+    do {                                         \
+        pthread_mutex_lock(&Statistics_Mutex);   \
+        DLMSTP_Statistics.counter++;             \
+        pthread_mutex_unlock(&Statistics_Mutex); \
+    } while (0)
+static bool DLMSTP_Atexit_Registered;
 static bool DLMSTP_Initialized;
 
 /**
@@ -206,6 +216,9 @@ uint16_t MSTP_Get_Send(struct mstp_port_struct_t *mstp_port, unsigned timeout)
         &mstp_port->OutputBuffer[0], /* <-- loading this */
         mstp_port->OutputBufferSize, frame_type, pkt->destination_mac,
         mstp_port->This_Station, (uint8_t *)&pkt->buffer[0], pkt->length);
+    if (pdu_len > 0) {
+        DLMSTP_STATS_INC(transmit_pdu_counter);
+    }
     (void)Ringbuf_Pop(&PDU_Queue, NULL);
     pthread_mutex_unlock(&Ring_Buffer_Mutex);
 
@@ -297,7 +310,9 @@ uint16_t MSTP_Get_Reply(struct mstp_port_struct_t *mstp_port, unsigned timeout)
             &mstp_port->OutputBuffer[0], /* <-- loading this */
             mstp_port->OutputBufferSize, frame_type, pkt->destination_mac,
             mstp_port->This_Station, (uint8_t *)&pkt->buffer[0], pkt->length);
-        DLMSTP_Statistics.transmit_pdu_counter++;
+        if (pdu_len > 0) {
+            DLMSTP_STATS_INC(transmit_pdu_counter);
+        }
         /* This will pop the element no matter where we found it */
         (void)Ringbuf_Pop_Element(&PDU_Queue, (uint8_t *)pkt, NULL);
     }
@@ -322,7 +337,7 @@ void MSTP_Send_Frame(
     uint16_t nbytes)
 {
     RS485_Send_Frame(mstp_port, buffer, nbytes);
-    DLMSTP_Statistics.transmit_frame_counter++;
+    DLMSTP_STATS_INC(transmit_frame_counter);
 }
 
 /**
@@ -400,7 +415,7 @@ uint16_t dlmstp_receive(
        to put the reply (if necessary) and process it */
     if (pkt) {
         if (pkt->pdu_len) {
-            DLMSTP_Statistics.receive_pdu_counter++;
+            DLMSTP_STATS_INC(receive_pdu_counter);
             if (src) {
                 memmove(src, &pkt->address, sizeof(pkt->address));
             }
@@ -447,9 +462,9 @@ static void *dlmstp_thread(void *pArg)
             }
         }
         if (MSTP_Port.ReceivedValidFrame) {
-            DLMSTP_Statistics.receive_valid_frame_counter++;
+            DLMSTP_STATS_INC(receive_valid_frame_counter);
             if (MSTP_Port.FrameType == FRAME_TYPE_POLL_FOR_MASTER) {
-                DLMSTP_Statistics.poll_for_master_counter++;
+                DLMSTP_STATS_INC(poll_for_master_counter);
             }
             if (Valid_Frame_Rx_Callback) {
                 Valid_Frame_Rx_Callback(
@@ -459,7 +474,7 @@ static void *dlmstp_thread(void *pArg)
             }
             run_master = true;
         } else if (MSTP_Port.ReceivedValidFrameNotForUs) {
-            DLMSTP_Statistics.receive_valid_frame_not_for_us_counter++;
+            DLMSTP_STATS_INC(receive_valid_frame_not_for_us_counter);
             if (Valid_Frame_Not_For_Us_Rx_Callback) {
                 Valid_Frame_Not_For_Us_Rx_Callback(
                     MSTP_Port.SourceAddress, MSTP_Port.DestinationAddress,
@@ -470,8 +485,8 @@ static void *dlmstp_thread(void *pArg)
             /* we don't run the master state machine for this frame */
             MSTP_Port.ReceivedValidFrameNotForUs = false;
         } else if (MSTP_Port.ReceivedInvalidFrame) {
+            DLMSTP_STATS_INC(receive_invalid_frame_counter);
             if (Invalid_Frame_Rx_Callback) {
-                DLMSTP_Statistics.receive_invalid_frame_counter++;
                 Invalid_Frame_Rx_Callback(
                     MSTP_Port.SourceAddress, MSTP_Port.DestinationAddress,
                     MSTP_Port.FrameType, MSTP_Port.InputBuffer,
@@ -520,7 +535,7 @@ static void *dlmstp_thread(void *pArg)
                     if (master_state != MSTP_Port.master_state) {
                         if (MSTP_Port.master_state ==
                             MSTP_MASTER_STATE_NO_TOKEN) {
-                            DLMSTP_Statistics.lost_token_counter++;
+                            DLMSTP_STATS_INC(lost_token_counter);
                         }
                         master_state = MSTP_Port.master_state;
                     }
@@ -858,7 +873,9 @@ void dlmstp_set_frame_rx_start_callback(dlmstp_hook_frame_rx_start_cb cb_func)
  */
 void dlmstp_reset_statistics(void)
 {
+    pthread_mutex_lock(&Statistics_Mutex);
     memset(&DLMSTP_Statistics, 0, sizeof(struct dlmstp_statistics));
+    pthread_mutex_unlock(&Statistics_Mutex);
 }
 
 /**
@@ -870,7 +887,9 @@ void dlmstp_fill_statistics(struct dlmstp_statistics *statistics)
     if (statistics == NULL) {
         return;
     }
+    pthread_mutex_lock(&Statistics_Mutex);
     memmove(statistics, &DLMSTP_Statistics, sizeof(struct dlmstp_statistics));
+    pthread_mutex_unlock(&Statistics_Mutex);
 }
 
 /**
@@ -1132,6 +1151,14 @@ bool dlmstp_init(const char *ifname)
         exit(1);
     }
     DLMSTP_Initialized = true;
+    if (!DLMSTP_Atexit_Registered) {
+        /* registered once, after RS485_Initialize() registered its own
+           handler, so at exit (LIFO) the MS/TP thread is stopped and
+           joined before the serial port is closed, even when
+           dlmstp_init() is called more than once */
+        atexit(dlmstp_cleanup);
+        DLMSTP_Atexit_Registered = true;
+    }
 
     return true;
 }

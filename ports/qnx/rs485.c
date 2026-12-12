@@ -59,6 +59,8 @@ static const char *RS485_Port_Name = "/dev/ser1";
 /* original serial port settings */
 static struct termios RS485_oldtio;
 static bool RS485_oldtio_valid = false;
+/* RS485_Cleanup() is registered with atexit() only once */
+static bool RS485_Atexit_Registered = false;
 /* drive the transmitter enable from RTS */
 static bool RS485_RTS_Control = false;
 /* statistics */
@@ -177,7 +179,11 @@ bool RS485_Set_Baud_Rate(uint32_t baud)
         case 19200:
         case 38400:
         case 57600:
+#ifdef __QNX__
+        /* QNX takes numeric baud rates; elsewhere rs485_speed() has
+           no Bxxxx constant for 76800 */
         case 76800:
+#endif
         case 115200:
             break;
         default:
@@ -445,8 +451,13 @@ bool RS485_Initialize(void)
         return false;
     }
     rs485_rts(RS485_Handle, false);
-    /* destructor */
-    atexit(RS485_Cleanup);
+    /* destructor for standalone RS485 users; registered once so that
+       re-initializing does not stack a handler that would run (LIFO)
+       before a datalink cleanup that still has to stop the MS/TP thread */
+    if (!RS485_Atexit_Registered) {
+        atexit(RS485_Cleanup);
+        RS485_Atexit_Registered = true;
+    }
     /* flush any data waiting */
     usleep(200000);
     (void)tcflush(RS485_Handle, TCIOFLUSH);

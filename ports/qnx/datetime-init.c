@@ -62,6 +62,32 @@ static struct timeval timeval_sum(struct timeval t0, struct timeval t1)
 }
 
 /**
+ * @brief Convert broken-down UTC calendar fields to seconds since the epoch
+ *  without consulting the local time zone (portable timegm()).
+ * @param tm - UTC calendar fields (tm_year, tm_mon, tm_mday, h:m:s)
+ * @return seconds since 1970-01-01T00:00:00Z
+ */
+static time_t utc_tm_to_time(const struct tm *tm)
+{
+    /* days from civil: H. Hinnant, proleptic Gregorian calendar */
+    long y = (long)tm->tm_year + 1900L;
+    long m = (long)tm->tm_mon + 1L;
+    long era, yoe, doy, doe, days;
+
+    if (m <= 2) {
+        y -= 1;
+    }
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = y - era * 400;
+    doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + (long)tm->tm_mday - 1;
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    days = era * 146097L + doe - 719468L;
+
+    return (time_t)days * 86400 + (time_t)tm->tm_hour * 3600 +
+        (time_t)tm->tm_min * 60 + (time_t)tm->tm_sec;
+}
+
+/**
  * @brief Set offset from the system clock.
  * @param bdate BACnet Date structure to hold local time
  * @param btime BACnet Time structure to hold local time
@@ -72,9 +98,19 @@ void datetime_timesync(BACNET_DATE *bdate, BACNET_TIME *btime, bool utc)
 {
     struct timeval tv_inp, tv_sys;
     struct tm *timeinfo;
+    struct tm tm_buf;
     time_t rawtime;
     time(&rawtime);
-    timeinfo = localtime(&rawtime);
+    /* UTC fields are converted without going through the local time
+       zone, so the host's current DST state cannot skew the result */
+    if (utc) {
+        timeinfo = gmtime_r(&rawtime, &tm_buf);
+    } else {
+        timeinfo = localtime_r(&rawtime, &tm_buf);
+    }
+    if (!timeinfo) {
+        return;
+    }
     /* fixme: only set the time if off by some amount */
     if (bdate) {
         timeinfo->tm_year = bdate->year - 1900;
@@ -86,22 +122,20 @@ void datetime_timesync(BACNET_DATE *bdate, BACNET_TIME *btime, bool utc)
         timeinfo->tm_min = btime->min;
         timeinfo->tm_sec = btime->sec;
     }
-    if (!utc) {
+    if (utc) {
+        tv_inp.tv_sec = utc_tm_to_time(timeinfo);
+    } else {
+        /* let mktime() decide DST for the requested local date */
         timeinfo->tm_isdst = -1;
+        tv_inp.tv_sec = mktime(timeinfo);
     }
-    tv_inp.tv_sec = mktime(timeinfo);
     if (btime) {
         tv_inp.tv_usec = btime->hundredths * 10000;
     } else {
         tv_inp.tv_usec = 0;
     }
     if (gettimeofday(&tv_sys, NULL) == 0) {
-        if (utc) {
-            Time_Offset = timeval_diff(tv_inp, tv_sys);
-            Time_Offset.tv_sec -= (timezone - timeinfo->tm_isdst * 3600);
-        } else {
-            Time_Offset = timeval_diff(tv_inp, tv_sys);
-        }
+        Time_Offset = timeval_diff(tv_inp, tv_sys);
 #if PRINT_ENABLED
         debug_printf(
             "Time offset = %ld seconds + %ld microseconds\n",
