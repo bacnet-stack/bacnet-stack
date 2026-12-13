@@ -475,6 +475,71 @@ static void test_Forwarded_NPDU_Foreign_Device_Filter(void)
     test_cleanup();
 }
 
+/**
+ * 135-2024 §5.4 ConfirmedBroadcastReceived.
+ * A non-BBMD discards a confirmed request in a Forwarded-NPDU.
+ * The BBMD still forwards that request.
+ */
+static void test_Forwarded_NPDU_Confirmed_Discard(void)
+{
+    uint8_t mtu[MAX_MPDU] = { 0 };
+    /* Local confirmed request. No DNET. */
+    uint8_t confirmed_npdu[4] = { 0x01, 0x04, 0x00, 0x0C };
+    uint8_t unconfirmed_npdu[4] = { 0x01, 0x00, 0x10, 0x08 };
+    uint16_t mtu_len = 0;
+    BACNET_IP6_ADDRESS fwd_addr = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    BACNET_IP6_BROADCAST_DISTRIBUTION_TABLE_ENTRY *bdt = NULL;
+    int offset = 0;
+    unsigned sent_before = 0;
+
+    test_setup();
+    bvlc6_address_set(&fwd_addr, 0xFD00, 0, 0, 0, 0, 0, 0, 0x0042);
+    fwd_addr.port = 0xBAC0U;
+    mtu_len = bvlc6_encode_forwarded_npdu(
+        mtu, sizeof(mtu), 4242, &fwd_addr, confirmed_npdu,
+        sizeof(confirmed_npdu));
+    assert(mtu_len > 0);
+    offset = bvlc6_bbmd_disabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+    assert(offset == 0);
+    assert(VMAC_Find_By_Key(4242) != NULL);
+
+    mtu_len = bvlc6_encode_forwarded_npdu(
+        mtu, sizeof(mtu), 4243, &fwd_addr, unconfirmed_npdu,
+        sizeof(unconfirmed_npdu));
+    assert(mtu_len > 0);
+    offset = bvlc6_bbmd_disabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+    assert(offset > 0);
+    assert(VMAC_Find_By_Key(4243) != NULL);
+
+    test_setup();
+    TD.BIP6_Addr.port = 0xBAC0U;
+    bvlc6_register_with_bbmd(&TD.BIP6_Addr, 60);
+    mtu_len = bvlc6_encode_forwarded_npdu(
+        mtu, sizeof(mtu), 4242, &fwd_addr, confirmed_npdu,
+        sizeof(confirmed_npdu));
+    offset = bvlc6_bbmd_disabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+    assert(offset == 0);
+    assert(VMAC_Find_By_Key(4242) != NULL);
+
+    test_setup();
+    bdt = bvlc6_bdt_list();
+    assert(bdt);
+    bdt->valid = true;
+    bvlc6_address_copy(&bdt->bip6_address, &TD.BIP6_Addr);
+    mtu_len = bvlc6_encode_original_broadcast(
+        mtu, sizeof(mtu), TD.Device_ID, confirmed_npdu, sizeof(confirmed_npdu));
+    assert(mtu_len > 0);
+    sent_before = Test_Sent_Count;
+    offset = bvlc6_bbmd_enabled_handler(&TD.BIP6_Addr, &src, mtu, mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Count > sent_before);
+    assert(Test_Sent_Message_Type == BVLC6_FORWARDED_NPDU);
+    assert(VMAC_Find_By_Key(TD.Device_ID) != NULL);
+
+    test_cleanup();
+}
+
 static void test_VMAC_Cache_Miss_Address_Resolution(void)
 {
     uint8_t pdu[4] = { 0x01, 0x00, 0x10, 0x08 };
@@ -893,6 +958,7 @@ int main(void)
     test_VMAC_Ageing();
     test_Forwarded_NPDU_Flood_Bounded();
     test_Forwarded_NPDU_Foreign_Device_Filter();
+    test_Forwarded_NPDU_Confirmed_Discard();
     test_VMAC_Cache_Miss_Address_Resolution();
     test_BVLC6_Address_To_ASCII();
     test_BBMD_Enabled_Foreign_Device_And_Forward();

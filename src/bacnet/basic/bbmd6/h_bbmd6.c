@@ -1314,6 +1314,15 @@ int bvlc6_bbmd_disabled_handler(
                         bbmd6_add_vmac(vmac_src, &fwd_address);
                         bvlc6_vmac_address_set(src, vmac_src);
                         offset = header_len + (function_len - npdu_len);
+                        /* 135-2024 §5.4: discard a confirmed request whose
+                           destination is a broadcast. A local broadcast has
+                           no DNET, so the NPDU handler does not reject it. */
+                        npdu = &mtu[offset];
+                        if (npdu_confirmed_service(npdu, npdu_len)) {
+                            offset = 0;
+                            PRINTF("BIP6: Forwarded-NPDU: "
+                                   "Confirmed Service! Discard!");
+                        }
                     } else {
                         PRINTF("BIP6: Forwarded-NPDU: Unable to decode!\n");
                     }
