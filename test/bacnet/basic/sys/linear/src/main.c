@@ -80,6 +80,13 @@ void testLinearInterpolateRound(void)
     zassert_equal(y2, 80, NULL);
     y2 = (uint16_t)linear_interpolate_round(1, 65535, 65535, 80, 20);
     zassert_equal(y2, 20, NULL);
+
+    zassert_true(
+        linear_interpolate(10.0f, 10.0f, 10.0f, 42.0f, 100.0f) >= 41.9f &&
+            linear_interpolate(10.0f, 10.0f, 10.0f, 42.0f, 100.0f) <= 42.1f,
+        NULL);
+    y2 = (uint16_t)linear_interpolate_round(10.0f, 10.0f, 10.0f, 42.0f, 100.0f);
+    zassert_equal(y2, 42, NULL);
 }
 
 /**
@@ -116,6 +123,9 @@ void testLinearInterpolateInt(void)
 
     y2 = linear_interpolate_int(1, 100 / 2, 100, 1, 65535);
     zassert_equal(y2, 32437, NULL);
+
+    zassert_equal(linear_interpolate_int(10, 10, 10, 42, 100), 42, NULL);
+    zassert_equal(linear_interpolate_int(10, 10, 10, 100, 42), 100, NULL);
 }
 
 /**

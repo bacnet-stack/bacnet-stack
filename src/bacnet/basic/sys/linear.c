@@ -27,6 +27,9 @@ float linear_interpolate(float x1, float x2, float x3, float y1, float y3)
 {
     float y2;
 
+    if (!((x3 < x1) || (x3 > x1))) {
+        return y1;
+    }
     if (y3 > y1) {
         y2 = y1 + (((x2 - x1) * (y3 - y1)) / (x3 - x1));
     } else {
@@ -79,6 +82,9 @@ long linear_interpolate_int(long x1, long x2, long x3, long y1, long y3)
 {
     long y2;
 
+    if (x3 == x1) {
+        return y1;
+    }
     if (y3 > y1) {
         y2 = y1 + (((x2 - x1) * (y3 - y1)) / (x3 - x1));
     } else {
