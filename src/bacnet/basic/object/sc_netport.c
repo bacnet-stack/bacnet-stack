@@ -40,6 +40,9 @@
 #define SC_WAIT_CONNECT_MIN 5
 #define SC_WAIT_CONNECT_MAX 300
 
+/* Active certificate files copied on apply or discard stay within this size. */
+#define SC_CERT_FILE_COPY_MAX 65536U
+
 static void sc_binding_parse(char *str, uint16_t *port, char **ifname)
 {
     char *p = NULL;
@@ -567,6 +570,111 @@ bool Network_Port_Issuer_Certificate_File_Set(
     params->Issuer_Certificate_Files[index] = value;
 
     return true;
+}
+
+/**
+ * @brief Store a local certificate path and deny it as a BACnet File target.
+ * @param dest Destination buffer.
+ * @param dest_size Size of dest, including the NUL.
+ * @param pathname Path to store, or NULL to clear.
+ * @return true when dest was updated.
+ */
+static bool
+sc_store_denied_path(char *dest, size_t dest_size, const char *pathname)
+{
+    size_t len = 0;
+
+    if (!dest || (dest_size == 0)) {
+        return false;
+    }
+    if (!pathname || (pathname[0] == '\0')) {
+        dest[0] = '\0';
+        return true;
+    }
+    len = strlen(pathname);
+    if (len >= dest_size) {
+        return false;
+    }
+    /* Register the denied path before the function stores it. */
+    if (!filename_denied_path_add(pathname)) {
+        return false;
+    }
+    memcpy(dest, pathname, len + 1U);
+
+    return true;
+}
+
+const char *
+Network_Port_Operational_Certificate_File_Path(uint32_t object_instance)
+{
+    BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
+
+    if (!params) {
+        return NULL;
+    }
+
+    return params->Operational_Certificate_File_Path;
+}
+
+bool Network_Port_Operational_Certificate_File_Path_Set(
+    uint32_t object_instance, const char *pathname)
+{
+    BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
+
+    if (!params) {
+        return false;
+    }
+
+    return sc_store_denied_path(
+        params->Operational_Certificate_File_Path,
+        sizeof(params->Operational_Certificate_File_Path), pathname);
+}
+
+const char *Network_Port_Issuer_Certificate_File_Path(
+    uint32_t object_instance, uint8_t index)
+{
+    BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
+
+    if (!params || (index >= BACNET_ISSUER_CERT_FILE_MAX)) {
+        return NULL;
+    }
+
+    return params->Issuer_Certificate_File_Path[index];
+}
+
+bool Network_Port_Issuer_Certificate_File_Path_Set(
+    uint32_t object_instance, uint8_t index, const char *pathname)
+{
+    BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
+
+    if (!params || (index >= BACNET_ISSUER_CERT_FILE_MAX)) {
+        return false;
+    }
+
+    return sc_store_denied_path(
+        params->Issuer_Certificate_File_Path[index],
+        sizeof(params->Issuer_Certificate_File_Path[index]), pathname);
+}
+
+bool Network_Port_SC_Certificate_File_Reload(uint32_t object_instance)
+{
+    BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
+
+    if (!params) {
+        return false;
+    }
+
+    return params->Certificate_File_Reload;
+}
+
+void Network_Port_SC_Certificate_File_Reload_Set(
+    uint32_t object_instance, bool reload)
+{
+    BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
+
+    if (params) {
+        params->Certificate_File_Reload = reload;
+    }
 }
 
 /**
@@ -1892,6 +2000,136 @@ bool Network_Port_SC_Local_UUID_Set(
     return true;
 }
 
+/**
+ * @brief Copy one local file onto another.
+ *  Uses the device-local file API, so a denied active path can be updated
+ *  and the File changed callback is not invoked.
+ * @param src Source pathname.
+ * @param dst Destination pathname.
+ * @param changed Set when dst bytes were replaced. May be NULL.
+ * @return false when the copy cannot be completed.
+ */
+static bool sc_local_file_copy(const char *src, const char *dst, bool *changed)
+{
+    BACNET_UNSIGNED_INTEGER src_size = 0;
+    BACNET_UNSIGNED_INTEGER dst_size = 0;
+    uint8_t *src_buf = NULL;
+    uint8_t *dst_buf = NULL;
+    uint32_t nread = 0;
+    bool status = false;
+
+    if (changed) {
+        *changed = false;
+    }
+    if (!src || !dst || (src[0] == '\0') || (dst[0] == '\0')) {
+        return false;
+    }
+    if (strcmp(src, dst) == 0) {
+        return true;
+    }
+    src_size = bacfile_pathname_file_size(src);
+    dst_size = bacfile_pathname_file_size(dst);
+    if (src_size > SC_CERT_FILE_COPY_MAX) {
+        return false;
+    }
+    if ((src_size == 0) && (dst_size == 0)) {
+        return true;
+    }
+    if (src_size > 0) {
+        src_buf = calloc(1, (size_t)src_size);
+        if (!src_buf) {
+            return false;
+        }
+        nread = bacfile_pathname_read(src, src_buf, (uint32_t)src_size);
+        if (nread != (uint32_t)src_size) {
+            free(src_buf);
+            return false;
+        }
+    }
+    if ((src_size == dst_size) && (src_size > 0)) {
+        dst_buf = calloc(1, (size_t)dst_size);
+        if (dst_buf) {
+            nread = bacfile_pathname_read(dst, dst_buf, (uint32_t)dst_size);
+            if ((nread == (uint32_t)dst_size) &&
+                (memcmp(src_buf, dst_buf, (size_t)src_size) == 0)) {
+                free(src_buf);
+                free(dst_buf);
+                return true;
+            }
+            free(dst_buf);
+        }
+    }
+    if (src_size == 0) {
+        status = bacfile_file_size_set_callback(dst, 0);
+    } else {
+        nread = bacfile_pathname_write(dst, src_buf, (uint32_t)src_size);
+        status = (nread == (uint32_t)src_size);
+    }
+    free(src_buf);
+    if (status && changed) {
+        *changed = true;
+    }
+
+    return status;
+}
+
+/**
+ * @brief Copy between the dirty File object and the active certificate path.
+ * @param object_instance Network Port instance.
+ * @param to_active true copies dirty onto active. false copies active onto
+ * dirty.
+ * @return false when a configured certificate file fails to copy.
+ */
+static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
+{
+    uint8_t index = 0;
+    uint32_t file_instance = 0;
+    const char *active = NULL;
+    const char *dirty = NULL;
+    bool changed = false;
+    bool any = false;
+    bool ok = true;
+
+    file_instance = Network_Port_Operational_Certificate_File(object_instance);
+    active = Network_Port_Operational_Certificate_File_Path(object_instance);
+    dirty = bacfile_pathname(file_instance);
+    if ((file_instance != 0) && active && (active[0] != '\0') && dirty) {
+        if (to_active) {
+            if (!sc_local_file_copy(dirty, active, &changed)) {
+                ok = false;
+            } else if (changed) {
+                any = true;
+            }
+        } else if (!sc_local_file_copy(active, dirty, NULL)) {
+            ok = false;
+        }
+    }
+    for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
+        file_instance =
+            Network_Port_Issuer_Certificate_File(object_instance, index);
+        active =
+            Network_Port_Issuer_Certificate_File_Path(object_instance, index);
+        dirty = bacfile_pathname(file_instance);
+        if ((file_instance == 0) || !active || (active[0] == '\0') || !dirty) {
+            continue;
+        }
+        if (to_active) {
+            if (!sc_local_file_copy(dirty, active, &changed)) {
+                ok = false;
+            } else if (changed) {
+                any = true;
+            }
+        } else if (!sc_local_file_copy(active, dirty, NULL)) {
+            ok = false;
+        }
+    }
+    if (to_active && ok && any) {
+        Network_Port_SC_Certificate_File_Reload_Set(object_instance, true);
+    }
+
+    return ok;
+}
+
 void Network_Port_SC_Pending_Params_Apply(uint32_t object_instance)
 {
     BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
@@ -1941,6 +2179,8 @@ void Network_Port_SC_Pending_Params_Apply(uint32_t object_instance)
     Network_Port_SC_Direct_Connect_Binding_Set(
         object_instance, params->SC_Direct_Connect_Binding_dirty);
 #endif /* BSC_CONF_HUB_CONNECTORS_NUM!=0 */
+
+    (void)sc_certificate_files_copy(object_instance, true);
 }
 
 void Network_Port_SC_Pending_Params_Discard(uint32_t object_instance)
@@ -2000,4 +2240,6 @@ void Network_Port_SC_Pending_Params_Discard(uint32_t object_instance)
         params->SC_Direct_Connect_Binding_dirty,
         sizeof(params->SC_Direct_Connect_Binding_dirty), "%s:%d", ifname, port);
 #endif /* BSC_CONF_HUB_CONNECTORS_NUM!=0 */
+
+    (void)sc_certificate_files_copy(object_instance, false);
 }

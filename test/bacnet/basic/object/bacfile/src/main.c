@@ -565,6 +565,55 @@ static void test_BACnet_File_Pathname_Local_and_Denied(void)
     bacfile_cleanup();
 }
 
+static unsigned Data_Changed_Count;
+
+static void test_data_changed(uint32_t object_instance)
+{
+    (void)object_instance;
+    Data_Changed_Count++;
+}
+
+/**
+ * @brief A successful file write invokes the data-changed callback.
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacfile_tests, test_BACnet_File_Data_Changed)
+#else
+static void test_BACnet_File_Data_Changed(void)
+#endif
+{
+    const char *path = "certs/ca_cert.pem";
+    const uint8_t cert[] = "NEW-CERT-DATA";
+    BACNET_ATOMIC_WRITE_FILE_DATA awf = { 0 };
+    uint32_t object_instance;
+
+    Local_File_Len = 0;
+    Data_Changed_Count = 0;
+    bacfile_init();
+    bacfile_file_size_callback_set(test_local_file_size);
+    bacfile_read_stream_data_callback_set(test_local_read_stream);
+    bacfile_write_stream_data_callback_set(test_local_write_stream);
+    bacfile_data_changed_callback_set(test_data_changed);
+
+    object_instance = bacfile_create(5);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    zassert_true(bacfile_pathname_set(object_instance, path), NULL);
+
+    awf.object_instance = object_instance;
+    awf.access = FILE_STREAM_ACCESS;
+    awf.type.stream.fileStartPosition = 0;
+    octetstring_init(&awf.fileData[0], cert, sizeof(cert) - 1);
+    zassert_true(bacfile_write_stream_data(&awf), NULL);
+    zassert_equal(Data_Changed_Count, 1, NULL);
+    zassert_equal(Local_File_Len, sizeof(cert) - 1, NULL);
+
+    bacfile_data_changed_callback_set(NULL);
+    bacfile_file_size_callback_set(NULL);
+    bacfile_read_stream_data_callback_set(NULL);
+    bacfile_write_stream_data_callback_set(NULL);
+    bacfile_cleanup();
+}
+
 /**
  * @}
  */
@@ -581,7 +630,8 @@ void test_main(void)
         ztest_unit_test(test_BACnet_File_Read_Record_Data_late_start),
         ztest_unit_test(test_BACnet_File_Read_Record_Data_end_of_file),
         ztest_unit_test(test_BACnet_File_Write_Record_Data_failure),
-        ztest_unit_test(test_BACnet_File_Pathname_Local_and_Denied));
+        ztest_unit_test(test_BACnet_File_Pathname_Local_and_Denied),
+        ztest_unit_test(test_BACnet_File_Data_Changed));
 
     ztest_run_test_suite(bacfile_tests);
 }

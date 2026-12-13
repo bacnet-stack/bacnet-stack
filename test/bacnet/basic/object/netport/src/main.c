@@ -6,6 +6,7 @@
  *
  * @copyright SPDX-License-Identifier: MIT
  */
+#include <string.h>
 #include <zephyr/ztest.h>
 #include <bacnet/readrange.h>
 #include <bacnet/basic/object/netport.h>
@@ -1165,6 +1166,176 @@ static void test_network_port_sc_certificates(void)
     return;
 }
 
+struct test_cert_mem {
+    const char *name;
+    uint8_t data[64];
+    size_t len;
+};
+
+static struct test_cert_mem Test_Cert_Mem[2];
+
+static struct test_cert_mem *test_cert_mem_find(const char *pathname)
+{
+    unsigned i = 0;
+
+    if (!pathname) {
+        return NULL;
+    }
+    for (i = 0; i < 2; i++) {
+        if (Test_Cert_Mem[i].name &&
+            (strcmp(Test_Cert_Mem[i].name, pathname) == 0)) {
+            return &Test_Cert_Mem[i];
+        }
+    }
+
+    return NULL;
+}
+
+static size_t test_cert_size(const char *pathname)
+{
+    struct test_cert_mem *file = test_cert_mem_find(pathname);
+
+    if (!file) {
+        return 0;
+    }
+
+    return file->len;
+}
+
+static size_t
+test_cert_read(const char *pathname, int32_t pos, uint8_t *buffer, size_t len)
+{
+    struct test_cert_mem *file = test_cert_mem_find(pathname);
+    size_t avail = 0;
+
+    if (!file || (pos < 0) || ((size_t)pos > file->len) || !buffer) {
+        return 0;
+    }
+    avail = file->len - (size_t)pos;
+    if (len < avail) {
+        avail = len;
+    }
+    memcpy(buffer, &file->data[pos], avail);
+
+    return avail;
+}
+
+static size_t test_cert_write(
+    const char *pathname, int32_t pos, const uint8_t *buffer, size_t len)
+{
+    struct test_cert_mem *file = test_cert_mem_find(pathname);
+
+    if (!file || (pos != 0) || !buffer || (len > sizeof(file->data))) {
+        return 0;
+    }
+    memcpy(file->data, buffer, len);
+    file->len = len;
+
+    return len;
+}
+
+static bool test_cert_size_set(const char *pathname, size_t file_size)
+{
+    struct test_cert_mem *file = test_cert_mem_find(pathname);
+
+    if (!file) {
+        return false;
+    }
+    if ((file_size != 0) && (file_size != file->len)) {
+        return false;
+    }
+    file->len = file_size;
+
+    return true;
+}
+
+/**
+ * @brief Certificate File objects are the dirty temp files.
+ *  Apply copies dirty onto the active PEM. Discard copies it back.
+ */
+static void test_network_port_sc_certificate_dirty_file(void)
+{
+#ifdef BACDL_BSC
+    uint32_t instance = 1234;
+    const char *active = "certs/oper.pem";
+    const char *dirty = "certs/oper.pem.dirty";
+    const uint8_t old_cert[] = "OLD-CERT";
+    const uint8_t new_cert[] = "NEW-CERT-DATA";
+    uint8_t read_buf[32] = { 0 };
+    uint32_t n = 0;
+    uint32_t file_instance = 0;
+
+    memset(Test_Cert_Mem, 0, sizeof(Test_Cert_Mem));
+    Test_Cert_Mem[0].name = active;
+    Test_Cert_Mem[1].name = dirty;
+    filename_denied_path_clear();
+    Network_Port_Init();
+    zassert_true(Network_Port_Object_Instance_Number_Set(0, instance), NULL);
+    zassert_true(Network_Port_Type_Set(instance, PORT_TYPE_BSC), NULL);
+    bacfile_init();
+    bacfile_file_size_callback_set(test_cert_size);
+    bacfile_read_stream_data_callback_set(test_cert_read);
+    bacfile_write_stream_data_callback_set(test_cert_write);
+    bacfile_file_size_set_callback_set(test_cert_size_set);
+    bacfile_local_file_size_callback_set(test_cert_size);
+    bacfile_local_read_stream_data_callback_set(test_cert_read);
+    bacfile_local_write_stream_data_callback_set(test_cert_write);
+
+    file_instance = bacfile_create(BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE);
+    zassert_equal(
+        file_instance, BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, NULL);
+    zassert_true(
+        bacfile_pathname_set(BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, dirty),
+        NULL);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Set(instance, file_instance),
+        NULL);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Path_Set(instance, active),
+        NULL);
+    zassert_true(filename_path_denied(active), NULL);
+
+    n = bacfile_pathname_write(active, old_cert, sizeof(old_cert) - 1);
+    zassert_equal(n, sizeof(old_cert) - 1, NULL);
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_equal(
+        bacfile_read(file_instance, read_buf, sizeof(read_buf)),
+        sizeof(old_cert) - 1, NULL);
+    zassert_equal(memcmp(read_buf, old_cert, sizeof(old_cert) - 1), 0, NULL);
+
+    n = bacfile_write(file_instance, new_cert, sizeof(new_cert) - 1);
+    zassert_equal(n, sizeof(new_cert) - 1, NULL);
+    zassert_equal(
+        bacfile_pathname_read(active, read_buf, sizeof(read_buf)),
+        sizeof(old_cert) - 1, NULL);
+    zassert_equal(memcmp(read_buf, old_cert, sizeof(old_cert) - 1), 0, NULL);
+
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(
+        bacfile_pathname_read(active, read_buf, sizeof(read_buf)),
+        sizeof(new_cert) - 1, NULL);
+    zassert_equal(memcmp(read_buf, new_cert, sizeof(new_cert) - 1), 0, NULL);
+
+    n = bacfile_write(file_instance, old_cert, sizeof(old_cert) - 1);
+    zassert_equal(n, sizeof(old_cert) - 1, NULL);
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_equal(
+        bacfile_read(file_instance, read_buf, sizeof(read_buf)),
+        sizeof(new_cert) - 1, NULL);
+
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+
+    bacfile_posix_init();
+    bacfile_cleanup();
+    filename_denied_path_clear();
+#endif /* BACDL_BSC */
+    Network_Port_Cleanup();
+}
+
 static void test_network_port_sc_status_encode_decode(void)
 {
 #ifdef BACDL_BSC
@@ -1743,6 +1914,7 @@ void test_main(void)
         ztest_unit_test(test_network_port_pending_param),
         ztest_unit_test(test_network_port_sc_direct_connect_accept_uri),
         ztest_unit_test(test_network_port_sc_certificates),
+        ztest_unit_test(test_network_port_sc_certificate_dirty_file),
         ztest_unit_test(test_network_port_sc_status_encode_decode),
         ztest_unit_test(test_network_port_name_description_write),
         ztest_unit_test(test_network_port_mstp_write_range),

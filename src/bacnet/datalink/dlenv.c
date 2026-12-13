@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
 /* BACnet Stack API */
@@ -726,6 +727,118 @@ static void dlenv_bsc_allow_cert_parent_dir(const char *pathname)
     }
     (void)filename_allowed_parent_dir_add(pathname);
 }
+
+/**
+ * @brief Build the dirty pathname for an active certificate file.
+ *  The dirty file is the BACnet File object. The active file stays local.
+ * @param active_path Active PEM pathname.
+ * @param dirty_path Buffer for the dirty pathname.
+ * @param dirty_size Size of dirty_path.
+ * @return true when dirty_path was written.
+ */
+static bool dlenv_bsc_dirty_pathname(
+    const char *active_path, char *dirty_path, size_t dirty_size)
+{
+    static const char suffix[] = ".dirty";
+    size_t len = 0;
+    size_t suffix_len = 0;
+
+    if (!active_path || !dirty_path || (dirty_size == 0)) {
+        return false;
+    }
+    len = strlen(active_path);
+    suffix_len = strlen(suffix);
+    if ((len == 0) || ((len + suffix_len + 1U) > dirty_size)) {
+        return false;
+    }
+    memcpy(dirty_path, active_path, len);
+    memcpy(&dirty_path[len], suffix, suffix_len + 1U);
+
+    return true;
+}
+
+/**
+ * @brief Point a certificate File object at its dirty temp file.
+ *  The active PEM is stored as a denied local path. Apply copies the
+ *  dirty file onto that path (135-2024 Clause 12.56).
+ * @param port_instance Network Port instance.
+ * @param file_instance File object instance.
+ * @param active_path Active PEM pathname.
+ * @param issuer true when this is an issuer certificate slot.
+ * @param issuer_index Issuer array index. Ignored when issuer is false.
+ * @return false when the path cannot be protected or the File object fails.
+ */
+static bool dlenv_bsc_bind_certificate_file(
+    uint32_t port_instance,
+    uint32_t file_instance,
+    const char *active_path,
+    bool issuer,
+    uint8_t issuer_index)
+{
+    char dirty_path[BACNET_URI_LENGTH + 8];
+    bool stored = false;
+
+    if (!dlenv_bsc_dirty_pathname(
+            active_path, dirty_path, sizeof(dirty_path))) {
+        return false;
+    }
+    if (issuer) {
+        stored = Network_Port_Issuer_Certificate_File_Path_Set(
+            port_instance, issuer_index, active_path);
+    } else {
+        stored = Network_Port_Operational_Certificate_File_Path_Set(
+            port_instance, active_path);
+    }
+    if (!stored) {
+        return false;
+    }
+    if (bacfile_create(file_instance) != file_instance) {
+        return false;
+    }
+    if (!bacfile_pathname_set(file_instance, dirty_path)) {
+        return false;
+    }
+    (void)bacfile_pathname_locked_set(file_instance, true);
+    dlenv_bsc_allow_cert_parent_dir(active_path);
+    if (issuer) {
+        (void)Network_Port_Issuer_Certificate_File_Set(
+            port_instance, issuer_index, file_instance);
+    } else {
+        (void)Network_Port_Operational_Certificate_File_Set(
+            port_instance, file_instance);
+    }
+    debug_log_fprintf(
+        DEBUG_LOG_DEBUG, stderr, "Certificate file %u active=%s dirty=%s\n",
+        file_instance, active_path, dirty_path);
+
+    return true;
+}
+
+/**
+ * @brief A certificate File object changed. Mark the network port pending.
+ * @param file_instance File object instance that changed.
+ */
+static void dlenv_bsc_certificate_file_changed(uint32_t file_instance)
+{
+    uint32_t port_instance = Network_Port_Instance;
+    uint8_t index = 0;
+
+    if (file_instance == 0) {
+        return;
+    }
+    if (file_instance ==
+        Network_Port_Operational_Certificate_File(port_instance)) {
+        (void)Network_Port_Changes_Pending_Set(port_instance, true);
+        return;
+    }
+    for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
+        if (file_instance ==
+            Network_Port_Issuer_Certificate_File(port_instance, index)) {
+            (void)Network_Port_Changes_Pending_Set(port_instance, true);
+            return;
+        }
+    }
+}
 #endif
 
 /**
@@ -747,7 +860,6 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     char *direct_connect_initiate;
     char *direct_connect_accept_urls;
     char *selfsigned_enabled;
-    uint32_t file_instance;
     char c;
 
     primary_hub_uri = getenv("BACNET_SC_PRIMARY_HUB_URI");
@@ -804,41 +916,25 @@ void dlenv_network_port_bsc_init(uint32_t instance)
             "BACNET_SC_ISSUER_1_CERTIFICATE_FILE must be set\n");
         return;
     }
-    file_instance = bacfile_create(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE);
-    if (file_instance != BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE) {
+    if (!dlenv_bsc_bind_certificate_file(
+            instance, BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE,
+            filename_ca_1_cert, true, 0)) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
-            "BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE was not created!\n");
-        return;
+            "Failed to protect issuer certificate 1 %s\n", filename_ca_1_cert);
+        exit(1);
     }
-    bacfile_pathname_set(
-        BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, filename_ca_1_cert);
-    bacfile_pathname_locked_set(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, true);
-    dlenv_bsc_allow_cert_parent_dir(filename_ca_1_cert);
-    debug_log_fprintf(
-        DEBUG_LOG_DEBUG, stderr, "Issuer Certificate 1 file %u path=%s\n",
-        file_instance, bacfile_pathname(file_instance));
-    Network_Port_Issuer_Certificate_File_Set(
-        instance, 0, BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE);
 
     if (filename_ca_2_cert) {
-        file_instance = bacfile_create(BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE);
-        if (file_instance != BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE) {
+        if (!dlenv_bsc_bind_certificate_file(
+                instance, BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE,
+                filename_ca_2_cert, true, 1)) {
             debug_log_fprintf(
                 DEBUG_LOG_ERROR, stderr,
-                "BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE was not created!\n");
-            return;
+                "Failed to protect issuer certificate 2 %s\n",
+                filename_ca_2_cert);
+            exit(1);
         }
-        bacfile_pathname_set(
-            BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, filename_ca_2_cert);
-        bacfile_pathname_locked_set(
-            BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, true);
-        dlenv_bsc_allow_cert_parent_dir(filename_ca_2_cert);
-        debug_log_fprintf(
-            DEBUG_LOG_DEBUG, stderr, "Issuer Certificate 2 file %u path=%s\n",
-            file_instance, bacfile_pathname(file_instance));
-        Network_Port_Issuer_Certificate_File_Set(
-            instance, 1, BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE);
     }
 
     if (filename_cert == NULL) {
@@ -847,23 +943,14 @@ void dlenv_network_port_bsc_init(uint32_t instance)
             "BACNET_SC_OPERATIONAL_CERTIFICATE_FILE must be set\n");
         return;
     }
-    file_instance = bacfile_create(BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE);
-    if (file_instance != BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE) {
+    if (!dlenv_bsc_bind_certificate_file(
+            instance, BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, filename_cert,
+            false, 0)) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
-            "BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE was not created!\n");
-        return;
+            "Failed to protect operational certificate %s\n", filename_cert);
+        exit(1);
     }
-    bacfile_pathname_set(
-        BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, filename_cert);
-    bacfile_pathname_locked_set(
-        BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, true);
-    dlenv_bsc_allow_cert_parent_dir(filename_cert);
-    debug_log_fprintf(
-        DEBUG_LOG_DEBUG, stderr, "Operational Certificate file %u path=%s\n",
-        file_instance, bacfile_pathname(file_instance));
-    Network_Port_Operational_Certificate_File_Set(
-        instance, BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE);
 
     if (filename_key == NULL) {
         debug_log_fprintf(
@@ -916,6 +1003,7 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     /* HUB parameters */
     Network_Port_SC_Hub_Function_Binding_Set(instance, hub_binding);
     Network_Port_SC_Hub_Function_Enable_Set(instance, hub_binding != NULL);
+    bacfile_data_changed_callback_set(dlenv_bsc_certificate_file_changed);
 #endif
     /* last thing - clear pending changes - we don't want to set these
        since they are already set */

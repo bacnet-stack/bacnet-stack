@@ -649,6 +649,29 @@ void bacfile_file_size_set_callback_set(bool (*callback)(const char *, size_t))
     bacfile_file_size_set_cb = callback;
 }
 
+static void (*bacfile_data_changed_cb)(uint32_t object_instance) = NULL;
+
+/**
+ * @brief Tell the device that File object data changed.
+ * @param object_instance - object-instance number of the object
+ */
+static void bacfile_data_changed(uint32_t object_instance)
+{
+    if (bacfile_data_changed_cb) {
+        bacfile_data_changed_cb(object_instance);
+    }
+}
+
+/**
+ * @brief Set the callback invoked after a successful File data write.
+ * @param callback - function pointer, or NULL to clear it
+ */
+void bacfile_data_changed_callback_set(
+    void (*callback)(uint32_t object_instance))
+{
+    bacfile_data_changed_cb = callback;
+}
+
 /**
  * @brief Read the entire file into a buffer
  * @param  object_instance - object-instance number of the object
@@ -714,6 +737,9 @@ uint32_t bacfile_write(
     if (pathname) {
         file_size = bacfile_write_stream_data_callback(
             pathname, 0, buffer, buffer_size);
+        if (file_size > 0) {
+            bacfile_data_changed(object_instance);
+        }
     }
 
     return (uint32_t)file_size;
@@ -740,6 +766,9 @@ uint32_t bacfile_write_offset(
     if (pathname) {
         file_size = bacfile_write_stream_data_callback(
             pathname, offset, buffer, buffer_size);
+        if (file_size > 0) {
+            bacfile_data_changed(object_instance);
+        }
     }
 
     return (uint32_t)file_size;
@@ -1002,17 +1031,21 @@ bool bacfile_file_size_set(
     uint32_t object_instance, BACNET_UNSIGNED_INTEGER file_size)
 {
     bool status = false;
+    const char *pathname = NULL;
     struct object_data *pObject;
 
     pObject = Keylist_Data(Object_List, object_instance);
     if (pObject) {
         if (!pObject->Read_Only) {
             if (pObject->File_Access_Stream) {
-                const char *pathname =
+                pathname =
                     bacnet_character_cstring_value_const(&pObject->Pathname);
                 if (pathname && !filename_path_denied(pathname)) {
-                    status =
-                        bacfile_file_size_set_callback(pathname, file_size);
+                    status = bacfile_file_size_set_callback(
+                        pathname, (size_t)file_size);
+                    if (status) {
+                        bacfile_data_changed(object_instance);
+                    }
                 }
             }
         }
@@ -1567,6 +1600,8 @@ bool bacfile_write_stream_data(BACNET_ATOMIC_WRITE_FILE_DATA *data)
             octetstring_length(&data->fileData[0]));
         if (bytes_written == 0) {
             status = false; /* no data written */
+        } else {
+            bacfile_data_changed(data->object_instance);
         }
     }
 
@@ -1610,6 +1645,9 @@ bool bacfile_write_record_data(const BACNET_ATOMIC_WRITE_FILE_DATA *data)
                 break;
             }
         }
+    }
+    if (found) {
+        bacfile_data_changed(data->object_instance);
     }
 
     return found;

@@ -651,6 +651,18 @@ static void bsc_update_netport_properties(void)
  */
 void bsc_maintenance_timer(uint16_t seconds)
 {
+    uint32_t port_instance = 0;
+
+    port_instance = Network_Port_Index_To_Instance(0);
+    /* Reload only a running datalink, and only after certificate apply
+       copied a dirty file onto the active PEM. cleanup and init take the
+       dispatch lock themselves, so do this before the timer lock. */
+    if (Network_Port_SC_Certificate_File_Reload(port_instance) &&
+        (bsc_datalink_state == BSC_DATALINK_STATE_STARTED)) {
+        Network_Port_SC_Certificate_File_Reload_Set(port_instance, false);
+        bsc_cleanup();
+        (void)bsc_init(NULL);
+    }
     bws_dispatch_lock();
     bsc_node_maintenance_timer(seconds);
     bsc_update_netport_properties();
