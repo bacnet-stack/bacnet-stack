@@ -78,6 +78,12 @@ BACNET_STACK_EXPORT
 BACNET_IP6_BROADCAST_DISTRIBUTION_TABLE_ENTRY *bvlc6_bdt_list(void);
 
 BACNET_STACK_EXPORT
+bool bvlc6_bbmd_accept_fd_registrations(void);
+
+BACNET_STACK_EXPORT
+void bvlc6_bbmd_accept_fd_registrations_set(bool flag);
+
+BACNET_STACK_EXPORT
 void bvlc6_cleanup(void);
 
 BACNET_STACK_EXPORT

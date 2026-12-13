@@ -21,6 +21,8 @@ string(REGEX REPLACE
 
 add_compile_definitions(
     BACNET_BIG_ENDIAN=0
+    BACDL_BIP6
+    BBMD6_ENABLED=1
     )
 
 include_directories(

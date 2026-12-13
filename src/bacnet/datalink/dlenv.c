@@ -21,6 +21,7 @@
 #include "bacnet/basic/sys/filename.h"
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/basic/bbmd/h_bbmd.h"
+#include "bacnet/basic/bbmd6/h_bbmd6.h"
 #include "bacnet/basic/object/netport.h"
 #include "bacnet/basic/object/bacfile.h"
 #include "bacnet/basic/object/sc_netport.h"
@@ -570,6 +571,29 @@ void dlenv_network_port_mstp_init(uint32_t instance)
     Network_Port_Changes_Pending_Set(instance, false);
 }
 
+#if defined(BACDL_BIP6) && BBMD6_ENABLED
+/**
+ * Copy the activated BBMD_Accept_FD_Registrations value into the BBMD.
+ * 135-2024 §12.56.39.
+ */
+static void bip6_network_port_activate_changes(uint32_t instance)
+{
+    bvlc6_bbmd_accept_fd_registrations_set(
+        Network_Port_BBMD_Accept_FD_Registrations(instance));
+    /* 135-2024 §12.56.15: the object now matches the active port. */
+    Network_Port_Changes_Pending_Set(instance, false);
+}
+
+/**
+ * Restore the network port property from the active BBMD setting.
+ */
+static void bip6_network_port_discard_changes(uint32_t instance)
+{
+    Network_Port_BBMD_Accept_FD_Registrations_Set(
+        instance, bvlc6_bbmd_accept_fd_registrations());
+}
+#endif
+
 /**
  * Datalink network port object settings
  */
@@ -621,6 +645,12 @@ void dlenv_network_port_bip6_init(uint32_t instance)
     /* the property and the BBMD forwarding table share the same list */
     Network_Port_BBMD_IP6_BD_Table_Set(instance, bvlc6_bdt_list());
     Network_Port_BBMD_IP6_FD_Table_Set(instance, bvlc6_fdt_list());
+    Network_Port_BBMD_Accept_FD_Registrations_Set(
+        instance, bvlc6_bbmd_accept_fd_registrations());
+    Network_Port_Changes_Pending_Activate_Callback_Set(
+        instance, bip6_network_port_activate_changes);
+    Network_Port_Changes_Pending_Discard_Callback_Set(
+        instance, bip6_network_port_discard_changes);
 #endif
 
     Network_Port_Reliability_Set(instance, RELIABILITY_NO_FAULT_DETECTED);
