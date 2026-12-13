@@ -481,9 +481,9 @@ static void *dlmstp_thread(void *pArg)
                     MSTP_Port.FrameType, MSTP_Port.InputBuffer,
                     MSTP_Port.DataLength);
             }
+            /* the state machines consume this flag: WAIT_FOR_REPLY and
+               POLL_FOR_MASTER must see it to take their transitions */
             run_master = true;
-            /* we don't run the master state machine for this frame */
-            MSTP_Port.ReceivedValidFrameNotForUs = false;
         } else if (MSTP_Port.ReceivedInvalidFrame) {
             DLMSTP_STATS_INC(receive_invalid_frame_counter);
             if (Invalid_Frame_Rx_Callback) {
@@ -492,6 +492,11 @@ static void *dlmstp_thread(void *pArg)
                     MSTP_Port.FrameType, MSTP_Port.InputBuffer,
                     MSTP_Port.DataLength);
             }
+            run_master = true;
+        } else if (MSTP_Port.SlaveNodeEnabled) {
+            /* a slave answers a pending request from its idle state, so
+               check for the application's reply on every pass (the UART
+               wait above paces the loop) instead of after Tno_token */
             run_master = true;
         } else {
             silence_milliseconds = MSTP_Port.SilenceTimer(&MSTP_Port);
@@ -546,6 +551,9 @@ static void *dlmstp_thread(void *pArg)
                     pthread_mutex_unlock(&Thread_Mutex);
                 }
             }
+            /* a not-for-us frame that no state consumed (or no state
+               machine ran) must not block the receive state machine */
+            MSTP_Port.ReceivedValidFrameNotForUs = false;
         }
         pthread_mutex_lock(&Thread_Mutex);
         thread_alive = Thread_Run;

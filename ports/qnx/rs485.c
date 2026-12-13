@@ -38,6 +38,7 @@
 #include <termios.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <pthread.h>
 #include <signal.h>
 #include <sys/ioctl.h>
 #ifdef __QNX__
@@ -65,6 +66,11 @@ static bool RS485_Atexit_Registered = false;
 static bool RS485_RTS_Control = false;
 /* statistics */
 static RS485_STATISTICS RS485_Stats;
+/* protects RS485_Stats: updated by the MS/TP thread, read by the
+   application through RS485_Statistics() */
+static pthread_mutex_t RS485_Stats_Mutex = PTHREAD_MUTEX_INITIALIZER;
+#define RS485_STATS_LOCK() pthread_mutex_lock(&RS485_Stats_Mutex)
+#define RS485_STATS_UNLOCK() pthread_mutex_unlock(&RS485_Stats_Mutex)
 /* set from the SIGUSR1 handler: print statistics from the MS/TP thread */
 static volatile sig_atomic_t RS485_Stats_Requested = 0;
 
@@ -109,7 +115,9 @@ bool RS485_RTS_Direction_Control(void)
 void RS485_Statistics(RS485_STATISTICS *stats)
 {
     if (stats) {
+        RS485_STATS_LOCK();
         *stats = RS485_Stats;
+        RS485_STATS_UNLOCK();
     }
 }
 
@@ -264,10 +272,12 @@ void RS485_Send_Frame(
     sleep_until(&deadline);
     clock_gettime(CLOCK_MONOTONIC, &now);
     achieved = timespec_usec(&now) - timespec_usec(&start);
+    RS485_STATS_LOCK();
     RS485_Stats.turnaround_usec_last = (uint32_t)achieved;
     if (achieved > RS485_Stats.turnaround_usec_max) {
         RS485_Stats.turnaround_usec_max = (uint32_t)achieved;
     }
+    RS485_STATS_UNLOCK();
 
     rs485_rts(RS485_Handle, true);
     while (total < nbytes) {
@@ -276,7 +286,9 @@ void RS485_Send_Frame(
             if (errno == EINTR) {
                 continue;
             }
+            RS485_STATS_LOCK();
             RS485_Stats.write_errors++;
+            RS485_STATS_UNLOCK();
             debug_fprintf(stderr, "RS485: write error: %s\n", strerror(errno));
             break;
         }
@@ -302,8 +314,10 @@ void RS485_Send_Frame(
         sleep_until(&deadline);
     }
     rs485_rts(RS485_Handle, false);
+    RS485_STATS_LOCK();
     RS485_Stats.frames_sent++;
     RS485_Stats.bytes_sent += (uint32_t)total;
+    RS485_STATS_UNLOCK();
 
     /* per MSTP spec, sort of */
     if (mstp_port) {
@@ -315,18 +329,18 @@ static void rs485_print_statistics(void)
 {
     uint32_t target_usec =
         (uint32_t)(((uint64_t)Tturnaround * 1000000ULL) / RS485_Baud);
+    RS485_STATISTICS stats;
 
+    RS485_Statistics(&stats);
     fprintf(
         stderr,
         "RS485 %s @ %lu bps: frames=%lu tx=%lu rx=%lu write_errors=%lu\n"
         "RS485 Tturnaround target=%luus last=%luus max=%luus\n",
         RS485_Port_Name, (unsigned long)RS485_Baud,
-        (unsigned long)RS485_Stats.frames_sent,
-        (unsigned long)RS485_Stats.bytes_sent,
-        (unsigned long)RS485_Stats.bytes_received,
-        (unsigned long)RS485_Stats.write_errors, (unsigned long)target_usec,
-        (unsigned long)RS485_Stats.turnaround_usec_last,
-        (unsigned long)RS485_Stats.turnaround_usec_max);
+        (unsigned long)stats.frames_sent, (unsigned long)stats.bytes_sent,
+        (unsigned long)stats.bytes_received, (unsigned long)stats.write_errors,
+        (unsigned long)target_usec, (unsigned long)stats.turnaround_usec_last,
+        (unsigned long)stats.turnaround_usec_max);
 }
 
 static void rs485_on_sigusr1(int sig)
@@ -392,7 +406,9 @@ void RS485_Check_UART_Data(struct mstp_port_struct_t *mstp_port)
         n = rs485_read_available(RS485_Handle, buf, remaining);
         if (n > 0) {
             FIFO_Add(&Rx_FIFO, &buf[0], (unsigned)n);
+            RS485_STATS_LOCK();
             RS485_Stats.bytes_received += (uint32_t)n;
+            RS485_STATS_UNLOCK();
         }
     }
 }
@@ -463,7 +479,9 @@ bool RS485_Initialize(void)
     (void)tcflush(RS485_Handle, TCIOFLUSH);
     /* ringbuffer */
     FIFO_Init(&Rx_FIFO, Rx_Buffer, sizeof(Rx_Buffer));
+    RS485_STATS_LOCK();
     memset(&RS485_Stats, 0, sizeof(RS485_Stats));
+    RS485_STATS_UNLOCK();
     return true;
 }
 
