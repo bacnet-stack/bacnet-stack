@@ -728,6 +728,11 @@ static void dlenv_bsc_allow_cert_parent_dir(const char *pathname)
     (void)filename_allowed_parent_dir_add(pathname);
 }
 
+#define DLENV_BSC_DIRTY_PATH_SIZE (BACNET_URI_LENGTH + 8)
+/* operational certificate plus each issuer certificate */
+static char DLENV_BSC_Dirty_Path[1 + BACNET_ISSUER_CERT_FILE_MAX]
+                                [DLENV_BSC_DIRTY_PATH_SIZE];
+
 /**
  * @brief Build the dirty pathname for an active certificate file.
  *  The dirty file is the BACnet File object. The active file stays local.
@@ -775,11 +780,17 @@ static bool dlenv_bsc_bind_certificate_file(
     bool issuer,
     uint8_t issuer_index)
 {
-    char dirty_path[BACNET_URI_LENGTH + 8];
+    char *dirty_path;
     bool stored = false;
 
+    /* bacfile_pathname_set retains the pointer, so each slot needs
+       storage that outlives this call. */
+    if (issuer && (issuer_index >= BACNET_ISSUER_CERT_FILE_MAX)) {
+        return false;
+    }
+    dirty_path = DLENV_BSC_Dirty_Path[issuer ? (1U + issuer_index) : 0U];
     if (!dlenv_bsc_dirty_pathname(
-            active_path, dirty_path, sizeof(dirty_path))) {
+            active_path, dirty_path, DLENV_BSC_DIRTY_PATH_SIZE)) {
         return false;
     }
     if (issuer) {

@@ -41,6 +41,8 @@ static uint8_t bsc_fifo_buf[NEXT_POWER_OF_2(BSC_CONF_DATALINK_RX_BUFFER_SIZE)];
 static BSC_NODE *bsc_node = NULL;
 static BSC_NODE_CONF bsc_conf;
 static BSC_DATALINK_STATE bsc_datalink_state = BSC_DATALINK_STATE_IDLE;
+/* The datalink was stopped for a certificate reload and must restart. */
+static bool bsc_reload_restart = false;
 static BSC_EVENT *bsc_event = NULL;
 static BSC_EVENT *bsc_data_event = NULL;
 
@@ -189,6 +191,7 @@ bool bsc_init(const char *ifname)
 void bsc_cleanup(void)
 {
     BACNET_LOG(DEBUG_LOG_DEBUG, stderr, "bsc_cleanup() >>>\n");
+    bsc_reload_restart = false;
     bws_dispatch_lock();
     if (bsc_datalink_state != BSC_DATALINK_STATE_IDLE &&
         bsc_datalink_state != BSC_DATALINK_STATE_STOPPING) {
@@ -656,12 +659,22 @@ void bsc_maintenance_timer(uint16_t seconds)
     port_instance = Network_Port_Index_To_Instance(0);
     /* Reload only a running datalink, and only after certificate apply
        copied a dirty file onto the active PEM. cleanup and init take the
-       dispatch lock themselves, so do this before the timer lock. */
-    if (Network_Port_SC_Certificate_File_Reload(port_instance) &&
-        (bsc_datalink_state == BSC_DATALINK_STATE_STARTED)) {
-        Network_Port_SC_Certificate_File_Reload_Set(port_instance, false);
-        bsc_cleanup();
-        (void)bsc_init(NULL);
+       dispatch lock themselves, so do this before the timer lock.
+       The reload stays pending until init succeeds, so a failed init is
+       retried on the next timer call. */
+    if (Network_Port_SC_Certificate_File_Reload(port_instance)) {
+        if (bsc_datalink_state == BSC_DATALINK_STATE_STARTED) {
+            bsc_cleanup();
+            bsc_reload_restart = true;
+        }
+        if (bsc_reload_restart &&
+            (bsc_datalink_state == BSC_DATALINK_STATE_IDLE)) {
+            if (bsc_init(NULL)) {
+                bsc_reload_restart = false;
+                Network_Port_SC_Certificate_File_Reload_Set(
+                    port_instance, false);
+            }
+        }
     }
     bws_dispatch_lock();
     bsc_node_maintenance_timer(seconds);

@@ -1407,8 +1407,9 @@ void Network_Port_Changes_Pending_Discard(uint32_t object_instance)
     index = Network_Port_Instance_To_Index(object_instance);
     if (index < BACNET_NETWORK_PORTS_MAX) {
         if (Object_List[index].Discard_Changes) {
-            Object_List[index].Discard_Changes(object_instance);
+            /* clear first so the callback can keep changes pending */
             Object_List[index].Changes_Pending = false;
+            Object_List[index].Discard_Changes(object_instance);
         }
     }
 }

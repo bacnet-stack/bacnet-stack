@@ -22,6 +22,7 @@
 #include <bacnet/apdu.h>
 #include <bacnet/datalink/datalink.h>
 #include <bacnet/basic/object/device.h>
+#include <bacnet/basic/sys/debug.h>
 #include <bacnet/basic/sys/filename.h>
 #include <bacnet/timestamp.h>
 /* me */
@@ -2000,130 +2001,208 @@ bool Network_Port_SC_Local_UUID_Set(
     return true;
 }
 
-/**
- * @brief Copy one local file onto another.
- *  Uses the device-local file API, so a denied active path can be updated
- *  and the File changed callback is not invoked.
- * @param src Source pathname.
- * @param dst Destination pathname.
- * @param changed Set when dst bytes were replaced. May be NULL.
- * @return false when the copy cannot be completed.
- */
-static bool sc_local_file_copy(const char *src, const char *dst, bool *changed)
+#define SC_CERT_FILE_SLOTS (1 + BACNET_ISSUER_CERT_FILE_MAX)
+
+struct sc_cert_copy {
+    const char *src;
+    const char *dst;
+    uint8_t *new_buf;
+    uint8_t *old_buf;
+    size_t new_len;
+    size_t old_len;
+    bool written;
+};
+
+static void sc_cert_copy_free(struct sc_cert_copy *copy, unsigned count)
 {
-    BACNET_UNSIGNED_INTEGER src_size = 0;
-    BACNET_UNSIGNED_INTEGER dst_size = 0;
-    uint8_t *src_buf = NULL;
-    uint8_t *dst_buf = NULL;
-    uint32_t nread = 0;
+    unsigned i = 0;
+
+    for (i = 0; i < count; i++) {
+        free(copy[i].new_buf);
+        free(copy[i].old_buf);
+        copy[i].new_buf = NULL;
+        copy[i].old_buf = NULL;
+    }
+}
+
+/**
+ * @brief Read a whole device-local file into a new buffer.
+ * @param pathname File to read.
+ * @param buffer Receives the allocated buffer. The caller frees it.
+ * @param length Receives the number of bytes read.
+ * @param allow_empty When false, an empty or unreadable file fails.
+ * @return false when the file cannot be read completely.
+ */
+static bool sc_local_file_load(
+    const char *pathname, uint8_t **buffer, size_t *length, bool allow_empty)
+{
+    BACNET_UNSIGNED_INTEGER size = 0;
+    uint8_t *buf = NULL;
+
+    *buffer = NULL;
+    *length = 0;
+    size = bacfile_pathname_file_size(pathname);
+    if (size > SC_CERT_FILE_COPY_MAX) {
+        return false;
+    }
+    if (size == 0) {
+        /* The size API returns 0 for an empty file and for a file that
+           cannot be opened. An empty certificate is never a valid
+           replacement, so only the destination may be empty. */
+        return allow_empty;
+    }
+    buf = calloc(1, (size_t)size);
+    if (!buf) {
+        return false;
+    }
+    if (bacfile_pathname_read(pathname, buf, (uint32_t)size) !=
+        (uint32_t)size) {
+        free(buf);
+        return false;
+    }
+    *buffer = buf;
+    *length = (size_t)size;
+
+    return true;
+}
+
+/**
+ * @brief Write bytes onto a device-local file and verify the result.
+ * @return true when the file holds exactly the bytes afterwards.
+ */
+static bool
+sc_local_file_store(const char *pathname, const uint8_t *buf, size_t len)
+{
+    uint8_t *check = NULL;
+    size_t check_len = 0;
     bool status = false;
 
-    if (changed) {
-        *changed = false;
+    if (len == 0) {
+        return bacfile_file_size_set_callback(pathname, 0);
     }
-    if (!src || !dst || (src[0] == '\0') || (dst[0] == '\0')) {
+    if (bacfile_pathname_write(pathname, buf, (uint32_t)len) != (uint32_t)len) {
         return false;
     }
-    if (strcmp(src, dst) == 0) {
-        return true;
+    if (sc_local_file_load(pathname, &check, &check_len, false)) {
+        status = (check_len == len) && (memcmp(check, buf, len) == 0);
     }
-    src_size = bacfile_pathname_file_size(src);
-    dst_size = bacfile_pathname_file_size(dst);
-    if (src_size > SC_CERT_FILE_COPY_MAX) {
-        return false;
-    }
-    if ((src_size == 0) && (dst_size == 0)) {
-        return true;
-    }
-    if (src_size > 0) {
-        src_buf = calloc(1, (size_t)src_size);
-        if (!src_buf) {
-            return false;
-        }
-        nread = bacfile_pathname_read(src, src_buf, (uint32_t)src_size);
-        if (nread != (uint32_t)src_size) {
-            free(src_buf);
-            return false;
-        }
-    }
-    if ((src_size == dst_size) && (src_size > 0)) {
-        dst_buf = calloc(1, (size_t)dst_size);
-        if (dst_buf) {
-            nread = bacfile_pathname_read(dst, dst_buf, (uint32_t)dst_size);
-            if ((nread == (uint32_t)dst_size) &&
-                (memcmp(src_buf, dst_buf, (size_t)src_size) == 0)) {
-                free(src_buf);
-                free(dst_buf);
-                return true;
-            }
-            free(dst_buf);
-        }
-    }
-    if (src_size == 0) {
-        status = bacfile_file_size_set_callback(dst, 0);
-    } else {
-        nread = bacfile_pathname_write(dst, src_buf, (uint32_t)src_size);
-        status = (nread == (uint32_t)src_size);
-    }
-    free(src_buf);
-    if (status && changed) {
-        *changed = true;
-    }
+    free(check);
 
     return status;
 }
 
 /**
- * @brief Copy between the dirty File object and the active certificate path.
+ * @brief Copy a set of local files all-or-nothing.
+ *  Every source is read before any destination changes. A failed write
+ *  restores the destinations that were already modified.
+ *  Uses the device-local file API, so a denied active path can be updated
+ *  and the File changed callback is not invoked.
+ * @param copy Array of source and destination pairs.
+ * @param count Number of entries in copy.
+ * @param changed Set when at least one destination was replaced.
+ * @return false when the copy cannot be completed. The destinations are
+ *  restored when this happens.
+ */
+static bool
+sc_local_files_copy(struct sc_cert_copy *copy, unsigned count, bool *changed)
+{
+    unsigned i = 0;
+    bool ok = true;
+
+    *changed = false;
+    for (i = 0; ok && (i < count); i++) {
+        if (strcmp(copy[i].src, copy[i].dst) == 0) {
+            continue;
+        }
+        ok = sc_local_file_load(
+            copy[i].src, &copy[i].new_buf, &copy[i].new_len, false);
+        if (ok) {
+            ok = sc_local_file_load(
+                copy[i].dst, &copy[i].old_buf, &copy[i].old_len, true);
+        }
+        if (ok && (copy[i].new_len == copy[i].old_len) &&
+            (memcmp(copy[i].new_buf, copy[i].old_buf, copy[i].new_len) == 0)) {
+            /* identical bytes: leave the destination alone */
+            free(copy[i].new_buf);
+            copy[i].new_buf = NULL;
+        }
+    }
+    for (i = 0; ok && (i < count); i++) {
+        if (!copy[i].new_buf) {
+            continue;
+        }
+        copy[i].written = true;
+        ok = sc_local_file_store(copy[i].dst, copy[i].new_buf, copy[i].new_len);
+    }
+    if (ok) {
+        for (i = 0; i < count; i++) {
+            if (copy[i].new_buf) {
+                *changed = true;
+            }
+        }
+    } else {
+        for (i = 0; i < count; i++) {
+            if (copy[i].written) {
+                (void)sc_local_file_store(
+                    copy[i].dst, copy[i].old_buf, copy[i].old_len);
+            }
+        }
+    }
+    sc_cert_copy_free(copy, count);
+
+    return ok;
+}
+
+/**
+ * @brief Copy between the dirty File objects and the active certificate paths.
+ *  The copy is all-or-nothing across the operational and issuer files.
  * @param object_instance Network Port instance.
  * @param to_active true copies dirty onto active. false copies active onto
  * dirty.
- * @return false when a configured certificate file fails to copy.
+ * @return false when a configured certificate file fails to copy. No file
+ *  is modified in that case.
  */
 static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
 {
+    struct sc_cert_copy copy[SC_CERT_FILE_SLOTS];
+    unsigned count = 0;
     uint8_t index = 0;
     uint32_t file_instance = 0;
     const char *active = NULL;
     const char *dirty = NULL;
     bool changed = false;
-    bool any = false;
-    bool ok = true;
+    bool ok = false;
 
-    file_instance = Network_Port_Operational_Certificate_File(object_instance);
-    active = Network_Port_Operational_Certificate_File_Path(object_instance);
-    dirty = bacfile_pathname(file_instance);
-    if ((file_instance != 0) && active && (active[0] != '\0') && dirty) {
-        if (to_active) {
-            if (!sc_local_file_copy(dirty, active, &changed)) {
-                ok = false;
-            } else if (changed) {
-                any = true;
-            }
-        } else if (!sc_local_file_copy(active, dirty, NULL)) {
-            ok = false;
+    memset(copy, 0, sizeof(copy));
+    for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
+        if (index == 0) {
+            file_instance =
+                Network_Port_Operational_Certificate_File(object_instance);
+            active =
+                Network_Port_Operational_Certificate_File_Path(object_instance);
+        } else {
+            file_instance = Network_Port_Issuer_Certificate_File(
+                object_instance, index - 1);
+            active = Network_Port_Issuer_Certificate_File_Path(
+                object_instance, index - 1);
         }
-    }
-    for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
-        file_instance =
-            Network_Port_Issuer_Certificate_File(object_instance, index);
-        active =
-            Network_Port_Issuer_Certificate_File_Path(object_instance, index);
         dirty = bacfile_pathname(file_instance);
-        if ((file_instance == 0) || !active || (active[0] == '\0') || !dirty) {
+        if ((file_instance == 0) || !active || (active[0] == '\0') || !dirty ||
+            (dirty[0] == '\0')) {
             continue;
         }
-        if (to_active) {
-            if (!sc_local_file_copy(dirty, active, &changed)) {
-                ok = false;
-            } else if (changed) {
-                any = true;
-            }
-        } else if (!sc_local_file_copy(active, dirty, NULL)) {
-            ok = false;
-        }
+        copy[count].src = to_active ? dirty : active;
+        copy[count].dst = to_active ? active : dirty;
+        count++;
     }
-    if (to_active && ok && any) {
+    ok = sc_local_files_copy(copy, count, &changed);
+    if (!ok) {
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "Network Port %lu: certificate file %s failed. "
+            "Files were not changed.\n",
+            (unsigned long)object_instance, to_active ? "apply" : "discard");
+    } else if (to_active && changed) {
         Network_Port_SC_Certificate_File_Reload_Set(object_instance, true);
     }
 
@@ -2241,5 +2320,8 @@ void Network_Port_SC_Pending_Params_Discard(uint32_t object_instance)
         sizeof(params->SC_Direct_Connect_Binding_dirty), "%s:%d", ifname, port);
 #endif /* BSC_CONF_HUB_CONNECTORS_NUM!=0 */
 
-    (void)sc_certificate_files_copy(object_instance, false);
+    if (!sc_certificate_files_copy(object_instance, false)) {
+        /* the staged certificate is still in the dirty file */
+        (void)Network_Port_Changes_Pending_Set(object_instance, true);
+    }
 }

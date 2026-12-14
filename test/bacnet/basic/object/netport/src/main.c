@@ -1172,7 +1172,9 @@ struct test_cert_mem {
     size_t len;
 };
 
-static struct test_cert_mem Test_Cert_Mem[2];
+#define TEST_CERT_MEM_MAX 4
+static struct test_cert_mem Test_Cert_Mem[TEST_CERT_MEM_MAX];
+static const char *Test_Cert_Write_Fail;
 
 static struct test_cert_mem *test_cert_mem_find(const char *pathname)
 {
@@ -1181,7 +1183,7 @@ static struct test_cert_mem *test_cert_mem_find(const char *pathname)
     if (!pathname) {
         return NULL;
     }
-    for (i = 0; i < 2; i++) {
+    for (i = 0; i < TEST_CERT_MEM_MAX; i++) {
         if (Test_Cert_Mem[i].name &&
             (strcmp(Test_Cert_Mem[i].name, pathname) == 0)) {
             return &Test_Cert_Mem[i];
@@ -1225,7 +1227,9 @@ static size_t test_cert_write(
 {
     struct test_cert_mem *file = test_cert_mem_find(pathname);
 
-    if (!file || (pos != 0) || !buffer || (len > sizeof(file->data))) {
+    if (!file || (pos != 0) || !buffer || (len > sizeof(file->data)) ||
+        (Test_Cert_Write_Fail &&
+         (strcmp(Test_Cert_Write_Fail, pathname) == 0))) {
         return 0;
     }
     memcpy(file->data, buffer, len);
@@ -1259,6 +1263,11 @@ static void test_network_port_sc_certificate_dirty_file(void)
     uint32_t instance = 1234;
     const char *active = "certs/oper.pem";
     const char *dirty = "certs/oper.pem.dirty";
+    const char *ca_active = "certs/ca.pem";
+    const char *ca_dirty = "certs/ca.pem.dirty";
+    const uint8_t ca_old[] = "CA-OLD";
+    const uint8_t ca_new[] = "CA-NEW";
+    uint32_t ca_instance = 0;
     const uint8_t old_cert[] = "OLD-CERT";
     const uint8_t new_cert[] = "NEW-CERT-DATA";
     uint8_t read_buf[32] = { 0 };
@@ -1268,6 +1277,9 @@ static void test_network_port_sc_certificate_dirty_file(void)
     memset(Test_Cert_Mem, 0, sizeof(Test_Cert_Mem));
     Test_Cert_Mem[0].name = active;
     Test_Cert_Mem[1].name = dirty;
+    Test_Cert_Mem[2].name = ca_active;
+    Test_Cert_Mem[3].name = ca_dirty;
+    Test_Cert_Write_Fail = NULL;
     filename_denied_path_clear();
     Network_Port_Init();
     zassert_true(Network_Port_Object_Instance_Number_Set(0, instance), NULL);
@@ -1328,6 +1340,64 @@ static void test_network_port_sc_certificate_dirty_file(void)
     Network_Port_SC_Certificate_File_Reload_Set(instance, false);
     Network_Port_Changes_Pending_Activate(instance);
     zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+
+    /* add an issuer certificate and stage both files */
+    ca_instance = bacfile_create(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE);
+    zassert_equal(ca_instance, BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, NULL);
+    zassert_true(bacfile_pathname_set(ca_instance, ca_dirty), NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Set(instance, 0, ca_instance),
+        NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Path_Set(instance, 0, ca_active),
+        NULL);
+    n = bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
+    zassert_equal(n, sizeof(ca_old) - 1, NULL);
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_equal(Test_Cert_Mem[3].len, sizeof(ca_old) - 1, NULL);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+
+    /* a failed issuer copy restores the operational certificate */
+    n = bacfile_write(file_instance, old_cert, sizeof(old_cert) - 1);
+    zassert_equal(n, sizeof(old_cert) - 1, NULL);
+    n = bacfile_write(ca_instance, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    Test_Cert_Write_Fail = ca_active;
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    Test_Cert_Write_Fail = NULL;
+    zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[0].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+
+    /* an empty dirty file never truncates the active file */
+    Test_Cert_Mem[3].len = 0;
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+    n = bacfile_write(ca_instance, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+
+    /* a failed discard keeps the changes pending */
+    Test_Cert_Write_Fail = ca_dirty;
+    zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[1].len, sizeof(old_cert) - 1, NULL);
+    Test_Cert_Write_Fail = NULL;
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[3].len, sizeof(ca_old) - 1, NULL);
+
+    /* both staged files apply together */
+    n = bacfile_write(ca_instance, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_new) - 1, NULL);
 
     bacfile_posix_init();
     bacfile_cleanup();
