@@ -776,8 +776,7 @@ uint32_t bacfile_write_offset(
 
 /* Optional device-local storage callbacks for non-BACnet files (such as
    private keys) that are isolated from the remote BACnet File allowlist. */
-static bool (*bacfile_local_file_size_get_cb)(const char *, size_t *) = NULL;
-static size_t (*bacfile_local_file_size_cb)(const char *) = NULL;
+static bool (*bacfile_local_file_size_cb)(const char *, size_t *) = NULL;
 static bool (*bacfile_local_file_size_set_cb)(const char *, size_t) = NULL;
 static size_t (*bacfile_local_read_stream_data_cb)(
     const char *, int32_t, uint8_t *, size_t) = NULL;
@@ -789,17 +788,8 @@ static size_t (*bacfile_local_write_stream_data_cb)(
  *  existence status
  * @param callback - function pointer to the callback
  */
-void bacfile_local_file_size_get_callback_set(
+void bacfile_local_file_size_callback_set(
     bool (*callback)(const char *, size_t *))
-{
-    bacfile_local_file_size_get_cb = callback;
-}
-
-/**
- * @brief Sets the device-local callback function for getting file size
- * @param callback - function pointer to the callback
- */
-void bacfile_local_file_size_callback_set(size_t (*callback)(const char *))
 {
     bacfile_local_file_size_cb = callback;
 }
@@ -841,7 +831,7 @@ void bacfile_local_write_stream_data_callback_set(
  * @param file_size - receives the file size in bytes when successful
  * @return true if the file is accessible and its size was read, false otherwise
  */
-bool bacfile_pathname_file_size_get(
+bool bacfile_pathname_file_size(
     const char *pathname, BACNET_UNSIGNED_INTEGER *file_size)
 {
     size_t size = 0;
@@ -851,13 +841,13 @@ bool bacfile_pathname_file_size_get(
         *file_size = 0;
     }
     if (pathname) {
-        if (bacfile_local_file_size_get_cb) {
-            status = bacfile_local_file_size_get_cb(pathname, &size);
+        if (bacfile_local_file_size_cb) {
+            status = bacfile_local_file_size_cb(pathname, &size);
             if (status && file_size) {
                 *file_size = (BACNET_UNSIGNED_INTEGER)size;
             }
         } else {
-            size = (size_t)bacfile_pathname_file_size(pathname);
+            size = bacfile_file_size_callback(pathname);
             if (size > 0) {
                 if (file_size) {
                     *file_size = (BACNET_UNSIGNED_INTEGER)size;
@@ -868,29 +858,6 @@ bool bacfile_pathname_file_size_get(
     }
 
     return status;
-}
-
-/**
- * @brief Determines the file size for a local file via the bacfile backend
- *  without requiring a BACnet File object or remote allowlist entry.
- * @param pathname - internal file system path and name
- * @return file size in bytes, or 0 if not found
- */
-BACNET_UNSIGNED_INTEGER bacfile_pathname_file_size(const char *pathname)
-{
-    BACNET_UNSIGNED_INTEGER file_size = 0;
-
-    if (pathname) {
-        if (bacfile_local_file_size_cb) {
-            file_size =
-                (BACNET_UNSIGNED_INTEGER)bacfile_local_file_size_cb(pathname);
-        } else {
-            file_size =
-                (BACNET_UNSIGNED_INTEGER)bacfile_file_size_callback(pathname);
-        }
-    }
-
-    return file_size;
 }
 
 /**

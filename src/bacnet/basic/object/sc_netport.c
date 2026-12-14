@@ -2052,7 +2052,7 @@ static bool sc_local_file_load(
     if (exists) {
         *exists = false;
     }
-    if (!bacfile_pathname_file_size_get(pathname, &size)) {
+    if (!bacfile_pathname_file_size(pathname, &size)) {
         return allow_missing;
     }
     if (size > SC_CERT_FILE_COPY_MAX) {
@@ -2098,7 +2098,7 @@ sc_local_file_store(const char *pathname, const uint8_t *buf, size_t len)
         if (!bacfile_pathname_file_size_set(pathname, 0)) {
             return false;
         }
-        return bacfile_pathname_file_size_get(pathname, &check_size) &&
+        return bacfile_pathname_file_size(pathname, &check_size) &&
             (check_size == 0);
     }
     if (bacfile_pathname_write(pathname, buf, (uint32_t)len) != (uint32_t)len) {

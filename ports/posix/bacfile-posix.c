@@ -47,7 +47,7 @@ static long fsize(FILE *pFile)
  * @param file_size - receives the file size in bytes when the file is readable
  * @return true if the file was opened and its size determined, false otherwise
  */
-bool bacfile_posix_local_file_size_get(const char *pathname, size_t *file_size)
+bool bacfile_posix_local_file_size(const char *pathname, size_t *file_size)
 {
     FILE *pFile = NULL;
     long file_position = 0;
@@ -78,33 +78,20 @@ bool bacfile_posix_local_file_size_get(const char *pathname, size_t *file_size)
 }
 
 /**
- * @brief Determines the file size for a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
- * @param pathname - name of the file to get the size for
- * @return file size in bytes, or 0 if not found
- */
-size_t bacfile_posix_local_file_size(const char *pathname)
-{
-    size_t file_size = 0;
-
-    (void)bacfile_posix_local_file_size_get(pathname, &file_size);
-
-    return file_size;
-}
-
-/**
  * @brief Determines the file size for a given file
  * @param  pathname - name of the file to get the size for
  * @return  file size in bytes, or 0 if not found
  */
 size_t bacfile_posix_file_size(const char *pathname)
 {
+    size_t file_size = 0;
+
     if (!filename_path_valid(pathname)) {
         return 0;
     }
+    (void)bacfile_posix_local_file_size(pathname, &file_size);
 
-    return bacfile_posix_local_file_size(pathname);
+    return file_size;
 }
 
 /**
@@ -119,11 +106,13 @@ static bool file_truncate(const char *pathname, size_t file_size)
     bool status = false;
     FILE *pFile = NULL;
     FILE *pScratch = NULL;
+    size_t current_size = 0;
     size_t remaining = 0;
     size_t chunk_size = 0;
     uint8_t buffer[256] = { 0 };
 
-    if (file_size >= bacfile_posix_local_file_size(pathname)) {
+    if (!bacfile_posix_local_file_size(pathname, &current_size) ||
+        (file_size >= current_size)) {
         return false;
     }
     pFile = fopen(pathname, "rb");
@@ -209,8 +198,8 @@ bool bacfile_posix_local_file_size_set(const char *pathname, size_t file_size)
     }
 
     /* Read current size and return early if no resize is needed. */
-    current_size = bacfile_posix_local_file_size(pathname);
-    if (file_size == current_size) {
+    if (bacfile_posix_local_file_size(pathname, &current_size) &&
+        (file_size == current_size)) {
         return true;
     }
 
@@ -892,7 +881,6 @@ void bacfile_posix_init(void)
     bacfile_file_size_callback_set(bacfile_posix_file_size);
     bacfile_record_count_callback_set(bacfile_posix_record_count);
     bacfile_file_size_set_callback_set(bacfile_posix_file_size_set);
-    bacfile_local_file_size_get_callback_set(bacfile_posix_local_file_size_get);
     bacfile_local_file_size_callback_set(bacfile_posix_local_file_size);
     bacfile_local_file_size_set_callback_set(bacfile_posix_local_file_size_set);
     bacfile_local_read_stream_data_callback_set(

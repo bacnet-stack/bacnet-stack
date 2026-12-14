@@ -146,10 +146,8 @@ uint32_t bacfile_write_offset(
 
 /* device-local file backend helpers for non-BACnet files (e.g. private keys) */
 BACNET_STACK_EXPORT
-bool bacfile_pathname_file_size_get(
+bool bacfile_pathname_file_size(
     const char *pathname, BACNET_UNSIGNED_INTEGER *file_size);
-BACNET_STACK_EXPORT
-BACNET_UNSIGNED_INTEGER bacfile_pathname_file_size(const char *pathname);
 BACNET_STACK_EXPORT
 bool bacfile_pathname_file_size_set(
     const char *pathname, BACNET_UNSIGNED_INTEGER file_size);
@@ -160,10 +158,8 @@ BACNET_STACK_EXPORT
 uint32_t bacfile_pathname_write(
     const char *pathname, const uint8_t *buffer, uint32_t buffer_size);
 BACNET_STACK_EXPORT
-void bacfile_local_file_size_get_callback_set(
+void bacfile_local_file_size_callback_set(
     bool (*callback)(const char *, size_t *));
-BACNET_STACK_EXPORT
-void bacfile_local_file_size_callback_set(size_t (*callback)(const char *));
 BACNET_STACK_EXPORT
 void bacfile_local_file_size_set_callback_set(
     bool (*callback)(const char *, size_t));

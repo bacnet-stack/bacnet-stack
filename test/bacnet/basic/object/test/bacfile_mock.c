@@ -82,17 +82,8 @@ void bacfile_file_size_set_callback_set(bool (*callback)(const char *, size_t))
  *  existence status
  * @param callback - function pointer to the callback
  */
-void bacfile_local_file_size_get_callback_set(
+void bacfile_local_file_size_callback_set(
     bool (*callback)(const char *, size_t *))
-{
-    (void)callback;
-}
-
-/**
- * @brief Sets the device-local callback function for getting file size
- * @param callback - function pointer to the callback
- */
-void bacfile_local_file_size_callback_set(size_t (*callback)(const char *))
 {
     (void)callback;
 }

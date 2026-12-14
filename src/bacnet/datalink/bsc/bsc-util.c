@@ -148,8 +148,7 @@ static bool bsc_node_load_cert_bacfile(
     uint8_t *buf;
 
     pathname = bsc_node_cert_pathname(file_instance);
-    file_size = bacfile_pathname_file_size(pathname);
-    if (file_size == 0) {
+    if (!bacfile_pathname_file_size(pathname, &file_size) || (file_size == 0)) {
         return false;
     }
     *psize = (size_t)file_size + ZERO_BYTE;
@@ -190,8 +189,7 @@ bsc_node_load_key_file(const char *pathname, uint8_t **pbuf, size_t *psize)
     uint8_t *buf;
     BACNET_UNSIGNED_INTEGER file_size;
 
-    file_size = bacfile_pathname_file_size(pathname);
-    if (file_size == 0) {
+    if (!bacfile_pathname_file_size(pathname, &file_size) || (file_size == 0)) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr, "BSC: Can't read key file %s\n",
             pathname ? pathname : "(null)");
@@ -362,10 +360,12 @@ bool bsc_cert_files_check(uint32_t netport_instance)
 {
     uint32_t file_instance;
     const char *key_path;
+    BACNET_UNSIGNED_INTEGER file_size = 0;
 
     file_instance = Network_Port_Issuer_Certificate_File(netport_instance, 0);
-    if (bacfile_pathname_file_size(bsc_node_cert_pathname(file_instance)) ==
-        0) {
+    if (!bacfile_pathname_file_size(
+            bsc_node_cert_pathname(file_instance), &file_size) ||
+        (file_size == 0)) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
             "BSC: Issuer Certificate file %u size=0. Path=%s\n", file_instance,
@@ -381,8 +381,9 @@ bool bsc_cert_files_check(uint32_t netport_instance)
     }
 
     file_instance = Network_Port_Operational_Certificate_File(netport_instance);
-    if (bacfile_pathname_file_size(bsc_node_cert_pathname(file_instance)) ==
-        0) {
+    if (!bacfile_pathname_file_size(
+            bsc_node_cert_pathname(file_instance), &file_size) ||
+        (file_size == 0)) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
             "BSC: Operational Certificate file %u size=0. Path=%s\n",
@@ -401,7 +402,7 @@ bool bsc_cert_files_check(uint32_t netport_instance)
     }
 
     key_path = Network_Port_Certificate_Key_File_Path(netport_instance);
-    if (bacfile_pathname_file_size(key_path) == 0) {
+    if (!bacfile_pathname_file_size(key_path, &file_size) || (file_size == 0)) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
             "BSC: Certificate Key file size=0. Path=%s\n",

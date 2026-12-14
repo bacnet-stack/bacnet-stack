@@ -519,6 +519,7 @@ static void test_BACnet_File_Pathname_Local_and_Denied(void)
     uint8_t read_buf[32] = { 0 };
     BACNET_ATOMIC_READ_FILE_DATA arf = { 0 };
     BACNET_ATOMIC_WRITE_FILE_DATA awf = { 0 };
+    BACNET_UNSIGNED_INTEGER file_size = 0;
     uint32_t object_instance;
 
     Local_File_Len = 0;
@@ -533,8 +534,8 @@ static void test_BACnet_File_Pathname_Local_and_Denied(void)
     zassert_equal(
         bacfile_pathname_write(key_path, secret, sizeof(secret) - 1),
         sizeof(secret) - 1, NULL);
-    zassert_equal(
-        bacfile_pathname_file_size(key_path), sizeof(secret) - 1, NULL);
+    zassert_true(bacfile_pathname_file_size(key_path, &file_size), NULL);
+    zassert_equal(file_size, sizeof(secret) - 1, NULL);
     zassert_equal(
         bacfile_pathname_read(key_path, read_buf, sizeof(read_buf)),
         sizeof(secret) - 1, NULL);

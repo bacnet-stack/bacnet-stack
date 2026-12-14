@@ -1319,8 +1319,7 @@ static void test_network_port_sc_certificate_dirty_file(void)
     bacfile_read_stream_data_callback_set(test_cert_read);
     bacfile_write_stream_data_callback_set(test_cert_write);
     bacfile_file_size_set_callback_set(test_cert_remote_size_set);
-    bacfile_local_file_size_get_callback_set(test_cert_size_get);
-    bacfile_local_file_size_callback_set(test_cert_size);
+    bacfile_local_file_size_callback_set(test_cert_size_get);
     bacfile_local_file_size_set_callback_set(test_cert_local_size_set);
     bacfile_local_read_stream_data_callback_set(test_cert_read);
     bacfile_local_write_stream_data_callback_set(test_cert_write);
