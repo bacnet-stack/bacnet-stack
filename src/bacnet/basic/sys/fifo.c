@@ -133,7 +133,7 @@ uint8_t FIFO_Peek(FIFO_BUFFER const *b)
 {
     unsigned index;
 
-    if (b) {
+    if (!FIFO_Empty(b)) {
         index = b->tail % b->buffer_len;
         return (b->buffer[index]);
     }
@@ -157,7 +157,7 @@ unsigned FIFO_Peek_Ahead(FIFO_BUFFER const *b, uint8_t *buffer, unsigned length)
     unsigned tail;
     unsigned i;
 
-    if (b) {
+    if (b && buffer) {
         count = FIFO_Count(b);
         if (count > length) {
             /* adjust to limit the number of bytes peeked */

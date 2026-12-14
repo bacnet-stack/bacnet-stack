@@ -161,6 +161,12 @@ static void testFIFOBuffer(void)
     for (index = 0; index < test_count; index++) {
         zassert_equal(test_add_data[index], add_data[index], NULL);
     }
+    /* NULL destination buffer must not dereference or report bytes peeked */
+    zassert_equal(FIFO_Peek_Ahead(&test_buffer, NULL, count), 0, NULL);
+    /* FIFO_Peek on an empty buffer returns 0 instead of stale data */
+    FIFO_Flush(&test_buffer);
+    zassert_true(FIFO_Empty(&test_buffer), NULL);
+    zassert_equal(FIFO_Peek(&test_buffer), 0, NULL);
 
     return;
 }
