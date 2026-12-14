@@ -595,8 +595,9 @@ static uint16_t bbmd_bdt_forward_npdu(
  * @param npdu_length - reported length of the NPDU
  * @param original - was the message an original (not forwarded)
  * @param skip - extra B/IPv4 address to skip, or NULL
- * @param foreign_only - when true, skip BDT members and devices that
- *  receive the local broadcast
+ * @param skip_peers - when true, skip BDT members
+ * @param local_reached - when true, the local broadcast already reached
+ *  this subnet, so skip devices that receive that broadcast
  * @return number of bytes encoded in the Forwarded NPDU
  */
 static uint16_t bbmd_fdt_forward_npdu(
@@ -605,7 +606,8 @@ static uint16_t bbmd_fdt_forward_npdu(
     uint16_t npdu_length,
     bool original,
     const BACNET_IP_ADDRESS *skip,
-    bool foreign_only)
+    bool skip_peers,
+    bool local_reached)
 {
     uint8_t mtu[BIP_MPDU_MAX] = { 0 };
     uint16_t mtu_len = 0;
@@ -647,14 +649,17 @@ static uint16_t bbmd_fdt_forward_npdu(
                 /* don't forward back to the node that sent this message */
                 continue;
             }
-            if (foreign_only) {
-                /* Peer BBMDs and devices on this subnet already have a
-                   received Forwarded-NPDU, or they receive it by the BDT
-                   path. Sending it to them again is a forwarding loop. */
-                if (bbmd_bdt_member(&bip_dest) ||
-                    bbmd_address_receives_local_broadcast(&bip_dest)) {
-                    continue;
-                }
+            if (skip_peers && bbmd_bdt_member(&bip_dest)) {
+                /* Peer BBMDs have their own copy by the BDT path. */
+                continue;
+            }
+            if (local_reached &&
+                bbmd_address_receives_local_broadcast(&bip_dest)) {
+                /* This device already received the local broadcast.
+                   A unicast copy would duplicate the message. Without a
+                   known local broadcast the copy is kept, because 135-2024
+                   J.4.5 sends it to each foreign device in the FDT. */
+                continue;
             }
             if (BVLC_NAT_Handling) {
                 if (!bvlc_address_different(&bip_dest, &BVLC_Global_Address)) {
@@ -817,7 +822,7 @@ int bvlc_send_pdu(
             if (mtu_len > 0) {
                 bip_get_addr(&bip_src);
                 (void)bbmd_fdt_forward_npdu(
-                    &bip_src, pdu, pdu_len, true, NULL, false);
+                    &bip_src, pdu, pdu_len, true, NULL, false, false);
                 (void)bbmd_bdt_forward_npdu(&bip_src, pdu, pdu_len, true);
             }
 #endif
@@ -1073,6 +1078,7 @@ int bvlc_bbmd_enabled_handler(
     uint8_t *npdu = NULL;
     uint16_t npdu_len = 0;
     bool send_result = false;
+    bool local_reached = false;
     uint16_t offset = 0;
     uint16_t ttl_seconds = 0;
     BACNET_IP_ADDRESS fwd_address = { 0 };
@@ -1203,19 +1209,23 @@ int bvlc_bbmd_enabled_handler(
                    Forwarded-NPDU from any other sender. Still deliver an
                    unconfirmed NPDU locally (J.2.5). */
                 if (bbmd_forwarded_npdu_redistribute(addr)) {
-                    if (bbmd_bdt_member_mask_is_unicast(addr) &&
-                        !bbmd_address_receives_local_broadcast(addr)) {
-                        /* Two-hop: the subnet has not seen this message.
-                           A sender on this subnet and broadcast port already
-                           broadcast it. */
+                    /* A sender on this subnet and broadcast port already
+                       broadcast the message. */
+                    local_reached = bbmd_address_receives_local_broadcast(addr);
+                    if (!local_reached &&
+                        bbmd_bdt_member_mask_is_unicast(addr)) {
+                        /* Two-hop: the subnet has not seen this message. */
                         bip_get_broadcast_addr(&broadcast_address);
                         bip_send_mpdu(&broadcast_address, mtu, mtu_len);
+                        local_reached = true;
                     }
-                    /* Unicast to foreign devices. Skip the UDP sender,
-                       peer BBMDs, and this subnet so the copy is not
-                       reflected back into another BBMD. */
+                    /* Unicast to foreign devices. Skip the UDP sender and
+                       peer BBMDs so the copy is not reflected back into
+                       another BBMD. Skip local devices only when they
+                       received the local broadcast. */
                     (void)bbmd_fdt_forward_npdu(
-                        &fwd_address, npdu, npdu_len, false, addr, true);
+                        &fwd_address, npdu, npdu_len, false, addr, true,
+                        local_reached);
                 }
                 /* prepare the message for me! */
                 bvlc_ip_address_to_bacnet_local(src, &fwd_address);
@@ -1350,7 +1360,7 @@ int bvlc_bbmd_enabled_handler(
                 } else {
                     if (bbmd_forward_npdu(addr, npdu, npdu_len) > 0) {
                         (void)bbmd_fdt_forward_npdu(
-                            addr, npdu, npdu_len, false, NULL, false);
+                            addr, npdu, npdu_len, false, NULL, false, false);
                         (void)bbmd_bdt_forward_npdu(
                             addr, npdu, npdu_len, false);
                         /* prepare the message for me! */
@@ -1429,7 +1439,7 @@ int bvlc_bbmd_enabled_handler(
                                        "Confirmed Service!");
                 } else {
                     (void)bbmd_fdt_forward_npdu(
-                        addr, npdu, npdu_len, true, NULL, false);
+                        addr, npdu, npdu_len, true, NULL, false, false);
                     (void)bbmd_bdt_forward_npdu(addr, npdu, npdu_len, true);
                     debug_print_npdu(
                         "Original-Broadcast-NPDU", offset, npdu_len);
