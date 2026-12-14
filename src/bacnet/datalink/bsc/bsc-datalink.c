@@ -175,6 +175,10 @@ bool bsc_init(const char *ifname)
             return true;
         }
     }
+    if (bsc_node) {
+        (void)bsc_node_deinit(bsc_node);
+        bsc_node = NULL;
+    }
     bsc_deinit_resources();
     bsc_node_conf_cleanup(&bsc_conf);
     bsc_datalink_state = BSC_DATALINK_STATE_IDLE;

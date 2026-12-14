@@ -1423,14 +1423,16 @@ static void test_network_port_sc_certificate_dirty_file(void)
     n = bacfile_write(ca_instance, ca_new, sizeof(ca_new) - 1);
     zassert_equal(n, sizeof(ca_new) - 1, NULL);
 
-    /* a failed discard keeps the changes pending */
+    /* a failed discard keeps the changes pending (both single and bulk) */
     Test_Cert_Write_Fail = ca_dirty;
     zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
     Network_Port_Changes_Pending_Discard(instance);
     zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    Network_Port_Changes_Discard();
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[1].len, sizeof(old_cert) - 1, NULL);
     Test_Cert_Write_Fail = NULL;
-    Network_Port_Changes_Pending_Discard(instance);
+    Network_Port_Changes_Discard();
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[3].len, sizeof(ca_old) - 1, NULL);
 

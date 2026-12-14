@@ -4941,8 +4941,10 @@ void Network_Port_Changes_Activate(void)
 
     for (i = 0; i < BACNET_NETWORK_PORTS_MAX; i++) {
         if (Object_List[i].Changes_Pending) {
-            Network_Port_Changes_Pending_Activate(i);
+            /* clear first so the callback can keep changes pending */
             Object_List[i].Changes_Pending = false;
+            Network_Port_Changes_Pending_Activate(
+                Object_List[i].Instance_Number);
         }
     }
 }
@@ -4956,9 +4958,10 @@ void Network_Port_Changes_Discard(void)
 
     for (i = 0; i < BACNET_NETWORK_PORTS_MAX; i++) {
         if (Object_List[i].Changes_Pending) {
+            /* clear first so the callback can keep changes pending */
+            Object_List[i].Changes_Pending = false;
             Network_Port_Changes_Pending_Discard(
                 Object_List[i].Instance_Number);
-            Object_List[i].Changes_Pending = false;
         }
     }
 }

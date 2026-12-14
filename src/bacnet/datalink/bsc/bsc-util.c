@@ -99,13 +99,14 @@ char *bsc_uuid_to_string(const BACNET_SC_UUID *uuid)
 #endif
 
 /**
- * @brief Path of the certificate the datalink must load.
- *  When an active path is configured, that file is the live PEM.
- *  The File object pathname is the dirty temp file.
+ * @brief Active PEM path for a certificate File object, if configured.
+ *  When an active path is configured, that file is the live PEM and the
+ *  File object pathname is the dirty temp file. When NULL is returned,
+ *  the caller falls back to the BACnet File object callbacks directly.
  * @param file_instance - file instance
- * @return pathname, or NULL when the file is not configured
+ * @return active pathname, or NULL when no active path is configured
  */
-static const char *bsc_node_cert_pathname(uint32_t file_instance)
+static const char *bsc_node_cert_active_pathname(uint32_t file_instance)
 {
     unsigned port_index = 0;
     unsigned port_count = 0;
@@ -137,7 +138,7 @@ static const char *bsc_node_cert_pathname(uint32_t file_instance)
         }
     }
 
-    return bacfile_pathname(file_instance);
+    return NULL;
 }
 
 /**
@@ -152,13 +153,22 @@ static bool bsc_node_load_cert_bacfile(
     uint32_t file_instance, uint8_t **pbuf, size_t *psize)
 {
     const char *pathname;
+    const char *log_path;
     BACNET_UNSIGNED_INTEGER file_size;
     uint32_t file_length;
     uint8_t *buf;
 
-    pathname = bsc_node_cert_pathname(file_instance);
-    if (!bacfile_pathname_file_size(pathname, &file_size) || (file_size == 0)) {
-        return false;
+    pathname = bsc_node_cert_active_pathname(file_instance);
+    if (pathname) {
+        if (!bacfile_pathname_file_size(pathname, &file_size) ||
+            (file_size == 0)) {
+            return false;
+        }
+    } else {
+        file_size = bacfile_file_size(file_instance);
+        if (file_size == 0) {
+            return false;
+        }
     }
     *psize = (size_t)file_size + ZERO_BYTE;
 
@@ -167,15 +177,21 @@ static bool bsc_node_load_cert_bacfile(
         return false;
     }
 
-    file_length =
-        bacfile_pathname_read(pathname, buf, (uint32_t)(*psize - ZERO_BYTE));
+    if (pathname) {
+        file_length = bacfile_pathname_read(
+            pathname, buf, (uint32_t)(*psize - ZERO_BYTE));
+    } else {
+        file_length =
+            bacfile_read(file_instance, buf, (uint32_t)(*psize - ZERO_BYTE));
+    }
 #ifdef CONFIG_MBEDTLS
     buf[*psize - 1] = 0;
 #endif
     if (file_length == 0) {
+        log_path = pathname ? pathname : bacfile_pathname(file_instance);
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr, "BSC: Can't read %s file\n",
-            pathname ? pathname : "(null)");
+            log_path ? log_path : "(null)");
         free(buf);
         return false;
     }
@@ -368,45 +384,65 @@ void bsc_set_timestamp(BACNET_DATE_TIME *timestamp)
 bool bsc_cert_files_check(uint32_t netport_instance)
 {
     uint32_t file_instance;
+    const char *active_path;
     const char *key_path;
     BACNET_UNSIGNED_INTEGER file_size = 0;
 
     file_instance = Network_Port_Issuer_Certificate_File(netport_instance, 0);
-    if (!bacfile_pathname_file_size(
-            bsc_node_cert_pathname(file_instance), &file_size) ||
-        (file_size == 0)) {
+    active_path = bsc_node_cert_active_pathname(file_instance);
+    if (active_path) {
+        if (!bacfile_pathname_file_size(active_path, &file_size) ||
+            (file_size == 0)) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "BSC: Issuer Certificate file %u size=0. Path=%s\n",
+                file_instance, active_path);
+            return false;
+        }
+        if (bacfile_file_size(file_instance) == 0) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "BSC: Issuer Certificate dirty file %u size=0. Path=%s\n",
+                file_instance, bacfile_pathname(file_instance));
+            return false;
+        }
+    } else if (bacfile_file_size(file_instance) == 0) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
             "BSC: Issuer Certificate file %u size=0. Path=%s\n", file_instance,
-            bsc_node_cert_pathname(file_instance));
-        return false;
-    }
-    if (bacfile_file_size(file_instance) == 0) {
-        debug_log_fprintf(
-            DEBUG_LOG_ERROR, stderr,
-            "BSC: Issuer Certificate dirty file %u size=0. Path=%s\n",
-            file_instance, bacfile_pathname(file_instance));
+            bacfile_pathname(file_instance));
         return false;
     }
 
     file_instance = Network_Port_Operational_Certificate_File(netport_instance);
-    if (!bacfile_pathname_file_size(
-            bsc_node_cert_pathname(file_instance), &file_size) ||
-        (file_size == 0)) {
+    active_path = bsc_node_cert_active_pathname(file_instance);
+    if (active_path) {
+        if (!bacfile_pathname_file_size(active_path, &file_size) ||
+            (file_size == 0)) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "BSC: Operational Certificate file %u size=0. Path=%s\n",
+                file_instance, active_path);
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "BSC: Operational Certificate file not exist\n");
+            return false;
+        }
+        if (bacfile_file_size(file_instance) == 0) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "BSC: Operational Certificate dirty file %u size=0. Path=%s\n",
+                file_instance, bacfile_pathname(file_instance));
+            return false;
+        }
+    } else if (bacfile_file_size(file_instance) == 0) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
             "BSC: Operational Certificate file %u size=0. Path=%s\n",
-            file_instance, bsc_node_cert_pathname(file_instance));
+            file_instance, bacfile_pathname(file_instance));
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
             "BSC: Operational Certificate file not exist\n");
-        return false;
-    }
-    if (bacfile_file_size(file_instance) == 0) {
-        debug_log_fprintf(
-            DEBUG_LOG_ERROR, stderr,
-            "BSC: Operational Certificate dirty file %u size=0. Path=%s\n",
-            file_instance, bacfile_pathname(file_instance));
         return false;
     }
 
