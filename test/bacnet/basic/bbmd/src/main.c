@@ -762,6 +762,163 @@ static void test_BBMD_Forwarded_NPDU_Drops_Self_Source_And_Confirmed(void)
     test_cleanup();
 }
 
+/**
+ * @brief Build a ComplexACK NPDU (ReadProperty) for broadcast-reply filtering.
+ */
+static int test_encode_complex_ack_npdu(uint8_t *pdu, size_t pdu_size)
+{
+    /* NPDU: version 1, control 0x00
+       APDU: ComplexACK (0x30), invoke-id (0x22), service ReadProperty (0x0C) */
+    static const uint8_t ack_pdu[] = { 0x01, 0x00, 0x30, 0x22, 0x0C };
+
+    if ((pdu == NULL) || (pdu_size < sizeof(ack_pdu))) {
+        return 0;
+    }
+    memcpy(pdu, ack_pdu, sizeof(ack_pdu));
+
+    return (int)sizeof(ack_pdu);
+}
+
+/**
+ * @brief Forwarded-NPDU redistribution follows 135-2024 J.4.5.
+ *  Peer and same-subnet senders are sent to remote foreign devices.
+ *  The UDP sender and other BBMD addresses are not sent a copy.
+ *  A remote non-peer is delivered locally and is not redistributed.
+ *  A confirmed-service reply is discarded and is not redistributed.
+ */
+static void test_BBMD_Forwarded_NPDU_Redistribute(void)
+{
+    uint8_t pdu[MAX_APDU] = { 0 };
+    int npdu_len = 0;
+    int apdu_len = 0;
+    int pdu_len = 0;
+    BACNET_ADDRESS dest = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    BACNET_ADDRESS expected_src = { 0 };
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    uint8_t mtu[MAX_APDU] = { 0 };
+    int mtu_len = 0;
+    int offset = 0;
+    BACNET_IP_ADDRESS origin = { 0 };
+    BACNET_IP_ADDRESS peer_A = { 0 };
+    BACNET_IP_ADDRESS peer_B = { 0 };
+    BACNET_IP_ADDRESS fd_remote = { 0 };
+    BACNET_IP_ADDRESS local_sender = { 0 };
+    BACNET_IP_ADDRESS local_fd = { 0 };
+    BACNET_IP_ADDRESS remote_stranger = { 0 };
+    BACNET_IP_BROADCAST_DISTRIBUTION_TABLE_ENTRY *bdt = NULL;
+    bool status = false;
+
+    test_setup();
+    bvlc_address_set(&origin, 10, 1, 1, 9);
+    origin.port = 0xBAC0U;
+    bvlc_address_set(&peer_A, 192, 168, 2, 20);
+    peer_A.port = 0xBAC0U;
+    bvlc_address_set(&peer_B, 192, 168, 4, 20);
+    peer_B.port = 0xBAC0U;
+    bvlc_address_set(&fd_remote, 192, 168, 3, 50);
+    fd_remote.port = 0xBAC0U;
+    bvlc_address_set(&local_sender, 192, 168, 1, 50);
+    local_sender.port = 0xBAC0U;
+    bvlc_address_set(&local_fd, 192, 168, 1, 60);
+    local_fd.port = 0xBAC0U;
+    bvlc_address_set(&remote_stranger, 10, 9, 9, 9);
+    remote_stranger.port = 0xBAC0U;
+
+    dest.net = BACNET_BROADCAST_NETWORK;
+    npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
+    npdu_len = npdu_encode_pdu(&pdu[0], &dest, &TD.BACnet_Address, &npdu_data);
+    apdu_len = iam_encode_apdu(
+        &pdu[npdu_len], TD.Device_ID, MAX_APDU, SEGMENTATION_NONE,
+        BACNET_VENDOR_ID);
+    pdu_len = npdu_len + apdu_len;
+    mtu_len = bvlc_encode_forwarded_npdu(
+        &mtu[0], sizeof(mtu), &origin, &pdu[0], pdu_len);
+    assert(mtu_len > 0);
+
+    bvlc_bdt_list_clear();
+    bdt = bvlc_bdt_list();
+    bdt[0].valid = true;
+    bvlc_address_copy(&bdt[0].dest_address, &peer_A);
+    bvlc_broadcast_distribution_mask_set(
+        &bdt[0].broadcast_mask, 255, 255, 255, 255);
+    bdt[1].valid = true;
+    bvlc_address_copy(&bdt[1].dest_address, &peer_B);
+    bvlc_broadcast_distribution_mask_set(
+        &bdt[1].broadcast_mask, 255, 255, 255, 255);
+
+    bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
+    status = bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &peer_A, 60);
+    assert(status);
+    status = bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &peer_B, 60);
+    assert(status);
+    status =
+        bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &fd_remote, 60);
+    assert(status);
+
+    /* Peer BBMD: local broadcast and the remote FD. Not back to either peer. */
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&peer_A, &src, &mtu[0], mtu_len);
+    assert(offset > 0);
+    bvlc_ip_address_to_bacnet_local(&expected_src, &origin);
+    assert(bacnet_address_same(&src, &expected_src));
+    assert(test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
+    assert(test_sent_message_dest_contains(&fd_remote));
+    assert(!test_sent_message_dest_contains(&peer_A));
+    assert(!test_sent_message_dest_contains(&peer_B));
+
+    /* Remote host that is not a peer: deliver locally, do not redistribute. */
+    Test_Sent_Message_Count = 0;
+    offset =
+        bvlc_bbmd_enabled_handler(&remote_stranger, &src, &mtu[0], mtu_len);
+    assert(offset > 0);
+    assert(bacnet_address_same(&src, &expected_src));
+    assert(Test_Sent_Message_Count == 0);
+
+    /* Confirmed-service reply is not delivered and is not redistributed. */
+    pdu_len = test_encode_complex_ack_npdu(pdu, sizeof(pdu));
+    mtu_len = bvlc_encode_forwarded_npdu(
+        &mtu[0], sizeof(mtu), &origin, &pdu[0], pdu_len);
+    assert(mtu_len > 0);
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&peer_A, &src, &mtu[0], mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Message_Count == 0);
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_disabled_handler(&peer_A, &src, &mtu[0], mtu_len);
+    assert(offset == 0);
+    assert(Test_Sent_Message_Count == 0);
+
+    /* Same-subnet sender is not in the BDT. Remote FD gets a copy.
+       This subnet does not get another broadcast or a unicast copy. */
+    bvlc_address_set(&IUT.BIP_Broadcast_Addr, 192, 168, 1, 255);
+    IUT.BIP_Broadcast_Addr.port = 0xBAC0U;
+    status =
+        bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &local_fd, 60);
+    assert(status);
+    /* pdu was overwritten by the ComplexACK. Rebuild the I-Am. */
+    npdu_len = npdu_encode_pdu(&pdu[0], &dest, &TD.BACnet_Address, &npdu_data);
+    apdu_len = iam_encode_apdu(
+        &pdu[npdu_len], TD.Device_ID, MAX_APDU, SEGMENTATION_NONE,
+        BACNET_VENDOR_ID);
+    pdu_len = npdu_len + apdu_len;
+    mtu_len = bvlc_encode_forwarded_npdu(
+        &mtu[0], sizeof(mtu), &origin, &pdu[0], pdu_len);
+    assert(mtu_len > 0);
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&local_sender, &src, &mtu[0], mtu_len);
+    assert(offset > 0);
+    assert(test_sent_message_dest_contains(&fd_remote));
+    assert(!test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
+    assert(!test_sent_message_dest_contains(&local_fd));
+    assert(!test_sent_message_dest_contains(&local_sender));
+    assert(!test_sent_message_dest_contains(&peer_A));
+
+    bvlc_bdt_list_clear();
+    bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
+    test_cleanup();
+}
+
 int main(void)
 {
     /* individual tests */
@@ -774,6 +931,7 @@ int main(void)
     test_BBMD_Distribute_Broadcast_Requires_FDT();
     test_BBMD_Distribute_Broadcast_Drops_Confirmed_Service();
     test_BBMD_Forwarded_NPDU_Drops_Self_Source_And_Confirmed();
+    test_BBMD_Forwarded_NPDU_Redistribute();
 
     return 0;
 }
