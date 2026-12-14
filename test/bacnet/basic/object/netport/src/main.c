@@ -1170,6 +1170,7 @@ struct test_cert_mem {
     const char *name;
     uint8_t data[64];
     size_t len;
+    bool exists;
 };
 
 #define TEST_CERT_MEM_MAX 4
@@ -1193,15 +1194,30 @@ static struct test_cert_mem *test_cert_mem_find(const char *pathname)
     return NULL;
 }
 
-static size_t test_cert_size(const char *pathname)
+static bool test_cert_size_get(const char *pathname, size_t *file_size)
 {
     struct test_cert_mem *file = test_cert_mem_find(pathname);
 
-    if (!file) {
-        return 0;
+    if (file_size) {
+        *file_size = 0;
+    }
+    if (!file || !file->exists) {
+        return false;
+    }
+    if (file_size) {
+        *file_size = file->len;
     }
 
-    return file->len;
+    return true;
+}
+
+static size_t test_cert_size(const char *pathname)
+{
+    size_t file_size = 0;
+
+    (void)test_cert_size_get(pathname, &file_size);
+
+    return file_size;
 }
 
 static size_t
@@ -1210,7 +1226,8 @@ test_cert_read(const char *pathname, int32_t pos, uint8_t *buffer, size_t len)
     struct test_cert_mem *file = test_cert_mem_find(pathname);
     size_t avail = 0;
 
-    if (!file || (pos < 0) || ((size_t)pos > file->len) || !buffer) {
+    if (!file || !file->exists || (pos < 0) || ((size_t)pos > file->len) ||
+        !buffer) {
         return 0;
     }
     avail = file->len - (size_t)pos;
@@ -1234,23 +1251,36 @@ static size_t test_cert_write(
     }
     memcpy(file->data, buffer, len);
     file->len = len;
+    file->exists = true;
 
     return len;
 }
 
-static bool test_cert_size_set(const char *pathname, size_t file_size)
+static bool test_cert_local_size_set(const char *pathname, size_t file_size)
 {
     struct test_cert_mem *file = test_cert_mem_find(pathname);
 
-    if (!file) {
+    if (!file ||
+        (Test_Cert_Write_Fail &&
+         (strcmp(Test_Cert_Write_Fail, pathname) == 0))) {
         return false;
     }
-    if ((file_size != 0) && (file_size != file->len)) {
+    if ((file_size != 0) && (!file->exists || (file_size != file->len))) {
         return false;
     }
     file->len = file_size;
+    file->exists = true;
 
     return true;
+}
+
+static bool test_cert_remote_size_set(const char *pathname, size_t file_size)
+{
+    if (filename_path_denied(pathname)) {
+        return false;
+    }
+
+    return test_cert_local_size_set(pathname, file_size);
 }
 
 /**
@@ -1288,8 +1318,10 @@ static void test_network_port_sc_certificate_dirty_file(void)
     bacfile_file_size_callback_set(test_cert_size);
     bacfile_read_stream_data_callback_set(test_cert_read);
     bacfile_write_stream_data_callback_set(test_cert_write);
-    bacfile_file_size_set_callback_set(test_cert_size_set);
+    bacfile_file_size_set_callback_set(test_cert_remote_size_set);
+    bacfile_local_file_size_get_callback_set(test_cert_size_get);
     bacfile_local_file_size_callback_set(test_cert_size);
+    bacfile_local_file_size_set_callback_set(test_cert_local_size_set);
     bacfile_local_read_stream_data_callback_set(test_cert_read);
     bacfile_local_write_stream_data_callback_set(test_cert_write);
 
@@ -1357,7 +1389,14 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_equal(Test_Cert_Mem[3].len, sizeof(ca_old) - 1, NULL);
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
 
-    /* a failed issuer copy restores the operational certificate */
+    /* a failed issuer copy restores the operational certificate,
+       leaves other pending SC parameters unapplied, and keeps
+       Changes_Pending set */
+    zassert_true(
+        Network_Port_Max_BVLC_Length_Accepted_Set(instance, 1600), NULL);
+    zassert_true(
+        Network_Port_Max_BVLC_Length_Accepted_Dirty_Set(instance, 2000), NULL);
+    zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
     n = bacfile_write(file_instance, old_cert, sizeof(old_cert) - 1);
     zassert_equal(n, sizeof(old_cert) - 1, NULL);
     n = bacfile_write(ca_instance, ca_new, sizeof(ca_new) - 1);
@@ -1367,15 +1406,19 @@ static void test_network_port_sc_certificate_dirty_file(void)
     Network_Port_Changes_Pending_Activate(instance);
     Test_Cert_Write_Fail = NULL;
     zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Network_Port_Max_BVLC_Length_Accepted(instance), 1600, NULL);
     zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
     zassert_equal(
         memcmp(Test_Cert_Mem[0].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
     zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
 
-    /* an empty dirty file never truncates the active file */
+    /* a missing dirty file never truncates the active file */
+    Test_Cert_Mem[3].exists = false;
     Test_Cert_Mem[3].len = 0;
     Network_Port_Changes_Pending_Activate(instance);
     zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
     zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
     n = bacfile_write(ca_instance, ca_new, sizeof(ca_new) - 1);
@@ -1392,12 +1435,42 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[3].len, sizeof(ca_old) - 1, NULL);
 
-    /* both staged files apply together */
+    /* both staged files and pending SC parameters apply together and
+       clear Changes_Pending */
+    zassert_true(
+        Network_Port_Max_BVLC_Length_Accepted_Dirty_Set(instance, 2000), NULL);
+    zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
     n = bacfile_write(ca_instance, ca_new, sizeof(ca_new) - 1);
     zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
     Network_Port_Changes_Pending_Activate(instance);
     zassert_true(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Network_Port_Max_BVLC_Length_Accepted(instance), 2000, NULL);
     zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_new) - 1, NULL);
+
+    /* clearing an issuer certificate to File_Size = 0 removes it on
+       activation and reloads the datalink (135-2024 12.56.101, AB.7.4.1.3) */
+    zassert_true(bacfile_file_size_set(ca_instance, 0), NULL);
+    zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_true(Test_Cert_Mem[2].exists, NULL);
+    zassert_equal(Test_Cert_Mem[2].len, 0, NULL);
+
+    /* an existing 0-byte issuer slot does not block activating an
+       operational certificate update */
+    n = bacfile_write(file_instance, old_cert, sizeof(old_cert) - 1);
+    zassert_equal(n, sizeof(old_cert) - 1, NULL);
+    zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(old_cert) - 1, NULL);
+    zassert_equal(Test_Cert_Mem[2].len, 0, NULL);
 
     bacfile_posix_init();
     bacfile_cleanup();

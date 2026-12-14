@@ -39,24 +39,32 @@ static long fsize(FILE *pFile)
 }
 
 /**
- * @brief Determines the file size for a device-local file.
+ * @brief Determines the file size for a device-local file, distinguishing
+ *  an accessible empty file from a missing or unreadable file.
  *  Skips the remote BACnet File directory allowlist; use only for
  *  device-local files that BACnet clients cannot reach.
  * @param pathname - name of the file to get the size for
- * @return file size in bytes, or 0 if not found
+ * @param file_size - receives the file size in bytes when the file is readable
+ * @return true if the file was opened and its size determined, false otherwise
  */
-size_t bacfile_posix_local_file_size(const char *pathname)
+bool bacfile_posix_local_file_size_get(const char *pathname, size_t *file_size)
 {
     FILE *pFile = NULL;
     long file_position = 0;
-    size_t file_size = 0;
+    bool status = false;
 
+    if (file_size) {
+        *file_size = 0;
+    }
     if (pathname && (pathname[0] != '\0')) {
         pFile = fopen(pathname, "rb");
         if (pFile) {
             file_position = fsize(pFile);
             if (file_position >= 0) {
-                file_size = (size_t)file_position;
+                if (file_size) {
+                    *file_size = (size_t)file_position;
+                }
+                status = true;
             }
             fclose(pFile);
         } else {
@@ -65,6 +73,22 @@ size_t bacfile_posix_local_file_size(const char *pathname)
                 pathname);
         }
     }
+
+    return status;
+}
+
+/**
+ * @brief Determines the file size for a device-local file.
+ *  Skips the remote BACnet File directory allowlist; use only for
+ *  device-local files that BACnet clients cannot reach.
+ * @param pathname - name of the file to get the size for
+ * @return file size in bytes, or 0 if not found
+ */
+size_t bacfile_posix_local_file_size(const char *pathname)
+{
+    size_t file_size = 0;
+
+    (void)bacfile_posix_local_file_size_get(pathname, &file_size);
 
     return file_size;
 }
@@ -868,7 +892,9 @@ void bacfile_posix_init(void)
     bacfile_file_size_callback_set(bacfile_posix_file_size);
     bacfile_record_count_callback_set(bacfile_posix_record_count);
     bacfile_file_size_set_callback_set(bacfile_posix_file_size_set);
+    bacfile_local_file_size_get_callback_set(bacfile_posix_local_file_size_get);
     bacfile_local_file_size_callback_set(bacfile_posix_local_file_size);
+    bacfile_local_file_size_set_callback_set(bacfile_posix_local_file_size_set);
     bacfile_local_read_stream_data_callback_set(
         bacfile_posix_local_read_stream_data);
     bacfile_local_write_stream_data_callback_set(

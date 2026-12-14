@@ -2010,6 +2010,8 @@ struct sc_cert_copy {
     uint8_t *old_buf;
     size_t new_len;
     size_t old_len;
+    bool replace;
+    bool changed;
     bool written;
 };
 
@@ -2028,28 +2030,39 @@ static void sc_cert_copy_free(struct sc_cert_copy *copy, unsigned count)
 /**
  * @brief Read a whole device-local file into a new buffer.
  * @param pathname File to read.
- * @param buffer Receives the allocated buffer. The caller frees it.
+ * @param buffer Receives the allocated buffer (NULL for an empty file).
+ *  The caller frees it.
  * @param length Receives the number of bytes read.
- * @param allow_empty When false, an empty or unreadable file fails.
+ * @param exists Optional flag set to true when the file was opened and read.
+ * @param allow_missing When false, a missing or unreadable file fails.
  * @return false when the file cannot be read completely.
  */
 static bool sc_local_file_load(
-    const char *pathname, uint8_t **buffer, size_t *length, bool allow_empty)
+    const char *pathname,
+    uint8_t **buffer,
+    size_t *length,
+    bool *exists,
+    bool allow_missing)
 {
     BACNET_UNSIGNED_INTEGER size = 0;
     uint8_t *buf = NULL;
 
     *buffer = NULL;
     *length = 0;
-    size = bacfile_pathname_file_size(pathname);
+    if (exists) {
+        *exists = false;
+    }
+    if (!bacfile_pathname_file_size_get(pathname, &size)) {
+        return allow_missing;
+    }
     if (size > SC_CERT_FILE_COPY_MAX) {
         return false;
     }
     if (size == 0) {
-        /* The size API returns 0 for an empty file and for a file that
-           cannot be opened. An empty certificate is never a valid
-           replacement, so only the destination may be empty. */
-        return allow_empty;
+        if (exists) {
+            *exists = true;
+        }
+        return true;
     }
     buf = calloc(1, (size_t)size);
     if (!buf) {
@@ -2062,6 +2075,9 @@ static bool sc_local_file_load(
     }
     *buffer = buf;
     *length = (size_t)size;
+    if (exists) {
+        *exists = true;
+    }
 
     return true;
 }
@@ -2073,17 +2089,22 @@ static bool sc_local_file_load(
 static bool
 sc_local_file_store(const char *pathname, const uint8_t *buf, size_t len)
 {
+    BACNET_UNSIGNED_INTEGER check_size = 0;
     uint8_t *check = NULL;
     size_t check_len = 0;
     bool status = false;
 
     if (len == 0) {
-        return bacfile_file_size_set_callback(pathname, 0);
+        if (!bacfile_pathname_file_size_set(pathname, 0)) {
+            return false;
+        }
+        return bacfile_pathname_file_size_get(pathname, &check_size) &&
+            (check_size == 0);
     }
     if (bacfile_pathname_write(pathname, buf, (uint32_t)len) != (uint32_t)len) {
         return false;
     }
-    if (sc_local_file_load(pathname, &check, &check_len, false)) {
+    if (sc_local_file_load(pathname, &check, &check_len, NULL, false)) {
         status = (check_len == len) && (memcmp(check, buf, len) == 0);
     }
     free(check);
@@ -2099,7 +2120,7 @@ sc_local_file_store(const char *pathname, const uint8_t *buf, size_t len)
  *  and the File changed callback is not invoked.
  * @param copy Array of source and destination pairs.
  * @param count Number of entries in copy.
- * @param changed Set when at least one destination was replaced.
+ * @param changed Set when at least one destination's bytes changed.
  * @return false when the copy cannot be completed. The destinations are
  *  restored when this happens.
  */
@@ -2107,6 +2128,8 @@ static bool
 sc_local_files_copy(struct sc_cert_copy *copy, unsigned count, bool *changed)
 {
     unsigned i = 0;
+    bool dst_exists = false;
+    bool same_bytes = false;
     bool ok = true;
 
     *changed = false;
@@ -2115,20 +2138,29 @@ sc_local_files_copy(struct sc_cert_copy *copy, unsigned count, bool *changed)
             continue;
         }
         ok = sc_local_file_load(
-            copy[i].src, &copy[i].new_buf, &copy[i].new_len, false);
+            copy[i].src, &copy[i].new_buf, &copy[i].new_len, NULL, false);
         if (ok) {
             ok = sc_local_file_load(
-                copy[i].dst, &copy[i].old_buf, &copy[i].old_len, true);
+                copy[i].dst, &copy[i].old_buf, &copy[i].old_len, &dst_exists,
+                true);
         }
-        if (ok && (copy[i].new_len == copy[i].old_len) &&
-            (memcmp(copy[i].new_buf, copy[i].old_buf, copy[i].new_len) == 0)) {
-            /* identical bytes: leave the destination alone */
-            free(copy[i].new_buf);
-            copy[i].new_buf = NULL;
+        if (ok) {
+            same_bytes = (copy[i].new_len == copy[i].old_len) &&
+                ((copy[i].new_len == 0) ||
+                 (memcmp(copy[i].new_buf, copy[i].old_buf, copy[i].new_len) ==
+                  0));
+            if (same_bytes && dst_exists) {
+                /* identical bytes: leave the destination alone */
+                free(copy[i].new_buf);
+                copy[i].new_buf = NULL;
+            } else {
+                copy[i].replace = true;
+                copy[i].changed = !same_bytes;
+            }
         }
     }
     for (i = 0; ok && (i < count); i++) {
-        if (!copy[i].new_buf) {
+        if (!copy[i].replace) {
             continue;
         }
         copy[i].written = true;
@@ -2136,7 +2168,7 @@ sc_local_files_copy(struct sc_cert_copy *copy, unsigned count, bool *changed)
     }
     if (ok) {
         for (i = 0; i < count; i++) {
-            if (copy[i].new_buf) {
+            if (copy[i].changed) {
                 *changed = true;
             }
         }
@@ -2216,6 +2248,12 @@ void Network_Port_SC_Pending_Params_Apply(uint32_t object_instance)
         return;
     }
 
+    if (!sc_certificate_files_copy(object_instance, true)) {
+        /* keep all pending changes until certificate activation succeeds */
+        (void)Network_Port_Changes_Pending_Set(object_instance, true);
+        return;
+    }
+
     params->Max_BVLC_Length_Accepted = params->Max_BVLC_Length_Accepted_dirty;
     params->Max_NPDU_Length_Accepted = params->Max_NPDU_Length_Accepted_dirty;
     params->SC_Minimum_Reconnect_Time = params->SC_Minimum_Reconnect_Time_dirty;
@@ -2258,8 +2296,6 @@ void Network_Port_SC_Pending_Params_Apply(uint32_t object_instance)
     Network_Port_SC_Direct_Connect_Binding_Set(
         object_instance, params->SC_Direct_Connect_Binding_dirty);
 #endif /* BSC_CONF_HUB_CONNECTORS_NUM!=0 */
-
-    (void)sc_certificate_files_copy(object_instance, true);
 }
 
 void Network_Port_SC_Pending_Params_Discard(uint32_t object_instance)

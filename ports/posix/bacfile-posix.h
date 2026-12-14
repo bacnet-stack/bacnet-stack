@@ -67,6 +67,8 @@ bool bacfile_posix_read_record_data(
 /* Device-local file helpers: these skip the remote directory allowlist and
    are only for device-local files that BACnet clients cannot reach. */
 BACNET_STACK_EXPORT
+bool bacfile_posix_local_file_size_get(const char *pathname, size_t *file_size);
+BACNET_STACK_EXPORT
 size_t bacfile_posix_local_file_size(const char *pathname);
 BACNET_STACK_EXPORT
 size_t bacfile_posix_local_record_count(const char *pathname);
