@@ -975,6 +975,23 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     assert(!test_sent_message_dest_contains(&peer_A));
     assert(!test_sent_message_dest_contains(&peer_C));
 
+    /* J.4.5: the mask in this BBMD's own BDT entry selects directed
+       broadcast or unicast, not the mask of the sender's entry. */
+    bdt[4].valid = true;
+    bvlc_address_copy(&bdt[4].dest_address, &IUT.BIP_Addr);
+    bvlc_broadcast_distribution_mask_set(
+        &bdt[4].broadcast_mask, 255, 255, 255, 0);
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&peer_A, &src, &mtu[0], mtu_len);
+    assert(offset > 0);
+    assert(!test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
+    bvlc_broadcast_distribution_mask_set(
+        &bdt[4].broadcast_mask, 255, 255, 255, 255);
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&peer_C, &src, &mtu[0], mtu_len);
+    assert(offset > 0);
+    assert(test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
+
     bvlc_bdt_list_clear();
     bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
     test_cleanup();

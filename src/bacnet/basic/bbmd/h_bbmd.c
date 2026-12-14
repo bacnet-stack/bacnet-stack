@@ -322,38 +322,52 @@ static bool bbmd_address_match_self(const BACNET_IP_ADDRESS *addr)
 }
 
 #if BBMD_ENABLED
-/** Determines if a BDT member has a unicast mask
+/**
+ * @brief Determines if a peer BBMD unicasts its Forwarded-NPDU to this BBMD
  *
- * @param addr - BDT member that is sought
+ * 135-2024 J.4.5: a BBMD ascertains how Forwarded-NPDU messages arrive by
+ * inspecting the broadcast distribution mask in its own BDT entry. An
+ * all-ones mask means the peer sent a unicast (two-hop). Any other mask
+ * means the peer sent a directed broadcast (one-hop). Under NAT the own
+ * entry holds the global address.
  *
- * @return True if BDT member is found and has a unicast mask
+ * When this BBMD has no BDT entry of its own, the mask in the BDT entry of
+ * the sender is used instead.
+ *
+ * @param sender - UDP source of the Forwarded-NPDU
+ * @return true when the Forwarded-NPDU arrived by unicast
  */
-static bool bbmd_bdt_member_mask_is_unicast(const BACNET_IP_ADDRESS *addr)
+static bool bbmd_forwarded_npdu_is_unicast(const BACNET_IP_ADDRESS *sender)
 {
-    bool unicast = false;
     BACNET_IP_ADDRESS my_addr = { 0 };
     BACNET_IP_BROADCAST_DISTRIBUTION_MASK unicast_mask = { 0 };
-    BACNET_IP_ADDRESS *dest_address = NULL;
-    BACNET_IP_BROADCAST_DISTRIBUTION_MASK *broadcast_mask = NULL;
+    const BACNET_IP_ADDRESS *dest_address = NULL;
+    const BACNET_IP_BROADCAST_DISTRIBUTION_MASK *sender_mask = NULL;
     unsigned i = 0; /* loop counter */
 
     bip_get_addr(&my_addr);
     bvlc_broadcast_distribution_mask_from_host(&unicast_mask, 0xFFFFFFFFL);
     for (i = 0; i < MAX_BBMD_ENTRIES; i++) {
-        if (BBMD_Table[i].valid) {
-            dest_address = &BBMD_Table[i].dest_address;
-            broadcast_mask = &BBMD_Table[i].broadcast_mask;
-            if (bvlc_address_different(&my_addr, dest_address) &&
-                !bvlc_address_different(addr, dest_address) &&
-                !bvlc_broadcast_distribution_mask_different(
-                    broadcast_mask, &unicast_mask)) {
-                unicast = true;
-                break;
-            }
+        if (!BBMD_Table[i].valid) {
+            continue;
+        }
+        dest_address = &BBMD_Table[i].dest_address;
+        if (!bvlc_address_different(&my_addr, dest_address) ||
+            (BVLC_NAT_Handling &&
+             !bvlc_address_different(&BVLC_Global_Address, dest_address))) {
+            return !bvlc_broadcast_distribution_mask_different(
+                &BBMD_Table[i].broadcast_mask, &unicast_mask);
+        }
+        if (sender && !bvlc_address_different(sender, dest_address)) {
+            sender_mask = &BBMD_Table[i].broadcast_mask;
         }
     }
+    if (sender_mask) {
+        return !bvlc_broadcast_distribution_mask_different(
+            sender_mask, &unicast_mask);
+    }
 
-    return unicast;
+    return false;
 }
 
 /**
@@ -1213,7 +1227,7 @@ int bvlc_bbmd_enabled_handler(
                        broadcast the message. */
                     local_reached = bbmd_address_receives_local_broadcast(addr);
                     if (!local_reached &&
-                        bbmd_bdt_member_mask_is_unicast(addr)) {
+                        bbmd_forwarded_npdu_is_unicast(addr)) {
                         /* Two-hop: the subnet has not seen this message. */
                         bip_get_broadcast_addr(&broadcast_address);
                         bip_send_mpdu(&broadcast_address, mtu, mtu_len);
