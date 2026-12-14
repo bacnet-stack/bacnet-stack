@@ -814,6 +814,7 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     BACNET_IP_ADDRESS origin = { 0 };
     BACNET_IP_ADDRESS peer_A = { 0 };
     BACNET_IP_ADDRESS peer_B = { 0 };
+    BACNET_IP_ADDRESS local_peer_other_port = { 0 };
     BACNET_IP_ADDRESS fd_remote = { 0 };
     BACNET_IP_ADDRESS local_sender = { 0 };
     BACNET_IP_ADDRESS local_fd = { 0 };
@@ -829,6 +830,8 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     peer_A.port = 0xBAC0U;
     bvlc_address_set(&peer_B, 192, 168, 4, 20);
     peer_B.port = 0xBAC0U;
+    bvlc_address_set(&local_peer_other_port, 192, 168, 1, 20);
+    local_peer_other_port.port = 0xBAC1U;
     bvlc_address_set(&fd_remote, 192, 168, 3, 50);
     fd_remote.port = 0xBAC0U;
     bvlc_address_set(&local_sender, 192, 168, 1, 50);
@@ -861,6 +864,10 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     bvlc_address_copy(&bdt[1].dest_address, &peer_B);
     bvlc_broadcast_distribution_mask_set(
         &bdt[1].broadcast_mask, 255, 255, 255, 255);
+    bdt[2].valid = true;
+    bvlc_address_copy(&bdt[2].dest_address, &local_peer_other_port);
+    bvlc_broadcast_distribution_mask_set(
+        &bdt[2].broadcast_mask, 255, 255, 255, 255);
 
     bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
     status = bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &peer_A, 60);
@@ -935,6 +942,18 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     assert(test_sent_message_dest_contains(&local_fd_other_port));
     assert(!test_sent_message_dest_contains(&local_sender));
     assert(!test_sent_message_dest_contains(&peer_A));
+
+    /* A unicast peer on another UDP port has not reached local devices.
+       They receive the local broadcast, while FDs on the other port receive
+       their own unicast copy. */
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(
+        &local_peer_other_port, &src, &mtu[0], mtu_len);
+    assert(offset > 0);
+    assert(test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
+    assert(test_sent_message_dest_contains(&fd_remote));
+    assert(!test_sent_message_dest_contains(&local_fd));
+    assert(test_sent_message_dest_contains(&local_fd_other_port));
 
     bvlc_bdt_list_clear();
     bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());

@@ -36,6 +36,8 @@ static uint16_t BIP_Broadcast_Port;
 static struct in_addr BIP_Address;
 /* IP broadcast address - stored here in network byte order */
 static struct in_addr BIP_Broadcast_Addr;
+/* IP subnet mask - stored here in network byte order */
+static struct in_addr BIP_Netmask;
 /* broadcast binding mechanism */
 static bool BIP_Broadcast_Binding_Address_Override;
 static struct in_addr BIP_Broadcast_Binding_Address;
@@ -429,19 +431,22 @@ bool bip_set_subnet_prefix(uint8_t prefix)
  */
 uint8_t bip_get_subnet_prefix(void)
 {
-    uint32_t address = 0;
-    uint32_t broadcast = 0;
-    uint32_t mask = 0xFFFFFFFE;
+    uint32_t mask = 0;
     uint8_t prefix = 0;
 
-    address = BIP_Address.s_addr;
-    broadcast = BIP_Broadcast_Addr.s_addr;
-    /* calculate the subnet prefix from the broadcast address */
-    for (prefix = 1; prefix <= 32; prefix++) {
-        if ((address | mask) == broadcast) {
-            break;
-        }
+    mask = ntohl(BIP_Netmask.s_addr);
+    if (mask == 0) {
+        return 0;
+    }
+
+    while ((mask & 0x80000000) != 0) {
+        prefix++;
         mask = mask << 1;
+    }
+
+    if (mask != 0) {
+        /* non-contiguous netmask */
+        return 0;
     }
 
     return prefix;
@@ -680,7 +685,7 @@ static uint32_t getIpMaskForIpAddress(uint32_t ipAddress)
     IP_ADAPTER_INFO AdapterInfo[16];
     /* Save memory size of buffer */
     DWORD dwBufLen = sizeof(AdapterInfo);
-    uint32_t ipMask = INADDR_BROADCAST;
+    uint32_t ipMask = 0;
     bool found = false;
 
     PIP_ADAPTER_INFO pAdapterInfo;
@@ -812,6 +817,9 @@ static void set_broadcast_address(uint32_t net_address)
     long net_mask = 0;
 
     net_mask = getIpMaskForIpAddress(net_address);
+    if (net_mask == 0) {
+        net_mask = INADDR_BROADCAST;
+    }
     if (BIP_Debug) {
         struct in_addr address;
         address.s_addr = net_mask;
@@ -836,6 +844,7 @@ void bip_set_interface(const char *ifname)
     if (BIP_Address.s_addr == 0) {
         BIP_Address.s_addr = inet_addr(ifname);
     }
+    BIP_Netmask.s_addr = getIpMaskForIpAddress(BIP_Address.s_addr);
     if (BIP_Debug) {
         fprintf(stderr, "BIP: Interface: %s\n", ifname);
         fprintf(stderr, "BIP: Address: %s\n", inet_ntoa(BIP_Address));
@@ -921,6 +930,9 @@ bool bip_init(const char *ifname)
     /* has address been set? */
     if (BIP_Address.s_addr == 0) {
         BIP_Address.s_addr = gethostaddr();
+    }
+    if (BIP_Netmask.s_addr == 0) {
+        BIP_Netmask.s_addr = getIpMaskForIpAddress(BIP_Address.s_addr);
     }
     /* has broadcast address been set? */
     if (BIP_Broadcast_Addr.s_addr == 0) {
@@ -1029,6 +1041,7 @@ void bip_cleanup(void)
     /* these were set non-zero during interface configuration */
     BIP_Address.s_addr = 0;
     BIP_Broadcast_Addr.s_addr = 0;
+    BIP_Netmask.s_addr = 0;
     BIP_Gateway_Addr.s_addr = 0;
     BIP_Broadcast_Port = 0;
 

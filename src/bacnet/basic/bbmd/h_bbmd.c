@@ -1204,9 +1204,10 @@ int bvlc_bbmd_enabled_handler(
                    unconfirmed NPDU locally (J.2.5). */
                 if (bbmd_forwarded_npdu_redistribute(addr)) {
                     if (bbmd_bdt_member_mask_is_unicast(addr) &&
-                        !bbmd_address_on_local_subnet(addr)) {
+                        !bbmd_address_receives_local_broadcast(addr)) {
                         /* Two-hop: the subnet has not seen this message.
-                           A sender on this subnet already broadcast it. */
+                           A sender on this subnet and broadcast port already
+                           broadcast it. */
                         bip_get_broadcast_addr(&broadcast_address);
                         bip_send_mpdu(&broadcast_address, mtu, mtu_len);
                     }

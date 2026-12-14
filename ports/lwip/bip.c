@@ -26,6 +26,8 @@ static BACNET_IP_ADDRESS BIP_Address;
 static BACNET_IP_ADDRESS BIP_Broadcast_Address;
 /* broadcast destination port to use */
 static uint16_t BIP_Broadcast_Port;
+/* subnet mask CIDR prefix */
+static uint8_t BIP_Subnet_Prefix;
 /* lwIP socket, of sorts */
 static struct udp_pcb *Server_upcb;
 /* track packets for diagnostics */
@@ -169,6 +171,30 @@ uint16_t bip_get_broadcast_port(void)
     }
 
     return ntohs(BIP_Address.port);
+}
+
+/**
+ * @brief Set the BACnet/IP subnet mask CIDR prefix
+ * @return true if the subnet mask CIDR prefix is set
+ */
+bool bip_set_subnet_prefix(uint8_t prefix)
+{
+    if ((prefix == 0) || (prefix > 32)) {
+        return false;
+    }
+
+    BIP_Subnet_Prefix = prefix;
+
+    return true;
+}
+
+/**
+ * @brief Get the BACnet/IP subnet mask CIDR prefix
+ * @return subnet mask CIDR prefix 1..32, or zero when unknown
+ */
+uint8_t bip_get_subnet_prefix(void)
+{
+    return BIP_Subnet_Prefix;
 }
 
 /**
