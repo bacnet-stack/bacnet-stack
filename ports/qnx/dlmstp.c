@@ -89,6 +89,35 @@ static pthread_mutex_t Statistics_Mutex = PTHREAD_MUTEX_INITIALIZER;
     } while (0)
 static bool DLMSTP_Atexit_Registered;
 static bool DLMSTP_Initialized;
+/* Max_Master and Max_Info_Frames can be written at runtime (Device
+   WriteProperty) from the application thread. While the MS/TP thread
+   runs it is the only writer of MSTP_Port: the setters leave the new
+   value here and the thread applies it at the top of its loop. */
+static pthread_mutex_t Config_Mutex = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+    bool max_master_pending;
+    uint8_t max_master;
+    bool max_info_frames_pending;
+    uint8_t max_info_frames;
+} Config_Pending;
+
+/**
+ * @brief Apply configuration changes handed over by the setters
+ * @note Called by the MS/TP thread, and by dlmstp_init() before it starts
+ */
+static void dlmstp_apply_pending_config(void)
+{
+    pthread_mutex_lock(&Config_Mutex);
+    if (Config_Pending.max_master_pending) {
+        MSTP_Port.Nmax_master = Config_Pending.max_master;
+        Config_Pending.max_master_pending = false;
+    }
+    if (Config_Pending.max_info_frames_pending) {
+        MSTP_Port.Nmax_info_frames = Config_Pending.max_info_frames;
+        Config_Pending.max_info_frames_pending = false;
+    }
+    pthread_mutex_unlock(&Config_Mutex);
+}
 
 /**
  * @brief Cleanup the MS/TP datalink
@@ -108,7 +137,9 @@ void dlmstp_cleanup(void)
         DLMSTP_Resources_Initialized = false;
     }
     RS485_Cleanup();
+    pthread_mutex_lock(&Config_Mutex);
     DLMSTP_Initialized = false;
+    pthread_mutex_unlock(&Config_Mutex);
 }
 
 /**
@@ -445,10 +476,16 @@ static void *dlmstp_thread(void *pArg)
     bool run_master = false;
     bool thread_alive = true;
     bool run_loop;
+    bool valid_frame_reported = false;
     MSTP_MASTER_STATE master_state;
 
     (void)pArg;
     while (thread_alive) {
+        dlmstp_apply_pending_config();
+        if (!MSTP_Port.ReceivedValidFrame) {
+            /* the previous valid frame has been consumed */
+            valid_frame_reported = false;
+        }
         /* only do receive state machine while we don't have a frame */
         if ((MSTP_Port.ReceivedValidFrame == false) &&
             (MSTP_Port.ReceivedValidFrameNotForUs == false) &&
@@ -462,15 +499,20 @@ static void *dlmstp_thread(void *pArg)
             }
         }
         if (MSTP_Port.ReceivedValidFrame) {
-            DLMSTP_STATS_INC(receive_valid_frame_counter);
-            if (MSTP_Port.FrameType == FRAME_TYPE_POLL_FOR_MASTER) {
-                DLMSTP_STATS_INC(poll_for_master_counter);
-            }
-            if (Valid_Frame_Rx_Callback) {
-                Valid_Frame_Rx_Callback(
-                    MSTP_Port.SourceAddress, MSTP_Port.DestinationAddress,
-                    MSTP_Port.FrameType, MSTP_Port.InputBuffer,
-                    MSTP_Port.DataLength);
+            /* ANSWER_DATA_REQUEST keeps ReceivedValidFrame set until the
+               reply is sent or postponed: count and report a frame once */
+            if (!valid_frame_reported) {
+                valid_frame_reported = true;
+                DLMSTP_STATS_INC(receive_valid_frame_counter);
+                if (MSTP_Port.FrameType == FRAME_TYPE_POLL_FOR_MASTER) {
+                    DLMSTP_STATS_INC(poll_for_master_counter);
+                }
+                if (Valid_Frame_Rx_Callback) {
+                    Valid_Frame_Rx_Callback(
+                        MSTP_Port.SourceAddress, MSTP_Port.DestinationAddress,
+                        MSTP_Port.FrameType, MSTP_Port.InputBuffer,
+                        MSTP_Port.DataLength);
+                }
             }
             run_master = true;
         } else if (MSTP_Port.ReceivedValidFrameNotForUs) {
@@ -625,7 +667,15 @@ uint8_t dlmstp_mac_address(void)
 void dlmstp_set_max_info_frames(uint8_t max_info_frames)
 {
     if (max_info_frames >= 1) {
-        MSTP_Port.Nmax_info_frames = max_info_frames;
+        pthread_mutex_lock(&Config_Mutex);
+        if (DLMSTP_Initialized) {
+            /* the MS/TP thread applies it */
+            Config_Pending.max_info_frames = max_info_frames;
+            Config_Pending.max_info_frames_pending = true;
+        } else {
+            MSTP_Port.Nmax_info_frames = max_info_frames;
+        }
+        pthread_mutex_unlock(&Config_Mutex);
     }
 
     return;
@@ -637,7 +687,15 @@ void dlmstp_set_max_info_frames(uint8_t max_info_frames)
  */
 uint8_t dlmstp_max_info_frames(void)
 {
-    return MSTP_Port.Nmax_info_frames;
+    uint8_t value;
+
+    pthread_mutex_lock(&Config_Mutex);
+    value = Config_Pending.max_info_frames_pending
+        ? Config_Pending.max_info_frames
+        : MSTP_Port.Nmax_info_frames;
+    pthread_mutex_unlock(&Config_Mutex);
+
+    return value;
 }
 
 /**
@@ -654,7 +712,15 @@ uint8_t dlmstp_max_info_frames(void)
 void dlmstp_set_max_master(uint8_t max_master)
 {
     if (max_master <= 127) {
-        MSTP_Port.Nmax_master = max_master;
+        pthread_mutex_lock(&Config_Mutex);
+        if (DLMSTP_Initialized) {
+            /* the MS/TP thread applies it */
+            Config_Pending.max_master = max_master;
+            Config_Pending.max_master_pending = true;
+        } else {
+            MSTP_Port.Nmax_master = max_master;
+        }
+        pthread_mutex_unlock(&Config_Mutex);
     }
 
     return;
@@ -666,7 +732,14 @@ void dlmstp_set_max_master(uint8_t max_master)
  */
 uint8_t dlmstp_max_master(void)
 {
-    return MSTP_Port.Nmax_master;
+    uint8_t value;
+
+    pthread_mutex_lock(&Config_Mutex);
+    value = Config_Pending.max_master_pending ? Config_Pending.max_master
+                                              : MSTP_Port.Nmax_master;
+    pthread_mutex_unlock(&Config_Mutex);
+
+    return value;
 }
 
 /**
@@ -1050,7 +1123,9 @@ bool dlmstp_init(const char *ifname)
         pthread_mutex_destroy(&Receive_Packet_Mutex);
         pthread_mutex_destroy(&Ring_Buffer_Mutex);
         DLMSTP_Resources_Initialized = false;
+        pthread_mutex_lock(&Config_Mutex);
         DLMSTP_Initialized = false;
+        pthread_mutex_unlock(&Config_Mutex);
         return false;
     }
     MSTP_Port.InputBuffer = &RxBuffer[0];
@@ -1158,7 +1233,9 @@ bool dlmstp_init(const char *ifname)
             ifname);
         exit(1);
     }
+    pthread_mutex_lock(&Config_Mutex);
     DLMSTP_Initialized = true;
+    pthread_mutex_unlock(&Config_Mutex);
     if (!DLMSTP_Atexit_Registered) {
         /* registered once, after RS485_Initialize() registered its own
            handler, so at exit (LIFO) the MS/TP thread is stopped and
