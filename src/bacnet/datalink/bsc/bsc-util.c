@@ -107,23 +107,32 @@ char *bsc_uuid_to_string(const BACNET_SC_UUID *uuid)
  */
 static const char *bsc_node_cert_pathname(uint32_t file_instance)
 {
+    unsigned port_index = 0;
+    unsigned port_count = 0;
     uint32_t port = 0;
     const char *pathname = NULL;
     uint8_t index = 0;
 
-    port = Network_Port_Index_To_Instance(0);
-    if (file_instance == Network_Port_Operational_Certificate_File(port)) {
-        pathname = Network_Port_Operational_Certificate_File_Path(port);
-        if (pathname && (pathname[0] != '\0')) {
-            return pathname;
+    port_count = Network_Port_Count();
+    for (port_index = 0; port_index < port_count; port_index++) {
+        port = Network_Port_Index_To_Instance(port_index);
+        if (Network_Port_Type(port) != PORT_TYPE_BSC) {
+            continue;
         }
-    }
-    for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
-        if (file_instance ==
-            Network_Port_Issuer_Certificate_File(port, index)) {
-            pathname = Network_Port_Issuer_Certificate_File_Path(port, index);
+        if (file_instance == Network_Port_Operational_Certificate_File(port)) {
+            pathname = Network_Port_Operational_Certificate_File_Path(port);
             if (pathname && (pathname[0] != '\0')) {
                 return pathname;
+            }
+        }
+        for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
+            if (file_instance ==
+                Network_Port_Issuer_Certificate_File(port, index)) {
+                pathname =
+                    Network_Port_Issuer_Certificate_File_Path(port, index);
+                if (pathname && (pathname[0] != '\0')) {
+                    return pathname;
+                }
             }
         }
     }

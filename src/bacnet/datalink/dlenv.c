@@ -826,27 +826,37 @@ static bool dlenv_bsc_bind_certificate_file(
 }
 
 /**
- * @brief A certificate File object changed. Mark the network port pending.
+ * @brief A certificate File object changed. Mark any owning BSC network port
+ *  as having changes pending.
  * @param file_instance File object instance that changed.
  */
 static void dlenv_bsc_certificate_file_changed(uint32_t file_instance)
 {
-    uint32_t port_instance = Network_Port_Instance;
+    unsigned port_index = 0;
+    unsigned port_count = 0;
+    uint32_t port_instance = 0;
     uint8_t index = 0;
 
     if (file_instance == 0) {
         return;
     }
-    if (file_instance ==
-        Network_Port_Operational_Certificate_File(port_instance)) {
-        (void)Network_Port_Changes_Pending_Set(port_instance, true);
-        return;
-    }
-    for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
+    port_count = Network_Port_Count();
+    for (port_index = 0; port_index < port_count; port_index++) {
+        port_instance = Network_Port_Index_To_Instance(port_index);
+        if (Network_Port_Type(port_instance) != PORT_TYPE_BSC) {
+            continue;
+        }
         if (file_instance ==
-            Network_Port_Issuer_Certificate_File(port_instance, index)) {
+            Network_Port_Operational_Certificate_File(port_instance)) {
             (void)Network_Port_Changes_Pending_Set(port_instance, true);
-            return;
+            continue;
+        }
+        for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
+            if (file_instance ==
+                Network_Port_Issuer_Certificate_File(port_instance, index)) {
+                (void)Network_Port_Changes_Pending_Set(port_instance, true);
+                break;
+            }
         }
     }
 }

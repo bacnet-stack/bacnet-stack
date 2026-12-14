@@ -654,15 +654,26 @@ static void bsc_update_netport_properties(void)
  */
 void bsc_maintenance_timer(uint16_t seconds)
 {
+    unsigned port_index = 0;
+    unsigned port_count = 0;
     uint32_t port_instance = 0;
+    bool reload_needed = false;
 
-    port_instance = Network_Port_Index_To_Instance(0);
+    port_count = Network_Port_Count();
+    for (port_index = 0; port_index < port_count; port_index++) {
+        port_instance = Network_Port_Index_To_Instance(port_index);
+        if ((Network_Port_Type(port_instance) == PORT_TYPE_BSC) &&
+            Network_Port_SC_Certificate_File_Reload(port_instance)) {
+            reload_needed = true;
+            break;
+        }
+    }
     /* Reload only a running datalink, and only after certificate apply
        copied a dirty file onto the active PEM. cleanup and init take the
        dispatch lock themselves, so do this before the timer lock.
        The reload stays pending until init succeeds, so a failed init is
        retried on the next timer call. */
-    if (Network_Port_SC_Certificate_File_Reload(port_instance)) {
+    if (reload_needed) {
         if (bsc_datalink_state == BSC_DATALINK_STATE_STARTED) {
             bsc_cleanup();
             bsc_reload_restart = true;
@@ -671,8 +682,13 @@ void bsc_maintenance_timer(uint16_t seconds)
             (bsc_datalink_state == BSC_DATALINK_STATE_IDLE)) {
             if (bsc_init(NULL)) {
                 bsc_reload_restart = false;
-                Network_Port_SC_Certificate_File_Reload_Set(
-                    port_instance, false);
+                for (port_index = 0; port_index < port_count; port_index++) {
+                    port_instance = Network_Port_Index_To_Instance(port_index);
+                    if (Network_Port_Type(port_instance) == PORT_TYPE_BSC) {
+                        Network_Port_SC_Certificate_File_Reload_Set(
+                            port_instance, false);
+                    }
+                }
             }
         }
     }
