@@ -397,9 +397,9 @@ static uint32_t bbmd_ipv4_host(const BACNET_IP_ADDRESS *addr)
 /**
  * @brief True when addr is on this BBMD's IP subnet.
  *
- * The subnet is recovered from the local address and the local broadcast
- * address. A broadcast of 255.255.255.255 does not identify a subnet, and
- * then this function returns false.
+ * The subnet comes from the local address and the configured subnet
+ * prefix. A prefix of zero means the subnet is unknown, and then this
+ * function returns false.
  *
  * @param addr - B/IPv4 address that is sought
  * @return true when addr shares the local subnet
@@ -407,37 +407,46 @@ static uint32_t bbmd_ipv4_host(const BACNET_IP_ADDRESS *addr)
 static bool bbmd_address_on_local_subnet(const BACNET_IP_ADDRESS *addr)
 {
     BACNET_IP_ADDRESS my_addr = { 0 };
-    BACNET_IP_ADDRESS broadcast = { 0 };
-    uint32_t mine = 0;
-    uint32_t theirs = 0;
-    uint32_t bcast = 0;
     uint32_t mask = 0;
     uint8_t prefix = 0;
 
-    if (!addr || !bip_get_addr(&my_addr) ||
-        !bip_get_broadcast_addr(&broadcast)) {
+    if (!addr || !bip_get_addr(&my_addr)) {
         return false;
     }
-    mine = bbmd_ipv4_host(&my_addr);
-    theirs = bbmd_ipv4_host(addr);
-    bcast = bbmd_ipv4_host(&broadcast);
-    /* 255.255.255.255 is the limited broadcast. It does not identify
-       the local subnet. Several short prefixes also reproduce it. */
-    if (bcast == 0xFFFFFFFFU) {
+    prefix = bip_get_subnet_prefix();
+    if ((prefix == 0) || (prefix > 32)) {
         return false;
     }
-    for (prefix = 32; prefix > 0; prefix--) {
-        if (prefix == 32) {
-            mask = 0xFFFFFFFFU;
-        } else {
-            mask = 0xFFFFFFFFU << (32 - prefix);
-        }
-        if (((mine & mask) | (~mask)) == bcast) {
-            return (mine & mask) == (theirs & mask);
-        }
+    if (prefix == 32) {
+        mask = 0xFFFFFFFFU;
+    } else {
+        mask = 0xFFFFFFFFU << (32 - prefix);
     }
 
-    return false;
+    return (bbmd_ipv4_host(&my_addr) & mask) == (bbmd_ipv4_host(addr) & mask);
+}
+
+/**
+ * @brief True when addr receives this BBMD's local broadcast.
+ *
+ * The device must be on the local subnet and use the UDP port of the
+ * local broadcast address.
+ *
+ * @param addr - B/IPv4 address that is sought
+ * @return true when addr receives a broadcast sent to the local subnet
+ */
+static bool bbmd_address_receives_local_broadcast(const BACNET_IP_ADDRESS *addr)
+{
+    BACNET_IP_ADDRESS broadcast = { 0 };
+
+    if (!addr || !bip_get_broadcast_addr(&broadcast)) {
+        return false;
+    }
+    if (addr->port != broadcast.port) {
+        return false;
+    }
+
+    return bbmd_address_on_local_subnet(addr);
 }
 
 /**
@@ -586,7 +595,8 @@ static uint16_t bbmd_bdt_forward_npdu(
  * @param npdu_length - reported length of the NPDU
  * @param original - was the message an original (not forwarded)
  * @param skip - extra B/IPv4 address to skip, or NULL
- * @param foreign_only - when true, skip BDT members and local-subnet addresses
+ * @param foreign_only - when true, skip BDT members and devices that
+ *  receive the local broadcast
  * @return number of bytes encoded in the Forwarded NPDU
  */
 static uint16_t bbmd_fdt_forward_npdu(
@@ -642,7 +652,7 @@ static uint16_t bbmd_fdt_forward_npdu(
                    received Forwarded-NPDU, or they receive it by the BDT
                    path. Sending it to them again is a forwarding loop. */
                 if (bbmd_bdt_member(&bip_dest) ||
-                    bbmd_address_on_local_subnet(&bip_dest)) {
+                    bbmd_address_receives_local_broadcast(&bip_dest)) {
                     continue;
                 }
             }

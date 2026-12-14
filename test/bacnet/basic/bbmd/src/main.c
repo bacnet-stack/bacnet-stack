@@ -25,6 +25,7 @@ struct device_info_t {
     uint32_t Device_ID;
     BACNET_IP_ADDRESS BIP_Addr;
     BACNET_IP_ADDRESS BIP_Broadcast_Addr;
+    uint8_t BIP_Subnet_Prefix;
     BACNET_ADDRESS BACnet_Address;
 };
 static struct device_info_t TD;
@@ -157,6 +158,16 @@ bool bip_get_broadcast_addr(BACNET_IP_ADDRESS *addr)
     return bvlc_address_copy(addr, &IUT.BIP_Broadcast_Addr);
 }
 
+/**
+ * Get the BACnet/IP subnet prefix
+ *
+ * @return subnet prefix in bits, zero when unknown
+ */
+uint8_t bip_get_subnet_prefix(void)
+{
+    return IUT.BIP_Subnet_Prefix;
+}
+
 static void test_setup(void)
 {
     bvlc_init();
@@ -166,6 +177,7 @@ static void test_setup(void)
 
     bvlc_address_set(&IUT.BIP_Broadcast_Addr, 255, 255, 255, 255);
     bvlc_address_set(&IUT.BIP_Addr, 192, 168, 1, 10);
+    IUT.BIP_Subnet_Prefix = 0;
     IUT.Device_ID = 54321;
 
     Test_Sent_Message_Count = 0;
@@ -805,6 +817,7 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     BACNET_IP_ADDRESS fd_remote = { 0 };
     BACNET_IP_ADDRESS local_sender = { 0 };
     BACNET_IP_ADDRESS local_fd = { 0 };
+    BACNET_IP_ADDRESS local_fd_other_port = { 0 };
     BACNET_IP_ADDRESS remote_stranger = { 0 };
     BACNET_IP_BROADCAST_DISTRIBUTION_TABLE_ENTRY *bdt = NULL;
     bool status = false;
@@ -822,6 +835,8 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     local_sender.port = 0xBAC0U;
     bvlc_address_set(&local_fd, 192, 168, 1, 60);
     local_fd.port = 0xBAC0U;
+    bvlc_address_set(&local_fd_other_port, 192, 168, 1, 61);
+    local_fd_other_port.port = 0xBAC1U;
     bvlc_address_set(&remote_stranger, 10, 9, 9, 9);
     remote_stranger.port = 0xBAC0U;
 
@@ -891,10 +906,15 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
 
     /* Same-subnet sender is not in the BDT. Remote FD gets a copy.
        This subnet does not get another broadcast or a unicast copy. */
+    bvlc_address_set(&IUT.BIP_Addr, 192, 168, 1, 200);
     bvlc_address_set(&IUT.BIP_Broadcast_Addr, 192, 168, 1, 255);
     IUT.BIP_Broadcast_Addr.port = 0xBAC0U;
+    IUT.BIP_Subnet_Prefix = 24;
     status =
         bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &local_fd, 60);
+    assert(status);
+    status = bvlc_foreign_device_table_entry_add(
+        bvlc_fdt_list(), &local_fd_other_port, 60);
     assert(status);
     /* pdu was overwritten by the ComplexACK. Rebuild the I-Am. */
     npdu_len = npdu_encode_pdu(&pdu[0], &dest, &TD.BACnet_Address, &npdu_data);
@@ -911,6 +931,8 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     assert(test_sent_message_dest_contains(&fd_remote));
     assert(!test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
     assert(!test_sent_message_dest_contains(&local_fd));
+    /* a local foreign device on another UDP port misses the broadcast */
+    assert(test_sent_message_dest_contains(&local_fd_other_port));
     assert(!test_sent_message_dest_contains(&local_sender));
     assert(!test_sent_message_dest_contains(&peer_A));
 
