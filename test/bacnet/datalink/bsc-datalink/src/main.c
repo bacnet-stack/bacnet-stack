@@ -1878,8 +1878,33 @@ static void test_sc_parameters(void)
 #endif
 
     zassert_equal(bsc_conf.event_func, &node_event, NULL);
-
     bsc_node_conf_cleanup(&bsc_conf);
+
+    /* an empty issuer slot 0 holds no certificate (135-2024 12.56.101),
+       so the certificate in slot 1 alone forms the trust chain */
+    bacfile_create(BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE);
+    bacfile_pathname_set(
+        BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, FILE_PREFIX "ca_cert2.pem");
+    bacfile_write(
+        BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, ca_cert, sizeof(ca_cert));
+    Network_Port_Issuer_Certificate_File_Set(
+        SC_DATALINK_INSTANCE, 1, BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE);
+    zassert_true(
+        bacfile_file_size_set(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, 0), NULL);
+    zassert_true(bsc_cert_files_check(SC_DATALINK_INSTANCE), NULL);
+    zassert_true(bsc_node_conf_fill_from_netport(&bsc_conf, &node_event), NULL);
+    zassert_equal(
+        bsc_conf.ca_cert_chain_size, sizeof(ca_cert) + ZERO_BYTE, NULL);
+    zassert_mem_equal(bsc_conf.ca_cert_chain, ca_cert, sizeof(ca_cert), NULL);
+    bsc_node_conf_cleanup(&bsc_conf);
+
+    /* without any issuer certificate there is no trust chain */
+    zassert_true(
+        bacfile_file_size_set(BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, 0), NULL);
+    zassert_false(bsc_cert_files_check(SC_DATALINK_INSTANCE), NULL);
+    zassert_false(
+        bsc_node_conf_fill_from_netport(&bsc_conf, &node_event), NULL);
+
     Network_Port_Cleanup();
     bacfile_cleanup();
 }

@@ -1423,6 +1423,19 @@ static void test_network_port_sc_certificate_dirty_file(void)
     n = bacfile_write(ca_instance, ca_new, sizeof(ca_new) - 1);
     zassert_equal(n, sizeof(ca_new) - 1, NULL);
 
+    /* an active PEM that cannot be read cannot be backed up, so nothing
+       is written before the activation fails */
+    Test_Cert_Mem[2].exists = false;
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    Test_Cert_Mem[2].exists = true;
+    zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[0].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+
     /* a failed discard keeps the changes pending (both single and bulk) */
     Test_Cert_Write_Fail = ca_dirty;
     zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);

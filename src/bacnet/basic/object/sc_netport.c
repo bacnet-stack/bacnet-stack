@@ -2120,12 +2120,19 @@ sc_local_file_store(const char *pathname, const uint8_t *buf, size_t len)
  *  and the File changed callback is not invoked.
  * @param copy Array of source and destination pairs.
  * @param count Number of entries in copy.
+ * @param allow_missing_dst true when a destination that cannot be opened
+ *  is a file that does not exist yet. false when the destination is a live
+ *  file that must be backed up before it is replaced, so an unreadable
+ *  destination fails the copy before anything is written.
  * @param changed Set when at least one destination's bytes changed.
  * @return false when the copy cannot be completed. The destinations are
  *  restored when this happens.
  */
-static bool
-sc_local_files_copy(struct sc_cert_copy *copy, unsigned count, bool *changed)
+static bool sc_local_files_copy(
+    struct sc_cert_copy *copy,
+    unsigned count,
+    bool allow_missing_dst,
+    bool *changed)
 {
     unsigned i = 0;
     bool dst_exists = false;
@@ -2142,7 +2149,7 @@ sc_local_files_copy(struct sc_cert_copy *copy, unsigned count, bool *changed)
         if (ok) {
             ok = sc_local_file_load(
                 copy[i].dst, &copy[i].old_buf, &copy[i].old_len, &dst_exists,
-                true);
+                allow_missing_dst);
         }
         if (ok) {
             same_bytes = (copy[i].new_len == copy[i].old_len) &&
@@ -2227,7 +2234,7 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         copy[count].dst = to_active ? active : dirty;
         count++;
     }
-    ok = sc_local_files_copy(copy, count, &changed);
+    ok = sc_local_files_copy(copy, count, !to_active, &changed);
     if (!ok) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
