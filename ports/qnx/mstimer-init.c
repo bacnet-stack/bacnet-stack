@@ -48,5 +48,5 @@ unsigned long mstimer_now(void)
  */
 void mstimer_init(void)
 {
-    clock_gettime(CLOCK_MONOTONIC, &start);
+    /* No reset: CLOCK_MONOTONIC timestamps may already be in use. */
 }
