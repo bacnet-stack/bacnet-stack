@@ -943,10 +943,43 @@ static bool bacfile_object_name_write(
 }
 
 /**
+ * @brief Check that a UTF-8 character string has no control characters.
+ * @note The Description is a string of printable characters
+ *  (ANSI/ASHRAE 135-2024 12.13.4). Any UTF-8 character is printable
+ *  except a control character: C0 (U+0000 to U+001F), DEL (U+007F),
+ *  or C1 (U+0080 to U+009F). characterstring_printable() is not used,
+ *  because it accepts only ASCII.
+ * @param cstring [in] Character string that is valid UTF-8.
+ * @return true if the string has no control characters.
+ */
+static bool
+bacfile_description_printable(const BACNET_CHARACTER_STRING *cstring)
+{
+    const unsigned char *value =
+        (const unsigned char *)characterstring_value_const(cstring);
+    size_t length = characterstring_length(cstring);
+    size_t i;
+
+    for (i = 0; i < length; i++) {
+        if ((value[i] < 0x20) || (value[i] == 0x7F)) {
+            return false;
+        }
+        /* a C1 control character is 0xC2 followed by 0x80 to 0x9F */
+        if ((value[i] == 0xC2) && ((i + 1) < length) &&
+            (value[i + 1] >= 0x80) && (value[i + 1] <= 0x9F)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
  * @brief Set the Description property value using write-property context.
  * @note The Description is free text and never changes the pathname.
  *  It is always writable, including when Read_Only is TRUE, because
  *  Read_Only only covers the file data (ANSI/ASHRAE 135-2024 12.13.9).
+ *  It must be valid UTF-8 without control characters.
  * @param wp_data [in,out] Write property request/response context.
  * @param cstring [in] New description value.
  * @return true if description was set.
@@ -959,7 +992,8 @@ static bool bacfile_description_write(
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_valid(cstring) &&
+            bacfile_description_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Description, cstring);
             if (!status) {

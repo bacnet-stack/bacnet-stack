@@ -552,6 +552,66 @@ static void test_BACnet_File_Description_Read_Only(void)
     bacfile_cleanup();
 }
 
+/**
+ * @brief Test that the Description rejects control characters and accepts
+ *  every other printable UTF-8 text (ANSI/ASHRAE 135-2024 12.13.4)
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacfile_tests, test_BACnet_File_Description_Printable)
+#else
+static void test_BACnet_File_Description_Printable(void)
+#endif
+{
+    /* C0 controls, DEL, and C1 controls, with the edges of each range */
+    const char *const control[] = { "two\nlines",   "tab\there",
+                                    "\x1b[31mred",  "low\x1f",
+                                    "del\x7f",      "nel\xC2\x85",
+                                    "edge\xC2\x80", "edge\xC2\x9F" };
+    /* printable text, with the characters next to the control ranges */
+    const char *const printable[] = { "",
+                                      "Backup of the device",
+                                      "a ~b",
+                                      "B\xC3\xBCro 2. Stock",
+                                      "\xE6\xB8\xA9\xE5\xBA\xA6",
+                                      "\xF0\x9F\x8C\xA1",
+                                      "nbsp\xC2\xA0" };
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    uint32_t object_instance = 1;
+    size_t i;
+
+    bacfile_init();
+    object_instance = bacfile_create(object_instance);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    zassert_true(bacfile_description_set(object_instance, "kept"), NULL);
+    for (i = 0; i < ARRAY_SIZE(control); i++) {
+        zassert_false(
+            test_description_write(object_instance, control[i], &wp_data),
+            "control[%u]", (unsigned)i);
+        zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
+        zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+        /* a rejected write does not change the Description */
+        zassert_true(
+            test_description_read_same(object_instance, "kept"), "control[%u]",
+            (unsigned)i);
+    }
+    for (i = 0; i < ARRAY_SIZE(printable); i++) {
+        zassert_true(
+            test_description_write(object_instance, printable[i], &wp_data),
+            "printable[%u]", (unsigned)i);
+        zassert_true(
+            test_description_read_same(object_instance, printable[i]),
+            "printable[%u]", (unsigned)i);
+    }
+    /* Read_Only does not change what is printable */
+    zassert_true(bacfile_read_only_set(object_instance, true), NULL);
+    zassert_false(
+        test_description_write(object_instance, "two\nlines", &wp_data), NULL);
+    zassert_true(
+        test_description_write(object_instance, "one line", &wp_data), NULL);
+
+    bacfile_cleanup();
+}
+
 /* simulated record file with more records than the response buffer holds */
 static size_t Record_File_Total_Records;
 
@@ -902,6 +962,7 @@ void test_main(void)
             test_BACnet_File_Object_name_description_file_type_write),
         ztest_unit_test(test_BACnet_File_Description_Pathname_Split),
         ztest_unit_test(test_BACnet_File_Description_Read_Only),
+        ztest_unit_test(test_BACnet_File_Description_Printable),
         ztest_unit_test(test_BACnet_File_Read_Record_Data_late_start),
         ztest_unit_test(test_BACnet_File_Read_Record_Data_end_of_file),
         ztest_unit_test(test_BACnet_File_Write_Record_Data_failure),
