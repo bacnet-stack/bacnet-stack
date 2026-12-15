@@ -444,6 +444,83 @@ static void test_create_object_writable(void)
     zassert_equal(apdu_len, 0, NULL);
 }
 
+/* the length of each property value that the read property mock returns */
+static int Test_Read_Property_Length;
+
+static int
+test_read_property_length_function(BACNET_READ_PROPERTY_DATA *rp_data)
+{
+    if (rp_data->array_index == 0) {
+        /* the size of an array: 2 elements */
+        return encode_application_unsigned(rp_data->application_data, 2);
+    }
+
+    return Test_Read_Property_Length;
+}
+
+/**
+ * @brief Encode the CreateObject request of an Analog Output with one
+ *  writable property
+ * @param property - the writable property
+ * @param value_len - length of each property value that is read
+ * @return number of bytes encoded, or zero if unable to encode
+ */
+static int test_create_object_writable_encode(int32_t property, int value_len)
+{
+    BACNET_CREATE_OBJECT_DATA data = {
+        .object_instance = 1,
+        .object_type = OBJECT_ANALOG_OUTPUT,
+    };
+    uint8_t apdu[MAX_APDU] = { 0 };
+    const int32_t required_properties[] = { PROP_PRESENT_VALUE,
+                                            PROP_PRIORITY_ARRAY, -1 };
+    const int32_t no_properties[] = { -1 };
+    int32_t writable_properties[] = { -1, -1 };
+
+    writable_properties[0] = property;
+    Test_Read_Property_Length = value_len;
+
+    return create_object_writable_properties_encode(
+        apdu, sizeof(apdu), &data, required_properties, no_properties,
+        no_properties, writable_properties, test_read_property_length_function);
+}
+
+/**
+ * @brief Test that a property value that does not fit in the List of
+ *  Initial Values fails the encoding, and is not left out of the request
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(create_object_tests, test_create_object_writable_overflow)
+#else
+static void test_create_object_writable_overflow(void)
+#endif
+{
+    /* a non-array property, an array property of 2 elements,
+       and a commandable property that reads the priority array */
+    const int32_t properties[] = { PROP_OBJECT_NAME, PROP_PROPERTY_LIST,
+                                   PROP_PRESENT_VALUE };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(properties); i++) {
+        /* small values fit */
+        zassert_true(
+            test_create_object_writable_encode(properties[i], 10) > 0, "%s",
+            bactext_property_name(properties[i]));
+        /* a value as large as the whole buffer does not fit */
+        zassert_equal(
+            test_create_object_writable_encode(properties[i], MAX_APDU), 0,
+            "%s", bactext_property_name(properties[i]));
+    }
+    /* the first of 2 array elements fits, and the second does not:
+       the request is not encoded with only the first element */
+    zassert_equal(
+        test_create_object_writable_encode(PROP_PROPERTY_LIST, MAX_APDU / 2), 0,
+        NULL);
+    zassert_equal(
+        test_create_object_writable_encode(PROP_PRESENT_VALUE, MAX_APDU / 2), 0,
+        NULL);
+}
+
 /**
  * @brief Test that an initial value is bounded by the remaining buffer
  */
@@ -634,6 +711,7 @@ void test_main(void)
         ztest_unit_test(test_CreateObjectACK),
         ztest_unit_test(test_CreateObjectError),
         ztest_unit_test(test_create_object_writable),
+        ztest_unit_test(test_create_object_writable_overflow),
         ztest_unit_test(test_create_object_initial_value_offset),
         ztest_unit_test(test_CreateObjectBounded));
 

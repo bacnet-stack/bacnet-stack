@@ -939,7 +939,8 @@ bool create_object_process(
  * @param proprietary_properties - list of proprietary properties
  * @param writable_properties - list of writable properties
  * @param read_property [in] Function pointer to the Read Property handler.
- * @return Number of bytes encoded
+ * @return Number of bytes encoded, or zero if the request does not fit in the
+ *  buffer, or if a property value does not fit in the List of Initial Values
  */
 int create_object_writable_properties_encode(
     uint8_t *apdu,
@@ -1010,9 +1011,11 @@ int create_object_writable_properties_encode(
                     len = create_object_initial_value_data_encode(
                         data->application_data, sizeof(data->application_data),
                         data->application_data_len, &property_value);
-                    if (len > 0) {
-                        data->application_data_len += len;
+                    if (len <= 0) {
+                        /* the value does not fit: do not leave it out */
+                        return 0;
                     }
+                    data->application_data_len += len;
                 }
             } else if (
                 property_list_commandable_member(
@@ -1041,9 +1044,11 @@ int create_object_writable_properties_encode(
                     len = create_object_initial_value_data_encode(
                         data->application_data, sizeof(data->application_data),
                         data->application_data_len, &property_value);
-                    if (len > 0) {
-                        data->application_data_len += len;
+                    if (len <= 0) {
+                        /* the value does not fit: do not leave it out */
+                        return 0;
                     }
+                    data->application_data_len += len;
                 }
             } else {
                 /* non array, non-priority properties */
@@ -1063,9 +1068,11 @@ int create_object_writable_properties_encode(
                 len = create_object_initial_value_data_encode(
                     data->application_data, sizeof(data->application_data),
                     data->application_data_len, &property_value);
-                if (len > 0) {
-                    data->application_data_len += len;
+                if (len <= 0) {
+                    /* the value does not fit: do not leave it out */
+                    return 0;
                 }
+                data->application_data_len += len;
             }
         }
         /* writable properties - create object with List of Initial Values  */
