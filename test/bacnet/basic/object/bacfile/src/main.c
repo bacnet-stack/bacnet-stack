@@ -12,12 +12,76 @@
 #include <zephyr/ztest.h>
 #include <bacnet/basic/object/bacfile.h>
 #include <bacnet/basic/sys/filename.h>
+#include <bacnet/proplist.h>
 #include <property_test.h>
 
 /**
  * @addtogroup bacnet_tests
  * @{
  */
+
+/**
+ * @brief Write the Description property using the WriteProperty handler
+ * @param object_instance - object-instance number of the File object
+ * @param description - ANSI C string to write
+ * @param wp_data - WriteProperty data, which holds any error on return
+ * @return true if the property was written
+ */
+static bool test_description_write(
+    uint32_t object_instance,
+    const char *description,
+    BACNET_WRITE_PROPERTY_DATA *wp_data)
+{
+    BACNET_CHARACTER_STRING char_string = { 0 };
+
+    characterstring_init_ansi(&char_string, description);
+    memset(wp_data, 0, sizeof(*wp_data));
+    wp_data->object_type = OBJECT_FILE;
+    wp_data->object_instance = object_instance;
+    wp_data->object_property = PROP_DESCRIPTION;
+    wp_data->array_index = BACNET_ARRAY_ALL;
+    wp_data->priority = BACNET_NO_PRIORITY;
+    wp_data->application_data_len = encode_application_character_string(
+        wp_data->application_data, &char_string);
+
+    return bacfile_write_property(wp_data);
+}
+
+/**
+ * @brief Read the Description property using the ReadProperty handler
+ *  and compare it with an ANSI C string
+ * @param object_instance - object-instance number of the File object
+ * @param description - expected ANSI C string
+ * @return true if the property was read and is the same as expected
+ */
+static bool
+test_description_read_same(uint32_t object_instance, const char *description)
+{
+    uint8_t apdu[MAX_APDU] = { 0 };
+    BACNET_READ_PROPERTY_DATA rp_data = { 0 };
+    BACNET_APPLICATION_DATA_VALUE value = { 0 };
+    int len = 0;
+
+    rp_data.object_type = OBJECT_FILE;
+    rp_data.object_instance = object_instance;
+    rp_data.object_property = PROP_DESCRIPTION;
+    rp_data.array_index = BACNET_ARRAY_ALL;
+    rp_data.application_data = apdu;
+    rp_data.application_data_len = sizeof(apdu);
+    len = bacfile_read_property(&rp_data);
+    if (len <= 0) {
+        return false;
+    }
+    len = bacapp_decode_application_data(apdu, len, &value);
+    if (len <= 0) {
+        return false;
+    }
+    if (value.tag != BACNET_APPLICATION_TAG_CHARACTER_STRING) {
+        return false;
+    }
+
+    return characterstring_ansi_same(&value.type.Character_String, description);
+}
 
 /**
  * @brief Test
@@ -38,6 +102,8 @@ static void test_BACnet_File_Object(void)
         bacfile_write_property, skip_fail_property_list);
     bacnet_object_name_ascii_duplicate_test(
         instance, bacfile_object_name_duplicate, bacfile_name_ansi);
+    bacnet_object_name_ascii_duplicate_test(
+        instance, bacfile_description_duplicate, bacfile_description);
     bacfile_cleanup();
 
     return;
@@ -62,26 +128,23 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
     bool status = false;
     int len = 0;
     const char *test_name = "FILE-NAME-WP";
-    const char *test_description = "files/file-object.txt";
+    const char *test_description = "Backup of the device configuration";
     const char *test_file_type = "text/plain";
+    const int32_t *writable_properties = NULL;
 
     bacfile_init();
     object_instance = bacfile_create(object_instance);
     zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+
+    /* the Description is empty until it is set */
+    zassert_true(test_description_read_same(object_instance, ""), NULL);
+    zassert_equal(strcmp(bacfile_description(object_instance), ""), 0, NULL);
 
     rp_data.object_type = OBJECT_FILE;
     rp_data.object_instance = object_instance;
     rp_data.array_index = BACNET_ARRAY_ALL;
     rp_data.application_data = apdu;
     rp_data.application_data_len = sizeof(apdu);
-    rp_data.object_property = PROP_DESCRIPTION;
-    len = bacfile_read_property(&rp_data);
-    zassert_true(len > 0, NULL);
-    len = bacapp_decode_application_data(apdu, len, &value);
-    zassert_true(len > 0, NULL);
-    zassert_equal(value.tag, BACNET_APPLICATION_TAG_CHARACTER_STRING, NULL);
-    zassert_equal(value.type.Character_String.length, 0U, NULL);
-
     wp_data.object_type = OBJECT_FILE;
     wp_data.object_instance = object_instance;
     wp_data.array_index = BACNET_ARRAY_ALL;
@@ -114,9 +177,22 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
     status = characterstring_ansi_same(&value.type.Character_String, test_name);
     zassert_true(status, NULL);
 
-    /* Description write fails closed when no allowed directories are set */
+    /* the Description is free text: it is not checked as a file path, so it
+       can be written without any allowed directory */
     filename_allowed_dir_clear();
-    status = characterstring_init_ansi(&char_string, test_description);
+    status =
+        test_description_write(object_instance, test_description, &wp_data);
+    zassert_true(status, NULL);
+    zassert_true(
+        test_description_read_same(object_instance, test_description), NULL);
+    zassert_equal(
+        strcmp(bacfile_description(object_instance), test_description), 0,
+        NULL);
+    /* the pathname is not a property: writing the Description never sets it */
+    zassert_is_null(bacfile_pathname(object_instance), NULL);
+
+    /* text that is not valid UTF-8 is rejected and the Description stays */
+    status = characterstring_init(&char_string, CHARACTER_UTF8, "\xC3\x28", 2);
     zassert_true(status, NULL);
     wp_data.object_property = PROP_DESCRIPTION;
     wp_data.application_data_len = encode_application_character_string(
@@ -125,80 +201,45 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
     zassert_false(status, NULL);
     zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
     zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+    zassert_true(
+        test_description_read_same(object_instance, test_description), NULL);
 
-    /* Description write succeeds when directory is in the allowlist */
-    zassert_true(filename_allowed_dir_add("files"), NULL);
-    status = bacfile_write_property(&wp_data);
-    zassert_true(status, NULL);
-
-    /* invalid paths are rejected and do not overwrite Pathname */
-    status = characterstring_init_ansi(&char_string, "/tmp/file-object.txt");
-    zassert_true(status, NULL);
-    wp_data.object_property = PROP_DESCRIPTION;
-    wp_data.application_data_len = encode_application_character_string(
-        wp_data.application_data, &char_string);
+    /* a value that is not a CharacterString is rejected */
+    wp_data.application_data_len =
+        encode_application_unsigned(wp_data.application_data, 1);
     status = bacfile_write_property(&wp_data);
     zassert_false(status, NULL);
     zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
-    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_INVALID_DATA_TYPE, NULL);
+    zassert_true(
+        test_description_read_same(object_instance, test_description), NULL);
 
-    /* allowed directory list restricts Description writes */
-    status = characterstring_init_ansi(&char_string, "conf/secrets.ini");
-    zassert_true(status, NULL);
-    wp_data.object_property = PROP_DESCRIPTION;
-    wp_data.application_data_len = encode_application_character_string(
-        wp_data.application_data, &char_string);
-    status = bacfile_write_property(&wp_data);
-    zassert_false(status, NULL);
-    zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
-    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
-
-    /* denied paths are rejected for Description writes even in allowed dir */
-    zassert_true(filename_denied_path_add("files/private_key.pem"), NULL);
-    status = characterstring_init_ansi(&char_string, "files/private_key.pem");
-    zassert_true(status, NULL);
-    wp_data.object_property = PROP_DESCRIPTION;
-    wp_data.application_data_len = encode_application_character_string(
-        wp_data.application_data, &char_string);
-    status = bacfile_write_property(&wp_data);
-    zassert_false(status, NULL);
-    zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
-    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
-    filename_denied_path_clear();
-
-    /* locking pathname blocks Description writes with WRITE_ACCESS_DENIED
-       while leaving Read_Only=false and File_Type writable */
+    /* locking only protects the object from removal: the Description and
+       File_Type stay writable, and Read_Only is not changed */
     zassert_false(bacfile_pathname_locked(object_instance), NULL);
     zassert_true(bacfile_pathname_locked_set(object_instance, true), NULL);
     zassert_true(bacfile_pathname_locked(object_instance), NULL);
-    status = characterstring_init_ansi(&char_string, "files/other.txt");
+    BACfile_Writable_Property_List(object_instance, &writable_properties);
+    zassert_true(
+        property_list_member(writable_properties, PROP_DESCRIPTION), NULL);
+    zassert_true(
+        property_list_member(writable_properties, PROP_FILE_TYPE), NULL);
+    status = test_description_write(object_instance, "locked text", &wp_data);
     zassert_true(status, NULL);
-    wp_data.object_property = PROP_DESCRIPTION;
-    wp_data.application_data_len = encode_application_character_string(
-        wp_data.application_data, &char_string);
-    status = bacfile_write_property(&wp_data);
-    zassert_false(status, NULL);
-    zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
-    zassert_equal(wp_data.error_code, ERROR_CODE_WRITE_ACCESS_DENIED, NULL);
+    zassert_true(
+        test_description_read_same(object_instance, "locked text"), NULL);
     zassert_false(bacfile_read_only(object_instance), NULL);
-    /* locked File objects also reject DeleteObject removal */
+    /* locked File objects reject DeleteObject removal */
     zassert_false(bacfile_delete(object_instance), NULL);
     zassert_true(bacfile_valid_instance(object_instance), NULL);
     zassert_true(bacfile_pathname_locked(object_instance), NULL);
     zassert_true(bacfile_pathname_locked_set(object_instance, false), NULL);
-    filename_allowed_dir_clear();
-
-    rp_data.object_property = PROP_DESCRIPTION;
-    rp_data.application_data = apdu;
-    rp_data.application_data_len = sizeof(apdu);
-    len = bacfile_read_property(&rp_data);
-    zassert_true(len > 0, NULL);
-    len = bacapp_decode_application_data(apdu, len, &value);
-    zassert_true(len > 0, NULL);
-    zassert_equal(value.tag, BACNET_APPLICATION_TAG_CHARACTER_STRING, NULL);
-    status = characterstring_ansi_same(
-        &value.type.Character_String, test_description);
+    status =
+        test_description_write(object_instance, test_description, &wp_data);
     zassert_true(status, NULL);
+
+    zassert_true(
+        test_description_read_same(object_instance, test_description), NULL);
 
     status = characterstring_init_ansi(&char_string, test_file_type);
     zassert_true(status, NULL);
@@ -226,6 +267,264 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
     /* once unlocked, the File object can be deleted */
     zassert_true(bacfile_delete(object_instance), NULL);
     zassert_false(bacfile_valid_instance(object_instance), NULL);
+
+    bacfile_cleanup();
+}
+
+/* the pathname that the File object passed to the file backend last,
+   and the number of times that the file backend was called */
+static char Backend_Pathname[64];
+static unsigned Backend_Calls;
+
+static size_t test_backend_file_size(const char *pathname)
+{
+    Backend_Calls++;
+    snprintf(Backend_Pathname, sizeof(Backend_Pathname), "%s", pathname);
+
+    return 4;
+}
+
+static size_t test_backend_read_stream(
+    const char *pathname,
+    int32_t fileStartPosition,
+    uint8_t *buffer,
+    size_t buffer_size)
+{
+    (void)fileStartPosition;
+    (void)buffer;
+    Backend_Calls++;
+    snprintf(Backend_Pathname, sizeof(Backend_Pathname), "%s", pathname);
+
+    return buffer_size;
+}
+
+static size_t test_backend_write_stream(
+    const char *pathname,
+    int32_t fileStartPosition,
+    const uint8_t *buffer,
+    size_t buffer_size)
+{
+    (void)fileStartPosition;
+    (void)buffer;
+    Backend_Calls++;
+    snprintf(Backend_Pathname, sizeof(Backend_Pathname), "%s", pathname);
+
+    return buffer_size;
+}
+
+/**
+ * @brief Read stream data from a File object like AtomicReadFile does
+ * @param object_instance - object-instance number of the File object
+ * @return true if the File object has file data to read
+ */
+static bool test_stream_read(uint32_t object_instance)
+{
+    BACNET_ATOMIC_READ_FILE_DATA data = { 0 };
+
+    data.object_instance = object_instance;
+    data.access = FILE_STREAM_ACCESS;
+    data.type.stream.fileStartPosition = 0;
+    data.type.stream.requestedOctetCount = 4;
+
+    return bacfile_read_stream_data(&data);
+}
+
+/**
+ * @brief Write stream data to a File object like AtomicWriteFile does
+ * @param object_instance - object-instance number of the File object
+ * @return true if the File object has file data to write
+ */
+static bool test_stream_write(uint32_t object_instance)
+{
+    BACNET_ATOMIC_WRITE_FILE_DATA data = { 0 };
+    const uint8_t value[] = { 'D', 'A', 'T', 'A' };
+
+    data.object_instance = object_instance;
+    data.access = FILE_STREAM_ACCESS;
+    data.type.stream.fileStartPosition = 0;
+    octetstring_init(&data.fileData[0], value, sizeof(value));
+
+    return bacfile_write_stream_data(&data);
+}
+
+/**
+ * @brief Test that the Description property and the pathname are separate
+ *  values, and that only the API can set the pathname
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacfile_tests, test_BACnet_File_Description_Pathname_Split)
+#else
+static void test_BACnet_File_Description_Pathname_Split(void)
+#endif
+{
+    const char *pathname = "files/data.bin";
+    const char *texts[] = { "/etc/passwd",     "../../etc/shadow",
+                            "files/other.bin", "conf/secrets.ini",
+                            "plain text",      "files/private_key.pem" };
+    char copy[] = "Copied text";
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    uint32_t object_instance = 1;
+    uint32_t other_instance = 2;
+    unsigned i = 0;
+    bool status = false;
+
+    bacfile_init();
+    bacfile_file_size_callback_set(test_backend_file_size);
+    bacfile_read_stream_data_callback_set(test_backend_read_stream);
+    bacfile_write_stream_data_callback_set(test_backend_write_stream);
+    filename_allowed_dir_clear();
+    zassert_true(filename_allowed_dir_add("files"), NULL);
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add("files/private_key.pem"), NULL);
+
+    /* a new File object has no description and no pathname,
+       and therefore no file data to access */
+    object_instance = bacfile_create(object_instance);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    zassert_equal(strcmp(bacfile_description(object_instance), ""), 0, NULL);
+    zassert_is_null(bacfile_pathname(object_instance), NULL);
+    Backend_Calls = 0;
+    zassert_false(test_stream_read(object_instance), NULL);
+    zassert_false(test_stream_write(object_instance), NULL);
+    zassert_equal(bacfile_file_size(object_instance), 0, NULL);
+    zassert_equal(Backend_Calls, 0, NULL);
+
+    /* the application sets the pathname with the API, which is not
+       the Description */
+    zassert_true(bacfile_pathname_set(object_instance, pathname), NULL);
+    zassert_equal(bacfile_pathname_instance(pathname), object_instance, NULL);
+    zassert_equal(strcmp(bacfile_description(object_instance), ""), 0, NULL);
+    zassert_true(test_description_read_same(object_instance, ""), NULL);
+    Backend_Pathname[0] = '\0';
+    zassert_true(test_stream_read(object_instance), NULL);
+    zassert_equal(strcmp(Backend_Pathname, pathname), 0, NULL);
+
+    /* WriteProperty to the Description stores text, even if the text looks
+       like a path, and never changes which file the object accesses */
+    for (i = 0; i < ARRAY_SIZE(texts); i++) {
+        status = test_description_write(object_instance, texts[i], &wp_data);
+        zassert_true(status, "Description=%s\n", texts[i]);
+        zassert_true(
+            test_description_read_same(object_instance, texts[i]), NULL);
+        zassert_equal(
+            strcmp(bacfile_description(object_instance), texts[i]), 0, NULL);
+        zassert_equal(
+            strcmp(bacfile_pathname(object_instance), pathname), 0, NULL);
+        zassert_equal(
+            bacfile_pathname_instance(pathname), object_instance, NULL);
+        zassert_equal(
+            bacfile_pathname_instance(texts[i]), BACNET_MAX_INSTANCE, NULL);
+        Backend_Pathname[0] = '\0';
+        zassert_true(test_stream_read(object_instance), NULL);
+        zassert_equal(strcmp(Backend_Pathname, pathname), 0, NULL);
+        Backend_Pathname[0] = '\0';
+        zassert_true(test_stream_write(object_instance), NULL);
+        zassert_equal(strcmp(Backend_Pathname, pathname), 0, NULL);
+    }
+
+    /* a File object without a pathname has no file data, even when its
+       Description holds the path that another File object uses */
+    other_instance = bacfile_create(other_instance);
+    zassert_not_equal(other_instance, BACNET_MAX_INSTANCE, NULL);
+    status = test_description_write(other_instance, pathname, &wp_data);
+    zassert_true(status, NULL);
+    zassert_true(test_description_read_same(other_instance, pathname), NULL);
+    zassert_is_null(bacfile_pathname(other_instance), NULL);
+    zassert_equal(bacfile_pathname_instance(pathname), object_instance, NULL);
+    Backend_Calls = 0;
+    zassert_false(test_stream_read(other_instance), NULL);
+    zassert_false(test_stream_write(other_instance), NULL);
+    zassert_equal(bacfile_file_size(other_instance), 0, NULL);
+    zassert_equal(Backend_Calls, 0, NULL);
+
+    /* the Description API does not change the pathname */
+    zassert_true(bacfile_description_set(object_instance, "Static text"), NULL);
+    zassert_equal(
+        strcmp(bacfile_description(object_instance), "Static text"), 0, NULL);
+    zassert_true(
+        test_description_read_same(object_instance, "Static text"), NULL);
+    zassert_true(bacfile_description_duplicate(object_instance, copy), NULL);
+    copy[0] = 'X';
+    zassert_equal(
+        strcmp(bacfile_description(object_instance), "Copied text"), 0, NULL);
+    zassert_equal(strcmp(bacfile_pathname(object_instance), pathname), 0, NULL);
+    zassert_true(bacfile_description_set(object_instance, NULL), NULL);
+    zassert_equal(strcmp(bacfile_description(object_instance), ""), 0, NULL);
+    zassert_equal(strcmp(bacfile_pathname(object_instance), pathname), 0, NULL);
+
+    /* the pathname API does not change the Description */
+    zassert_true(bacfile_description_set(object_instance, "Keep me"), NULL);
+    zassert_true(bacfile_pathname_set(object_instance, NULL), NULL);
+    zassert_is_null(bacfile_pathname(object_instance), NULL);
+    zassert_equal(
+        strcmp(bacfile_description(object_instance), "Keep me"), 0, NULL);
+    zassert_false(test_stream_read(object_instance), NULL);
+
+    /* unknown File object */
+    zassert_is_null(bacfile_description(BACNET_MAX_INSTANCE - 1), NULL);
+    zassert_false(bacfile_description_set(BACNET_MAX_INSTANCE - 1, "x"), NULL);
+    zassert_false(
+        bacfile_description_duplicate(BACNET_MAX_INSTANCE - 1, "x"), NULL);
+
+    filename_denied_path_clear();
+    filename_allowed_dir_clear();
+    bacfile_file_size_callback_set(NULL);
+    bacfile_read_stream_data_callback_set(NULL);
+    bacfile_write_stream_data_callback_set(NULL);
+    bacfile_cleanup();
+}
+
+/**
+ * @brief Test that Read_Only makes the descriptive properties read-only,
+ *  and that the list of writable properties matches
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacfile_tests, test_BACnet_File_Description_Read_Only)
+#else
+static void test_BACnet_File_Description_Read_Only(void)
+#endif
+{
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    const int32_t *writable_properties = NULL;
+    uint32_t object_instance = 1;
+
+    bacfile_init();
+    object_instance = bacfile_create(object_instance);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    zassert_true(
+        bacfile_description_set(object_instance, "Read-only file"), NULL);
+
+    /* the descriptive properties are writable while the file is writable */
+    BACfile_Writable_Property_List(object_instance, &writable_properties);
+    zassert_not_null(writable_properties, NULL);
+    zassert_true(
+        property_list_member(writable_properties, PROP_DESCRIPTION), NULL);
+    zassert_true(
+        property_list_member(writable_properties, PROP_FILE_TYPE), NULL);
+    zassert_true(
+        property_list_member(writable_properties, PROP_OBJECT_NAME), NULL);
+    zassert_true(property_list_member(writable_properties, PROP_ARCHIVE), NULL);
+
+    /* a read-only file keeps its descriptive properties */
+    zassert_true(bacfile_read_only_set(object_instance, true), NULL);
+    BACfile_Writable_Property_List(object_instance, &writable_properties);
+    zassert_not_null(writable_properties, NULL);
+    zassert_false(
+        property_list_member(writable_properties, PROP_DESCRIPTION), NULL);
+    zassert_false(
+        property_list_member(writable_properties, PROP_FILE_TYPE), NULL);
+    zassert_true(
+        property_list_member(writable_properties, PROP_OBJECT_NAME), NULL);
+    zassert_true(property_list_member(writable_properties, PROP_ARCHIVE), NULL);
+    zassert_false(
+        test_description_write(object_instance, "changed", &wp_data), NULL);
+    zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_WRITE_ACCESS_DENIED, NULL);
+    zassert_true(
+        test_description_read_same(object_instance, "Read-only file"), NULL);
+    /* the application can still set the Description using the API */
+    zassert_true(bacfile_description_set(object_instance, "Updated"), NULL);
+    zassert_true(test_description_read_same(object_instance, "Updated"), NULL);
 
     bacfile_cleanup();
 }
@@ -578,6 +877,8 @@ void test_main(void)
         bacfile_tests, ztest_unit_test(test_BACnet_File_Object),
         ztest_unit_test(
             test_BACnet_File_Object_name_description_file_type_write),
+        ztest_unit_test(test_BACnet_File_Description_Pathname_Split),
+        ztest_unit_test(test_BACnet_File_Description_Read_Only),
         ztest_unit_test(test_BACnet_File_Read_Record_Data_late_start),
         ztest_unit_test(test_BACnet_File_Read_Record_Data_end_of_file),
         ztest_unit_test(test_BACnet_File_Write_Record_Data_failure),
