@@ -72,3 +72,11 @@ against the demo server apps on the loopback interface. They need the built
 apps, so they are off by default. Turn them on with
 `-DBACNET_TEST_INTEGRATION=ON` and run them with `ctest -L integration`.
 See [integration/README.md](integration/README.md).
+
+## Conformance test with BACpicker
+
+The `compliance/` folder has a Python test that runs BACpicker, a tool for
+the tests of ANSI/ASHRAE 135.1, against the `bacserv` demo server. It needs
+BACpicker and the built apps, so it is off by default. Turn it on with
+`-DBACNET_TEST_COMPLIANCE=ON` and run it with `ctest -L compliance`.
+See [compliance/README.md](compliance/README.md).

@@ -333,6 +333,37 @@ if(BACNET_TEST_INTEGRATION)
   endif()
 endif()
 
+# Optional BACpicker (ANSI/ASHRAE 135.1) conformance test of the bacserv demo
+# server. It is off by default because it needs the built apps and BACpicker.
+# See compliance/README.md.
+option(BACNET_TEST_COMPLIANCE "run the BACpicker conformance test" OFF)
+option(BACNET_TEST_COMPLIANCE_INSTALL
+  "install BACpicker with pip into a virtual environment (needs network)" OFF)
+set(BACNET_BACPICKER_VENV "${CMAKE_BINARY_DIR}/bacpicker-venv" CACHE PATH
+  "virtual environment with BACpicker for the conformance test")
+if(BACNET_TEST_COMPLIANCE)
+  find_program(PYTHON3_EXECUTABLE NAMES python3 python)
+  if(PYTHON3_EXECUTABLE)
+    set(bacpicker_install)
+    if(BACNET_TEST_COMPLIANCE_INSTALL)
+      set(bacpicker_install --install)
+    endif()
+    add_test(NAME compliance_bacpicker
+      COMMAND ${PYTHON3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/compliance/run_bacpicker.py
+        --bin-dir ${BACNET_APPS_BIN_DIR}
+        --venv ${BACNET_BACPICKER_VENV}
+        --report-dir ${CMAKE_BINARY_DIR}/bacpicker-reports
+        ${bacpicker_install})
+    set_tests_properties(compliance_bacpicker PROPERTIES
+      LABELS compliance
+      TIMEOUT 1800
+      SKIP_RETURN_CODE 77)
+  else()
+    message(STATUS "BACNET: Python 3 not found: no compliance tests")
+  endif()
+endif()
+
 message(STATUS "BACNET: using cmake:....................\"${CMAKE_VERSION}\"")
 message(STATUS "BACNET: CMAKE_C_COMPILER_ID:............\"${CMAKE_C_COMPILER_ID}\"")
 message(STATUS "BACNET: CMAKE_C_COMPILER_VERSION:.......\"${CMAKE_C_COMPILER_VERSION}\"")
