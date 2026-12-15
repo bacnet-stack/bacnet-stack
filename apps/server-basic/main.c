@@ -148,6 +148,39 @@ static void BACnet_Basic_Store(
         (unsigned long)object_instance, bactext_property_name(object_property));
 }
 
+/**
+ * @brief Print the usage of this program
+ * @param filename [in] The name of this program
+ */
+static void print_usage(const char *filename)
+{
+    printf("Usage: %s [device-instance [device-name]]\n", filename);
+    printf("       [--version][--help]\n");
+}
+
+/**
+ * @brief Print the description and the examples of this program
+ * @param filename [in] The name of this program
+ */
+static void print_help(const char *filename)
+{
+    printf("Simulate a BACnet Smart Sensor (B-SS) server device\n"
+           "device-instance:\n"
+           "BACnet Device Object Instance number that you are\n"
+           "trying to simulate.\n"
+           "device-name:\n"
+           "The Device object-name is the text name for the device.\n"
+           "\nExample:\n");
+    printf(
+        "To simulate Device 123, use the following command:\n"
+        "%s 123\n",
+        filename);
+    printf(
+        "To simulate Device 123 named Fred, use following command:\n"
+        "%s 123 Fred\n",
+        filename);
+}
+
 /** Main function of server demo.
  *
  * @see Device_Set_Object_Instance_Number, dlenv_init, Send_I_Am,
@@ -156,22 +189,31 @@ static void BACnet_Basic_Store(
  *      handler_cov_task, tsm_timer_milliseconds
  *
  * @param argc [in] Arg count.
- * @param argv [in] Takes one argument: the Device Instance #.
+ * @param argv [in] Takes the Device Instance # and the Device Name,
+ *  or the --version or --help option.
  * @return 0 on success.
  */
 int main(int argc, char *argv[])
 {
     const char *filename;
+    int argi;
 
     filename = filename_remove_path(argv[0]);
-    if ((argc > 1) && (strcmp(argv[1], "--version") == 0)) {
-        printf("%s %s\n", filename, BACNET_VERSION_TEXT);
-        printf("Copyright (C) 2024 by Steve Karg.\n"
-               "This is free software; see the source for copying "
-               "conditions.\n"
-               "There is NO warranty; not even for MERCHANTABILITY or\n"
-               "FITNESS FOR A PARTICULAR PURPOSE.\n");
-        return 0;
+    for (argi = 1; argi < argc; argi++) {
+        if (strcmp(argv[argi], "--help") == 0) {
+            print_usage(filename);
+            print_help(filename);
+            return 0;
+        }
+        if (strcmp(argv[argi], "--version") == 0) {
+            printf("%s %s\n", filename, BACNET_VERSION_TEXT);
+            printf("Copyright (C) 2024 by Steve Karg.\n"
+                   "This is free software; see the source for copying "
+                   "conditions.\n"
+                   "There is NO warranty; not even for MERCHANTABILITY or\n"
+                   "FITNESS FOR A PARTICULAR PURPOSE.\n");
+            return 0;
+        }
     }
 
     if (argc > 1) {
