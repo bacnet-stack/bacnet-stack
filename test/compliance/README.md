@@ -28,6 +28,19 @@ setup. The test run fails when
 
 A test in that file that is skipped is not an error.
 
+The file is for the apps that `make` builds into `bin/`. That is what
+`make compliance` and the CTest test run. The apps from the root CMake
+project, with its default options, give other results, and the test then
+reports them as regressions or as tests to remove from the file. That
+`bacserv` sends no COV notifications, because it is built with `BAC_ROUTING`,
+so the tests 9.10.1.1, 9.10.1.2, 9.10.1.3, and 9.10.1.6 fail. It also has no
+Notification Class object, because it is built without `INTRINSIC_REPORTING`.
+
+The test 9.22.1.1 fails with the `make` build, and the cause is BACpicker.
+It writes to element 1 of the Priority array of the Notification Class
+object. That value is 255, so BACpicker writes 256, and `bacserv` rejects it
+with `value-out-of-range`, which is correct.
+
 After you fix `bacserv`, or after you change the BACpicker version in
 [requirements.txt](requirements.txt), write the file again from the results
 of a run and review the change with `git diff`:
@@ -57,9 +70,8 @@ make COMPLIANCE_OPTIONS="--no-writes" compliance
 again, for example after you change its version in
 [requirements.txt](requirements.txt).
 
-To run the script yourself, build the apps first (`make`, or the root CMake
-project). Install BACpicker in a virtual environment once. This needs network
-access:
+To run the script yourself, build the apps first with `make`. Install
+BACpicker in a virtual environment once. This needs network access:
 
 ```sh
 python3 test/compliance/run_bacpicker.py --bin-dir bin --venv .venv-bacpicker --install
