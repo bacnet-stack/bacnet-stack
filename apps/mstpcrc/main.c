@@ -304,7 +304,10 @@ int main(int argc, char *argv[])
                 }
             }
         }
+    } else {
+        /* there is nothing to calculate */
+        return 1;
     }
 
-    return 1;
+    return 0;
 }
