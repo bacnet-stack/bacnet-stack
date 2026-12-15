@@ -69,6 +69,34 @@ merged. Existing unit tests must continue to pass. Add tests under `test/` for
 new functionality when practical. Follow the existing test layout and register
 new test directories with CMake. See the [unit testing README](test/README.md)
 for test conventions, framework details, and instructions for running tests.
+The demo apps also have integration and compliance tests, described in
+[Integration and Compliance Testing](#integration-and-compliance-testing).
+
+## Integration and Compliance Testing
+
+The unit tests check the library modules. Two more kinds of tests in `test/`
+check the built demo apps. `make test` does not run them, so run them locally
+when your change affects the demo apps, the service handlers, the encoding and
+decoding, or the objects that the demo servers use. Both recipes build the demo
+apps first, and both can also run with CTest.
+
+- Integration tests (`make integration`) run the demo client apps against the
+  demo server apps on the loopback interface, to check that the apps work
+  together end to end. They also run every demo app with `--version` and
+  `--help`, so a new demo app needs both options and an entry in `ALL_APPS` in
+  `test/integration/test_apps.py`. They use only the Python 3 standard library,
+  need no root privileges, and send nothing on a real network. Add a test there
+  when you add or change app behavior and it is practical. See the
+  [integration testing README](test/integration/README.md).
+- Compliance tests (`make compliance`) run
+  [BACpicker](https://github.com/bacnet-stack/bacpicker), a tool for the
+  ANSI/ASHRAE 135.1 conformance tests, against the `bacserv` demo server.
+  `bacserv` does not pass every test yet, and the tests that are known to fail
+  are in `test/compliance/known-failures.json`. A new failure is a regression
+  and fails the run. A known failure that now passes also fails the run, so
+  remove it from that file when you fix it. The first run installs BACpicker,
+  which needs network access. See the
+  [compliance testing README](test/compliance/README.md).
 
 ## Local Build Guidance
 
@@ -107,6 +135,34 @@ throughout the codebase. Use `bacnet/config.h` as the central location for
 project configuration defines. Product-specific settings can be supplied in a
 local `bacnet-config.h` or through the build configuration, as documented in
 `config.h`.
+
+Prefer the helper functions that the library already provides over the
+standard C library functions that have gotchas, and review the headers in
+`src/bacnet/` and `src/bacnet/basic/sys/` for an existing helper before
+writing new code. The helpers handle NULL pointers, buffer limits, NUL
+termination, number conversion errors, and functions that are missing or
+differ between the supported C standards, compilers, and platforms. The
+`bacstr.h` module has replacements for most of the string functions. For
+example:
+- `bacnet_strncpy()` instead of `strcpy()` and `strncpy()`. It terminates the
+  destination, which `strncpy()` does not when the source is too long.
+- `bacnet_strnlen()` instead of `strnlen()`, which is not in every libc.
+- `bacnet_strcmp()` instead of `strcmp()`, and `bacnet_stricmp()` instead of
+  `stricmp()` and `strcasecmp()`, which are not standard C. Both accept NULL.
+- `bacnet_strdup()` instead of `strdup()`, which is not standard C.
+- `bacnet_snprintf()` instead of `sprintf()` and `strcat()`. It formats at an
+  offset in the buffer, and limits the returned length to the size of the
+  buffer, unlike `snprintf()`, which returns the length that it wanted to write.
+- `bacnet_strtoul()`, `bacnet_strtol()`, `bacnet_strtod()`, and
+  `bacnet_string_to_uint32()` and its siblings instead of `atoi()`, `atof()`,
+  and an unchecked `strtol()`. They return false for text that is not a number,
+  is out of range, or has extra characters.
+
+Other modules follow the same idea. For example, `memcopy()` in `memcopy.h`
+copies only when the data fits in the destination buffer, and the encode and
+decode functions in `bacdcode.h`, `bacint.h`, and `bacreal.h` do not depend on
+byte order or alignment, unlike a cast of a buffer to a wider integer or
+floating-point type.
 
 The application layer uses standard C structures with function pointers and
 callbacks for its object-oriented patterns.

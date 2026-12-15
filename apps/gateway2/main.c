@@ -229,6 +229,37 @@ static void Init_Service_Handlers(uint32_t first_object_instance)
         handler_device_communication_control);
 }
 
+/**
+ * @brief Print the usage of this program
+ * @param filename [in] The name of this program
+ */
+static void print_usage(const char *filename)
+{
+    printf("Usage: %s [device-instance]\n", filename);
+    printf("       [--version][--help]\n");
+}
+
+/**
+ * @brief Print the description and the examples of this program
+ * @param filename [in] The name of this program
+ */
+static void print_help(const char *filename)
+{
+    printf(
+        "Simulate a BACnet gateway, which is a router with\n"
+        "virtual devices on a virtual network\n"
+        "device-instance:\n"
+        "BACnet Device Object Instance number of the gateway.\n"
+        "The virtual devices have the numbers after it.\n"
+        "The default is %d.\n"
+        "\nExample:\n",
+        FIRST_DEVICE_NUMBER);
+    printf(
+        "To simulate the gateway as Device 123, use the following command:\n"
+        "%s 123\n",
+        filename);
+}
+
 /** Main function of server demo.
  *
  * @see Device_Set_Object_Instance_Number, dlenv_init, Send_I_Am,
@@ -237,7 +268,7 @@ static void Init_Service_Handlers(uint32_t first_object_instance)
  *      handler_cov_task, tsm_timer_milliseconds
  *
  * @param argc [in] Arg count.
- * @param argv [in] Takes one argument: the Device Instance #.
+ * @param argv [in] Takes the Device Instance #, or --version or --help.
  * @return 0 on success.
  */
 int main(int argc, char *argv[])
@@ -251,6 +282,7 @@ int main(int argc, char *argv[])
     uint32_t elapsed_seconds = 0;
     uint32_t elapsed_milliseconds = 0;
     uint32_t first_object_instance = FIRST_DEVICE_NUMBER;
+    int argi;
 #ifdef BACNET_TEST_VMAC
     /* Router data */
     BACNET_DEVICE_PROFILE *device;
@@ -258,14 +290,21 @@ int main(int argc, char *argv[])
 #endif
 
     filename = filename_remove_path(argv[0]);
-    if ((argc > 1) && (strcmp(argv[1], "--version") == 0)) {
-        printf("%s %s\n", filename, BACNET_VERSION_TEXT);
-        printf("Copyright (C) 2026 by Tom Brennan and Hyeongjun Kim.\n"
-               "This is free software; see the source for copying "
-               "conditions.\n"
-               "There is NO warranty; not even for MERCHANTABILITY or\n"
-               "FITNESS FOR A PARTICULAR PURPOSE.\n");
-        return 0;
+    for (argi = 1; argi < argc; argi++) {
+        if (strcmp(argv[argi], "--help") == 0) {
+            print_usage(filename);
+            print_help(filename);
+            return 0;
+        }
+        if (strcmp(argv[argi], "--version") == 0) {
+            printf("%s %s\n", filename, BACNET_VERSION_TEXT);
+            printf("Copyright (C) 2026 by Tom Brennan and Hyeongjun Kim.\n"
+                   "This is free software; see the source for copying "
+                   "conditions.\n"
+                   "There is NO warranty; not even for MERCHANTABILITY or\n"
+                   "FITNESS FOR A PARTICULAR PURPOSE.\n");
+            return 0;
+        }
     }
 
     /* allow the device ID to be set */

@@ -326,7 +326,8 @@ int getevent_ack_encode_apdu_end(
  * @param apdu_size Total length of the APDU
  * @param invoke_id Invoke ID
  * @param get_event_data Pointer to one or more service data used for
- *  decoding values
+ *  decoding values. The object type of the first one is set to
+ *  MAX_BACNET_OBJECT_TYPE, which is not valid, when the list is empty.
  * @param moreEvents More events flag
  * @return number of bytes decoded, or BACNET_STATUS_ERROR on error
  */
@@ -345,6 +346,7 @@ int getevent_ack_decode_service_request(
     BACNET_TIMESTAMP *timestamp_value;
     BACNET_GET_EVENT_INFORMATION_DATA *data;
     unsigned i = 0; /* counter */
+    bool empty_list = false;
 
     if (!apdu) {
         return BACNET_STATUS_ERROR;
@@ -356,8 +358,19 @@ int getevent_ack_decode_service_request(
         return BACNET_STATUS_ERROR;
     }
     apdu_len += len;
+    if (bacnet_is_closing_tag_number(
+            &apdu[apdu_len], apdu_size - apdu_len, 0, &len)) {
+        /* there are no active events */
+        apdu_len += len;
+        empty_list = true;
+        if (get_event_data) {
+            get_event_data->objectIdentifier.type = MAX_BACNET_OBJECT_TYPE;
+            get_event_data->objectIdentifier.instance = BACNET_MAX_INSTANCE;
+            get_event_data->next = NULL;
+        }
+    }
     data = get_event_data;
-    while (apdu_len < apdu_size) {
+    while (!empty_list && (apdu_len < apdu_size)) {
         if (data) {
             object_type = &data->objectIdentifier.type;
             object_instance = &data->objectIdentifier.instance;

@@ -115,6 +115,11 @@ static void Parse_Arguments(int argc, char *argv[])
             if (MSTP_Text_File) {
                 /* open existing file. */
                 pText_File = fopen(argv[i], "r");
+                if (!pText_File) {
+                    fprintf(
+                        stderr, "mstpcrc: failed to open %s: %s\n", argv[i],
+                        strerror(errno));
+                }
             } else {
                 /* should be number values here */
                 Parse_Number(argv[i]);
@@ -139,7 +144,7 @@ static void filename_create(char *filename, size_t filesize)
 }
 
 /* write packet to file in libpcap format */
-static void write_global_header(const char *filename)
+static bool write_global_header(const char *filename)
 {
     uint32_t magic_number = 0xa1b2c3d4; /* magic number */
     uint16_t version_major = 2; /* major version number */
@@ -148,6 +153,7 @@ static void write_global_header(const char *filename)
     uint32_t sigfigs = 0; /* accuracy of timestamps */
     uint32_t snaplen = 65535; /* max length of captured packets, in octets */
     uint32_t network = 165; /* data link type - BACNET_MS_TP */
+    bool status = false;
 
     /* create a new file. */
     pFile = fopen(filename, "wb");
@@ -160,21 +166,31 @@ static void write_global_header(const char *filename)
         (void)fwrite(&snaplen, sizeof(snaplen), 1, pFile);
         (void)fwrite(&network, sizeof(network), 1, pFile);
         fflush(pFile);
-        fprintf(stdout, "mstpcap: saving capture to %s\n", filename);
+        if (ferror(pFile)) {
+            fprintf(
+                stderr, "mstpcrc[header]: failed to write %s: %s\n", filename,
+                strerror(errno));
+        } else {
+            fprintf(stdout, "mstpcap: saving capture to %s\n", filename);
+            status = true;
+        }
     } else {
         fprintf(
             stderr, "mstpcap[header]: failed to open %s: %s\n", filename,
             strerror(errno));
     }
+
+    return status;
 }
 
-static void write_received_packet(uint8_t *buffer, unsigned length)
+static bool write_received_packet(uint8_t *buffer, unsigned length)
 {
     uint32_t ts_sec; /* timestamp seconds */
     uint32_t ts_usec; /* timestamp microseconds */
     uint32_t incl_len; /* number of octets of packet saved in file */
     uint32_t orig_len; /* actual length of packet */
     struct timeval tv;
+    bool status = false;
 
     if (pFile) {
         gettimeofday(&tv, NULL);
@@ -186,31 +202,69 @@ static void write_received_packet(uint8_t *buffer, unsigned length)
         (void)fwrite(&incl_len, sizeof(incl_len), 1, pFile);
         (void)fwrite(&orig_len, sizeof(orig_len), 1, pFile);
         (void)fwrite(buffer, length, 1, pFile);
+        if (ferror(pFile)) {
+            fprintf(
+                stderr, "mstpcrc[packet]: failed to write %s: %s\n",
+                Capture_Filename, strerror(errno));
+        } else {
+            status = true;
+        }
     } else {
         fprintf(
             stderr, "mstpcrc[packet]: failed to open %s: %s\n",
             Capture_Filename, strerror(errno));
     }
+
+    return status;
 }
 
-static void Write_Pcap(uint8_t *buffer, unsigned length)
+/* close the capture file, and report an error that the close finds */
+static bool capture_file_close(void)
 {
-    filename_create(&Capture_Filename[0], sizeof(Capture_Filename));
-    write_global_header(&Capture_Filename[0]);
-    write_received_packet(buffer, length);
+    bool status = true;
+
     if (pFile) {
-        fclose(pFile);
+        if (fclose(pFile) != 0) {
+            fprintf(
+                stderr, "mstpcrc: failed to close %s: %s\n", Capture_Filename,
+                strerror(errno));
+            status = false;
+        }
+        pFile = NULL;
     }
+
+    return status;
+}
+
+static bool Write_Pcap(uint8_t *buffer, unsigned length)
+{
+    bool status = false;
+
+    filename_create(&Capture_Filename[0], sizeof(Capture_Filename));
+    if (write_global_header(&Capture_Filename[0])) {
+        status = write_received_packet(buffer, length);
+    }
+    if (!capture_file_close()) {
+        status = false;
+    }
+
+    return status;
 }
 /* hold 3 ASCII characters per byte of data */
 static char Text_Buffer[1024 * 3];
-static void Process_Text_File(void)
+static bool Process_Text_File(void)
 {
     char *argi = NULL;
+    bool status = false;
 
+    if (!pText_File) {
+        fprintf(
+            stderr, "mstpcrc: a text file to read is needed: -f filename\n");
+        return false;
+    }
     filename_create(&Capture_Filename[0], sizeof(Capture_Filename));
-    write_global_header(&Capture_Filename[0]);
-    while (fgets(Text_Buffer, sizeof(Text_Buffer), pText_File)) {
+    status = write_global_header(&Capture_Filename[0]);
+    while (status && fgets(Text_Buffer, sizeof(Text_Buffer), pText_File)) {
         CRC_Buffer_Len = 0;
         do {
             if (!argi) {
@@ -222,14 +276,15 @@ static void Process_Text_File(void)
                 Parse_Number(argi);
             }
         } while (argi);
-        write_received_packet(CRC_Buffer, CRC_Buffer_Len);
+        status = write_received_packet(CRC_Buffer, CRC_Buffer_Len);
     }
-    if (pFile) {
-        fclose(pFile);
+    if (!capture_file_close()) {
+        status = false;
     }
-    if (pText_File) {
-        fclose(pText_File);
-    }
+    fclose(pText_File);
+    pText_File = NULL;
+
+    return status;
 }
 
 /* simple program to CRC the data and print the CRC */
@@ -269,10 +324,14 @@ int main(int argc, char *argv[])
     }
     Parse_Arguments(argc, argv);
     if (MSTP_Text_File) {
-        Process_Text_File();
+        if (!Process_Text_File()) {
+            return 1;
+        }
     } else if (CRC_Buffer_Len) {
         if (MSTP_Cap) {
-            Write_Pcap(CRC_Buffer, CRC_Buffer_Len);
+            if (!Write_Pcap(CRC_Buffer, CRC_Buffer_Len)) {
+                return 1;
+            }
         } else {
             for (i = 0; i < CRC_Buffer_Len; i++) {
                 if (CRC_Size == 8) {
@@ -304,7 +363,10 @@ int main(int argc, char *argv[])
                 }
             }
         }
+    } else {
+        /* there is nothing to calculate */
+        return 1;
     }
 
-    return 1;
+    return 0;
 }

@@ -168,6 +168,11 @@ int main(int argc, char *argv[])
         print_usage(filename_remove_path(argv[0]));
         return 0;
     }
+    if (((argc - 4) % 3) != 0) {
+        /* each change-value is a channel, a priority, and a value */
+        print_usage(filename);
+        return 1;
+    }
     data = &Write_Group_Data;
     /* decode the command line parameters */
     data->group_number = strtol(argv[1], NULL, 0);
