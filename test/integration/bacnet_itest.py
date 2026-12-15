@@ -67,6 +67,43 @@ def missing_apps(bin_dir, names):
     ]
 
 
+def run_app(bin_dir, app, *args, timeout=10):
+    """Run an app that needs no server, for example to print its version.
+
+    The app runs in an empty directory, so the files that it writes do not
+    stay, and its datalink uses a free loopback UDP port, so it sends nothing
+    on a real network. Return a Result, which has timed_out set when the app
+    did not exit in time.
+    """
+    args = [str(a) for a in args]
+    env = dict(os.environ)
+    env["BACNET_IFACE"] = loopback_interface()
+    env["BACNET_IP_PORT"] = str(free_udp_ports(1)[0])
+    program = str(pathlib.Path(bin_dir).resolve() / app)
+    with tempfile.TemporaryDirectory(prefix="bacnet-itest-") as workdir:
+        try:
+            done = subprocess.run(
+                [program] + args,
+                cwd=workdir,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as error:
+            return Result(
+                [app] + args,
+                -1,
+                _as_text(error.stdout),
+                _as_text(error.stderr),
+                timed_out=True,
+            )
+    return Result(
+        [app] + args, done.returncode, _as_text(done.stdout), _as_text(done.stderr)
+    )
+
+
 def free_udp_ports(count):
     """Return count distinct UDP ports on 127.0.0.1 that are free right now."""
     sockets = []
@@ -98,6 +135,20 @@ def _die_with_parent():
         libc.prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
     except (OSError, AttributeError):
         pass
+
+
+def _stop_process(process):
+    """Stop a process that was started in its own session, and its children."""
+    if process.poll() is None:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
 
 
 def _stop_live_servers():
@@ -144,7 +195,8 @@ class Server:
         name="ITestServer",
         files=None,
     ):
-        self.bin_dir = pathlib.Path(bin_dir)
+        # the apps run in other directories, so the path cannot be relative
+        self.bin_dir = pathlib.Path(bin_dir).resolve()
         self.app = app
         self.instance = instance
         self.name = name
@@ -209,21 +261,30 @@ class Server:
                 )
             time.sleep(0.3)
 
-    def run(self, app, *args, timeout=30):
-        """Run a client app, registered with the server as a foreign device."""
+    def _client_env(self, extra=None):
+        """Return the environment of a client app, which is a foreign device."""
+        values = {
+            "BACNET_BBMD_ADDRESS": "127.0.0.1",
+            "BACNET_BBMD_PORT": str(self.port),
+            "BACNET_BBMD_TIMETOLIVE": str(FDR_TTL_SECONDS),
+            "BACNET_APDU_TIMEOUT": str(APDU_TIMEOUT_MS),
+        }
+        values.update(extra or {})
+        return self._env(self.client_port, **values)
+
+    def run(self, app, *args, timeout=30, env=None):
+        """Run a client app, registered with the server as a foreign device.
+
+        The env is a dictionary of environment variables for the app, for
+        example a shorter BACNET_APDU_TIMEOUT for an app that waits for a reply
+        that the server does not send.
+        """
         args = [str(a) for a in args]
-        env = self._env(
-            self.client_port,
-            BACNET_BBMD_ADDRESS="127.0.0.1",
-            BACNET_BBMD_PORT=str(self.port),
-            BACNET_BBMD_TIMETOLIVE=str(FDR_TTL_SECONDS),
-            BACNET_APDU_TIMEOUT=str(APDU_TIMEOUT_MS),
-        )
         try:
             done = subprocess.run(
                 [str(self.bin_dir / app)] + args,
                 cwd=str(self.client_dir),
-                env=env,
+                env=self._client_env(env),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -244,6 +305,43 @@ class Server:
             _as_text(done.stderr),
         )
 
+    def watch(self, app, *args, until, timeout=10):
+        """Run a client app that does not exit, until it prints the text.
+
+        The app is stopped when the text shows up, or after the timeout.
+        Return a Result with what the app printed, which has timed_out set when
+        the text did not show up in time.
+        """
+        args = [str(a) for a in args]
+        path = self.workdir / ("watch-%s.log" % app)
+        with open(str(path), "wb") as output:
+            process = subprocess.Popen(
+                [str(self.bin_dir / app)] + args,
+                cwd=str(self.client_dir),
+                env=self._client_env(),
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                preexec_fn=_die_with_parent,
+            )
+        deadline = time.monotonic() + timeout
+        try:
+            while True:
+                found = until in path.read_text(errors="replace")
+                if found or process.poll() is not None or time.monotonic() > deadline:
+                    break
+                time.sleep(0.1)
+        finally:
+            _stop_process(process)
+        return Result(
+            [app] + args,
+            process.returncode,
+            path.read_text(errors="replace"),
+            "",
+            timed_out=not found,
+        )
+
     def log(self):
         """Return what the server printed."""
         try:
@@ -251,19 +349,23 @@ class Server:
         except OSError:
             return ""
 
+    def wait_for_log(self, text, since=0, timeout=5.0):
+        """Wait until the server logged the text after the offset.
+
+        The offset is the length of the log before the request that the
+        server is expected to log. Return True when the text showed up.
+        """
+        deadline = time.monotonic() + timeout
+        while text not in self.log()[since:]:
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.1)
+        return True
+
     def stop(self):
         """Stop the server and the processes that it started."""
-        process = self.process
-        if process is not None and process.poll() is None:
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
+        if self.process is not None:
+            _stop_process(self.process)
         if self._log is not None:
             self._log.close()
             self._log = None
