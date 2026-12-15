@@ -21,6 +21,7 @@ import re
 import sys
 import time
 import unittest
+from unittest import mock
 
 import bacnet_itest as itest
 
@@ -439,6 +440,26 @@ class AppListTests(unittest.TestCase):
             if match and match.group(1) not in known:
                 unlisted.append(match.group(1))
         self.assertEqual(unlisted, [], "add the apps to ALL_APPS in test_apps.py")
+
+
+class EnvironmentTests(unittest.TestCase):
+    """The apps do not inherit the BACnet settings of the user."""
+
+    def test_inherited_bacnet_settings_are_removed(self):
+        inherited = {
+            "BACNET_FILE_ALLOWED_DIRS": "/",
+            "BACNET_BBMD_ADDRESS": "192.0.2.1",
+            "BACNET_BDT_ADDR_1": "192.0.2.2",
+            "BACNET_IP_PORT": "47808",
+        }
+        with mock.patch.dict(os.environ, inherited):
+            env = itest.app_environment(45000, BACNET_APDU_TIMEOUT="200")
+        for name in ("BACNET_FILE_ALLOWED_DIRS", "BACNET_BBMD_ADDRESS", "BACNET_BDT_ADDR_1"):
+            self.assertNotIn(name, env)
+        self.assertEqual(env["BACNET_IP_PORT"], "45000")
+        self.assertEqual(env["BACNET_IFACE"], itest.loopback_interface())
+        self.assertEqual(env["BACNET_APDU_TIMEOUT"], "200")
+        self.assertEqual(env.get("PATH"), os.environ.get("PATH"))
 
 
 class ServiceTests(ServerTestCase):

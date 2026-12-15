@@ -67,6 +67,21 @@ def missing_apps(bin_dir, names):
     ]
 
 
+def app_environment(port, **extra):
+    """Return the environment of an app, with a loopback datalink on the port.
+
+    The apps read their settings from BACNET_* variables. The ones that the
+    user has set are left out, so that an inherited BACNET_FILE_ALLOWED_DIRS
+    cannot let a test server write outside its temporary directory, and an
+    inherited BBMD or BDT setting cannot connect the apps to a real network.
+    """
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BACNET_")}
+    env["BACNET_IFACE"] = loopback_interface()
+    env["BACNET_IP_PORT"] = str(port)
+    env.update(extra)
+    return env
+
+
 def run_app(bin_dir, app, *args, timeout=10):
     """Run an app that needs no server, for example to print its version.
 
@@ -76,9 +91,7 @@ def run_app(bin_dir, app, *args, timeout=10):
     did not exit in time.
     """
     args = [str(a) for a in args]
-    env = dict(os.environ)
-    env["BACNET_IFACE"] = loopback_interface()
-    env["BACNET_IP_PORT"] = str(free_udp_ports(1)[0])
+    env = app_environment(free_udp_ports(1)[0])
     program = str(pathlib.Path(bin_dir).resolve() / app)
     with tempfile.TemporaryDirectory(prefix="bacnet-itest-") as workdir:
         try:
@@ -214,11 +227,7 @@ class Server:
         self._log = None
 
     def _env(self, port, **extra):
-        env = dict(os.environ)
-        env["BACNET_IFACE"] = loopback_interface()
-        env["BACNET_IP_PORT"] = str(port)
-        env.update(extra)
-        return env
+        return app_environment(port, **extra)
 
     def start(self):
         """Start the server and wait until a client can find it."""
