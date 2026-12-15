@@ -336,30 +336,71 @@ const char *bacfile_description(uint32_t object_instance)
 }
 
 /**
- * @brief Check that a UTF-8 string has no control characters.
+ * @brief Check that UTF-8 text is valid for the Description.
  * @note The Description is a string of printable characters
- *  (ANSI/ASHRAE 135-2024 12.13.4). Any valid UTF-8 character is printable
- *  except a control character: C0 (U+0000 to U+001F), DEL (U+007F),
- *  or C1 (U+0080 to U+009F). characterstring_printable() is not used,
- *  because it accepts only ASCII.
+ *  (ANSI/ASHRAE 135-2024 12.13.4). Each character is one Unicode scalar
+ *  value. A surrogate (U+D800 to U+DFFF), a value above U+10FFFF, and a
+ *  5-byte or 6-byte sequence are not scalar values. A control character
+ *  is not printable: C0 (U+0000 to U+001F), DEL (U+007F), or C1
+ *  (U+0080 to U+009F). characterstring_printable() is not used, because
+ *  it accepts only ASCII.
  * @param value [in] UTF-8 string bytes.
  * @param length [in] Number of bytes in the string.
- * @return true if the string has no control characters.
+ * @return true when every character is a printable scalar value.
  */
-static bool bacfile_description_printable(const char *value, size_t length)
+static bool bacfile_description_text_valid(const char *value, size_t length)
 {
     const unsigned char *bytes = (const unsigned char *)value;
-    size_t i;
+    size_t i = 0;
 
-    for (i = 0; i < length; i++) {
-        if ((bytes[i] < 0x20) || (bytes[i] == 0x7F)) {
+    if (!utf8_isvalid(value, length)) {
+        return false;
+    }
+    while (i < length) {
+        unsigned char lead = bytes[i];
+        uint32_t code_point = 0;
+        size_t width = 1;
+
+        if (lead < 0x80U) {
+            width = 1;
+        } else if ((lead & 0xE0U) == 0xC0U) {
+            width = 2;
+        } else if ((lead & 0xF0U) == 0xE0U) {
+            width = 3;
+        } else if ((lead & 0xF8U) == 0xF0U) {
+            width = 4;
+        } else {
+            /* a 5-byte or 6-byte sequence is not a Unicode scalar value */
             return false;
         }
-        /* a C1 control character is 0xC2 followed by 0x80 to 0x9F */
-        if ((bytes[i] == 0xC2) && ((i + 1) < length) &&
-            (bytes[i + 1] >= 0x80) && (bytes[i + 1] <= 0x9F)) {
+        if ((i + width) > length) {
             return false;
         }
+        if (width == 1) {
+            code_point = lead;
+        } else if (width == 2) {
+            code_point = ((uint32_t)(lead & 0x1FU) << 6) |
+                (uint32_t)(bytes[i + 1] & 0x3FU);
+        } else if (width == 3) {
+            code_point = ((uint32_t)(lead & 0x0FU) << 12) |
+                ((uint32_t)(bytes[i + 1] & 0x3FU) << 6) |
+                (uint32_t)(bytes[i + 2] & 0x3FU);
+        } else {
+            code_point = ((uint32_t)(lead & 0x07U) << 18) |
+                ((uint32_t)(bytes[i + 1] & 0x3FU) << 12) |
+                ((uint32_t)(bytes[i + 2] & 0x3FU) << 6) |
+                (uint32_t)(bytes[i + 3] & 0x3FU);
+        }
+        if ((code_point > 0x10FFFFU) ||
+            ((code_point >= 0xD800U) && (code_point <= 0xDFFFU))) {
+            return false;
+        }
+        /* C0, DEL, and C1 are not printable */
+        if ((code_point < 0x20U) || (code_point == 0x7FU) ||
+            ((code_point >= 0x80U) && (code_point <= 0x9FU))) {
+            return false;
+        }
+        i += width;
     }
 
     return true;
@@ -382,8 +423,7 @@ static bool bacfile_description_valid(const char *value)
         return false;
     }
 
-    return utf8_isvalid(value, length) &&
-        bacfile_description_printable(value, length);
+    return bacfile_description_text_valid(value, length);
 }
 
 /**
@@ -1000,7 +1040,7 @@ static bool bacfile_object_name_write(
  * @note The Description is free text and never changes the pathname.
  *  It is always writable, including when Read_Only is TRUE, because
  *  Read_Only only covers the file data (ANSI/ASHRAE 135-2024 12.13.9).
- *  It must be valid UTF-8 without control characters.
+ *  It must be printable UTF-8. Each character is a Unicode scalar value.
  * @param wp_data [in,out] Write property request/response context.
  * @param cstring [in] New description value.
  * @return true if description was set.
@@ -1013,8 +1053,8 @@ static bool bacfile_description_write(
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring) &&
-            bacfile_description_printable(
+        if (cstring && (cstring->encoding == CHARACTER_UTF8) &&
+            bacfile_description_text_valid(
                 characterstring_value_const(cstring),
                 characterstring_length(cstring))) {
             status = bacnet_character_cstring_from_characterstring_strdup(
@@ -1318,8 +1358,13 @@ int bacfile_read_property(BACNET_READ_PROPERTY_DATA *rpdata)
         case PROP_DESCRIPTION:
             characterstring_init_ansi(
                 &char_string, bacfile_description(rpdata->object_instance));
-            apdu_len =
-                encode_application_character_string(&apdu[0], &char_string);
+            apdu_len = bacnet_character_string_application_encode(
+                apdu, (uint32_t)rpdata->application_data_len, &char_string);
+            if (apdu_len == 0) {
+                rpdata->error_code =
+                    ERROR_CODE_ABORT_SEGMENTATION_NOT_SUPPORTED;
+                apdu_len = BACNET_STATUS_ABORT;
+            }
             break;
         case PROP_FILE_TYPE:
             characterstring_init_ansi(

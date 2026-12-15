@@ -4171,8 +4171,9 @@ void Device_Delete_Objects(void)
  *  a file as BACnet CreateObject services with List of Initial Values
  *  for every writable property
  * @note The backup state is BACKUP_FAILURE when the record of an object does
- *  not fit in the APDU, so a backup never silently leaves an object out
- *  (ANSI/ASHRAE 135-2024 Clause 19, Preparation for Backup)
+ *  not fit in the APDU, or when the backup file does not store every byte
+ *  of that record. A backup does not report success with an incomplete
+ *  image (ANSI/ASHRAE 135-2024 Clause 19, Preparation for Backup).
  */
 void Device_Start_Backup(void)
 {
@@ -4187,6 +4188,7 @@ void Device_Start_Backup(void)
     BACNET_CREATE_OBJECT_DATA create_data = { 0 };
     bool status = false;
     int32_t len = 0, offset = 0;
+    uint32_t bytes_written = 0;
 
     object_count = Device_Object_List_Count();
     for (i = 0; i < object_count; i++) {
@@ -4207,9 +4209,13 @@ void Device_Start_Backup(void)
                 property_list.Proprietary.pList, writable_properties,
                 Device_Read_Property);
             if (len > 0) {
-                (void)bacfile_write_offset(
+                bytes_written = bacfile_write_offset(
                     Configuration_Files[0], offset, &object_apdu[0],
                     (uint32_t)len);
+                if (bytes_written != (uint32_t)len) {
+                    Backup_State = BACKUP_STATE_BACKUP_FAILURE;
+                    return;
+                }
                 offset += len;
             } else {
                 Backup_State = BACKUP_STATE_BACKUP_FAILURE;

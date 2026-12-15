@@ -643,6 +643,107 @@ static void test_BACnet_File_Description_Printable(void)
     bacfile_cleanup();
 }
 
+/**
+ * @brief Test that the Description rejects a UTF-8 sequence that is not a
+ *  Unicode scalar value
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacfile_tests, test_BACnet_File_Description_Scalar)
+#else
+static void test_BACnet_File_Description_Scalar(void)
+#endif
+{
+    /* surrogates, a value above U+10FFFF, and a 5-byte sequence */
+    const char *const invalid[] = { "\xED\xA0\x80", "\xED\xBF\xBF",
+                                    "\xF4\x90\x80\x80", "\xF5\x80\x80\x80",
+                                    "\xF8\x88\x80\x80\x80" };
+    /* U+D7FF, U+E000, and U+10FFFF are scalar values */
+    const char *const scalar[] = { "\xED\x9F\xBF", "\xEE\x80\x80",
+                                   "\xF4\x8F\xBF\xBF" };
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    uint32_t object_instance = 1;
+    size_t i;
+
+    bacfile_init();
+    object_instance = bacfile_create(object_instance);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    zassert_true(bacfile_description_set(object_instance, "kept"), NULL);
+    for (i = 0; i < ARRAY_SIZE(invalid); i++) {
+        zassert_false(
+            test_description_write(object_instance, invalid[i], &wp_data),
+            "invalid[%u]", (unsigned)i);
+        zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
+        zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+        zassert_true(
+            test_description_read_same(object_instance, "kept"), "invalid[%u]",
+            (unsigned)i);
+        zassert_false(
+            bacfile_description_set(object_instance, invalid[i]),
+            "set invalid[%u]", (unsigned)i);
+        zassert_false(
+            bacfile_description_duplicate(object_instance, invalid[i]),
+            "duplicate invalid[%u]", (unsigned)i);
+        zassert_true(
+            test_description_read_same(object_instance, "kept"),
+            "unchanged invalid[%u]", (unsigned)i);
+    }
+    for (i = 0; i < ARRAY_SIZE(scalar); i++) {
+        zassert_true(
+            test_description_write(object_instance, scalar[i], &wp_data),
+            "scalar[%u]", (unsigned)i);
+        zassert_true(
+            test_description_read_same(object_instance, scalar[i]),
+            "scalar[%u]", (unsigned)i);
+        zassert_true(
+            bacfile_description_set(object_instance, scalar[i]),
+            "set scalar[%u]", (unsigned)i);
+        zassert_true(
+            bacfile_description_duplicate(object_instance, scalar[i]),
+            "duplicate scalar[%u]", (unsigned)i);
+    }
+
+    bacfile_cleanup();
+}
+
+/**
+ * @brief Test that a Description read does not write past the caller buffer
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacfile_tests, test_BACnet_File_Description_Read_Bounds)
+#else
+static void test_BACnet_File_Description_Read_Bounds(void)
+#endif
+{
+    uint8_t apdu[16] = { 0 };
+    BACNET_READ_PROPERTY_DATA rp_data = { 0 };
+    uint32_t object_instance = 1;
+    int len = 0;
+    size_t i;
+
+    bacfile_init();
+    object_instance = bacfile_create(object_instance);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    zassert_true(bacfile_description_set(object_instance, "bounds"), NULL);
+    memset(apdu, 0xA5, sizeof(apdu));
+    rp_data.object_type = OBJECT_FILE;
+    rp_data.object_instance = object_instance;
+    rp_data.object_property = PROP_DESCRIPTION;
+    rp_data.array_index = BACNET_ARRAY_ALL;
+    rp_data.application_data = apdu;
+    /* one byte cannot hold a CharacterString */
+    rp_data.application_data_len = 1;
+    len = bacfile_read_property(&rp_data);
+    zassert_equal(len, BACNET_STATUS_ABORT, NULL);
+    zassert_equal(
+        rp_data.error_code, ERROR_CODE_ABORT_SEGMENTATION_NOT_SUPPORTED, NULL);
+    for (i = 0; i < sizeof(apdu); i++) {
+        zassert_equal(apdu[i], 0xA5, "byte %u", (unsigned)i);
+    }
+    zassert_true(test_description_read_same(object_instance, "bounds"), NULL);
+
+    bacfile_cleanup();
+}
+
 /* simulated record file with more records than the response buffer holds */
 static size_t Record_File_Total_Records;
 
@@ -994,6 +1095,8 @@ void test_main(void)
         ztest_unit_test(test_BACnet_File_Description_Pathname_Split),
         ztest_unit_test(test_BACnet_File_Description_Read_Only),
         ztest_unit_test(test_BACnet_File_Description_Printable),
+        ztest_unit_test(test_BACnet_File_Description_Scalar),
+        ztest_unit_test(test_BACnet_File_Description_Read_Bounds),
         ztest_unit_test(test_BACnet_File_Read_Record_Data_late_start),
         ztest_unit_test(test_BACnet_File_Read_Record_Data_end_of_file),
         ztest_unit_test(test_BACnet_File_Write_Record_Data_failure),
