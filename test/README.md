@@ -68,15 +68,19 @@ results of running the test.
 ## Integration tests with the demo apps
 
 The `integration/` folder has Python tests that run the demo client apps
-against the demo server apps on the loopback interface. They need the built
-apps, so they are off by default. Turn them on with
-`-DBACNET_TEST_INTEGRATION=ON` and run them with `ctest -L integration`.
+against the demo server apps on the loopback interface. The Makefile
+'integration' recipe builds the apps and runs the tests with
+`make integration`. With CTest, the tests are off by default, because the
+apps must be built first. Turn them on with `-DBACNET_TEST_INTEGRATION=ON`
+and run them with `ctest -L integration`.
 See [integration/README.md](integration/README.md).
 
 ## Conformance test with BACpicker
 
 The `compliance/` folder has a Python test that runs BACpicker, a tool for
-the tests of ANSI/ASHRAE 135.1, against the `bacserv` demo server. It needs
-BACpicker and the built apps, so it is off by default. Turn it on with
+the tests of ANSI/ASHRAE 135.1, against the `bacserv` demo server. The
+Makefile 'compliance' recipe builds the apps, installs BACpicker, and runs
+the test with `make compliance`. With CTest, the test is off by default,
+because it needs BACpicker and the built apps. Turn it on with
 `-DBACNET_TEST_COMPLIANCE=ON` and run it with `ctest -L compliance`.
 See [compliance/README.md](compliance/README.md).

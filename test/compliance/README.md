@@ -41,8 +41,25 @@ gives the same results every time.
 
 ## Run
 
-Build the apps first (`make`, or the root CMake project). Install BACpicker
-in a virtual environment once. This needs network access:
+With Make, the `compliance` recipe of the root Makefile builds the apps
+(`make apps`, which puts them in `bin/`), installs BACpicker in the virtual
+environment `.venv-bacpicker` if it is not there yet, and runs the test.
+Installing BACpicker needs network access:
+
+```sh
+make compliance
+make COMPLIANCE_OPTIONS="--no-writes" compliance
+```
+
+`COMPLIANCE_OPTIONS` gives more arguments to `run_bacpicker.py`, and
+`BACPICKER_VENV` selects another virtual environment. The reports are in
+`bacpicker-reports`. Delete the virtual environment to install BACpicker
+again, for example after you change its version in
+[requirements.txt](requirements.txt).
+
+To run the script yourself, build the apps first (`make`, or the root CMake
+project). Install BACpicker in a virtual environment once. This needs network
+access:
 
 ```sh
 python3 test/compliance/run_bacpicker.py --bin-dir bin --venv .venv-bacpicker --install
