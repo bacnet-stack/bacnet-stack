@@ -475,8 +475,8 @@ static void test_BACnet_File_Description_Pathname_Split(void)
 }
 
 /**
- * @brief Test that Read_Only makes the descriptive properties read-only,
- *  and that the list of writable properties matches
+ * @brief Test that the Description is always writable, including when
+ *  Read_Only is TRUE, and that Read_Only only limits the File_Type
  */
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST(bacfile_tests, test_BACnet_File_Description_Read_Only)
@@ -485,6 +485,7 @@ static void test_BACnet_File_Description_Read_Only(void)
 #endif
 {
     BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    BACNET_CHARACTER_STRING char_string = { 0 };
     const int32_t *writable_properties = NULL;
     uint32_t object_instance = 1;
 
@@ -494,7 +495,7 @@ static void test_BACnet_File_Description_Read_Only(void)
     zassert_true(
         bacfile_description_set(object_instance, "Read-only file"), NULL);
 
-    /* the descriptive properties are writable while the file is writable */
+    /* the Description and the File_Type are writable while the file is */
     BACfile_Writable_Property_List(object_instance, &writable_properties);
     zassert_not_null(writable_properties, NULL);
     zassert_true(
@@ -505,24 +506,33 @@ static void test_BACnet_File_Description_Read_Only(void)
         property_list_member(writable_properties, PROP_OBJECT_NAME), NULL);
     zassert_true(property_list_member(writable_properties, PROP_ARCHIVE), NULL);
 
-    /* a read-only file keeps its descriptive properties */
+    /* Read_Only is about the file data: the Description stays writable */
     zassert_true(bacfile_read_only_set(object_instance, true), NULL);
     BACfile_Writable_Property_List(object_instance, &writable_properties);
     zassert_not_null(writable_properties, NULL);
-    zassert_false(
+    zassert_true(
         property_list_member(writable_properties, PROP_DESCRIPTION), NULL);
-    zassert_false(
-        property_list_member(writable_properties, PROP_FILE_TYPE), NULL);
     zassert_true(
         property_list_member(writable_properties, PROP_OBJECT_NAME), NULL);
     zassert_true(property_list_member(writable_properties, PROP_ARCHIVE), NULL);
-    zassert_false(
+    zassert_true(
         test_description_write(object_instance, "changed", &wp_data), NULL);
+    zassert_true(test_description_read_same(object_instance, "changed"), NULL);
+
+    /* a read-only file still keeps its File_Type */
+    zassert_false(
+        property_list_member(writable_properties, PROP_FILE_TYPE), NULL);
+    zassert_true(characterstring_init_ansi(&char_string, "text/plain"), NULL);
+    wp_data.object_property = PROP_FILE_TYPE;
+    wp_data.application_data_len = encode_application_character_string(
+        wp_data.application_data, &char_string);
+    zassert_false(bacfile_write_property(&wp_data), NULL);
     zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
     zassert_equal(wp_data.error_code, ERROR_CODE_WRITE_ACCESS_DENIED, NULL);
-    zassert_true(
-        test_description_read_same(object_instance, "Read-only file"), NULL);
-    /* the application can still set the Description using the API */
+    zassert_not_equal(
+        strcmp(bacfile_file_type(object_instance), "text/plain"), 0, NULL);
+
+    /* the application can also set the Description using the API */
     zassert_true(bacfile_description_set(object_instance, "Updated"), NULL);
     zassert_true(test_description_read_same(object_instance, "Updated"), NULL);
 

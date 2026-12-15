@@ -85,9 +85,9 @@ static const int32_t Properties_Proprietary[] = { -1 };
    that is always writable.  */
 static const int32_t Writable_Properties[] = {
     /* writable when read-only = false */
-    PROP_DESCRIPTION, PROP_FILE_TYPE,
+    PROP_FILE_TYPE,
     /* unordered list of always writable properties */
-    PROP_ARCHIVE, PROP_FILE_SIZE, PROP_OBJECT_NAME, -1
+    PROP_DESCRIPTION, PROP_ARCHIVE, PROP_FILE_SIZE, PROP_OBJECT_NAME, -1
 };
 
 /**
@@ -132,7 +132,7 @@ void BACfile_Writable_Property_List(
         *properties = Writable_Properties;
         pObject = Keylist_Data(Object_List, object_instance);
         if (pObject && pObject->Read_Only) {
-            *properties = &Writable_Properties[2];
+            *properties = &Writable_Properties[1];
         }
     }
 }
@@ -945,6 +945,8 @@ static bool bacfile_object_name_write(
 /**
  * @brief Set the Description property value using write-property context.
  * @note The Description is free text and never changes the pathname.
+ *  It is always writable, including when Read_Only is TRUE, because
+ *  Read_Only only covers the file data (ANSI/ASHRAE 135-2024 12.13.9).
  * @param wp_data [in,out] Write property request/response context.
  * @param cstring [in] New description value.
  * @return true if description was set.
@@ -957,10 +959,7 @@ static bool bacfile_description_write(
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
-        if (pObject->Read_Only) {
-            wp_data->error_class = ERROR_CLASS_PROPERTY;
-            wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
-        } else if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_valid(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Description, cstring);
             if (!status) {
