@@ -76,16 +76,7 @@ ALL_APPS = """
 # the GUI app and the fuzzing apps, which need GTK or a fuzzing compiler
 NOT_TESTED = ("bacdiscover-gtk", "fuzz-afl", "fuzz-libfuzzer")
 # the apps that do not print their usage and exit with 0 for --help
-NO_HELP = (
-    "bacgateway",
-    "bacgateway2",
-    "bacmini",
-    "bacpiface",
-    "modbusgw",
-    "router",
-    "router-ipv6",
-    "router-mstp",
-)
+NO_HELP = ("bacpiface",)
 # For the client apps that wait for replies that the demo server does not send,
 # and that wait for more replies after the first. The default wait is 3 seconds.
 SHORT_WAIT = {"BACNET_APDU_TIMEOUT": "200"}
@@ -495,7 +486,9 @@ class ServiceTests(ServerTestCase):
         result = self.run_app("bacge", INSTANCE)
         self.skip_if_unrecognized(result, "GetEventInformation")
         self.assert_ok(result, "GetEventInformation")
-        self.assertRegex(result.text, r"(?i)ack", result)
+        # the server has no active events, which is an empty list
+        self.assertNotIn("length -1", result.text, result)
+        self.assertRegex(result.stdout, r"(?m)^0\s+Total", result)
 
     @needs("bacdcc")
     def test_device_communication_control(self):
@@ -583,15 +576,18 @@ class ServiceTests(ServerTestCase):
 
     @needs("bacapdu")
     def test_raw_apdu(self):
-        # a ReadProperty request for the object-name of the Device. bacapdu
-        # sends to a broadcast address, which the server ignores for a confirmed
-        # request, unless it gets the address of the server on the local network.
+        # a ReadProperty request for the object-name of the Device, sent to
+        # the server that the Who-Is found, and to the address of the server
         apdu = "0005010c0c02000fa0194d"
-        address = ("--mac", "127.0.0.1:%d" % self.server.port, "--dnet", 0)
-        since = len(self.server.log())
-        result = self.run_app("bacapdu", INSTANCE, *address, apdu, env=SHORT_WAIT)
-        self.assert_ok(result)
-        self.assert_logged("RP: Sending Ack!", since)
+        mac = ("--mac", "127.0.0.1:%d" % self.server.port)
+        for address in ((), mac):
+            with self.subTest(address=address):
+                since = len(self.server.log())
+                result = self.run_app(
+                    "bacapdu", INSTANCE, *address, apdu, env=SHORT_WAIT
+                )
+                self.assert_ok(result)
+                self.assert_logged("RP: Sending Ack!", since)
 
     @needs("bacwg")
     def test_write_group(self):
@@ -600,23 +596,36 @@ class ServiceTests(ServerTestCase):
         result = self.run_app("bacwg", 1, 2, "inhibit", *values)
         self.assert_ok(result, "Send WriteGroup-Request successful!")
 
+    @needs("bacwg")
+    def test_write_group_with_an_incomplete_value(self):
+        # a value without a channel and a priority used to crash bacwg
+        result = self.run_app("bacwg", 1, 16, "inhibit", 1, 0, 4, "1.0")
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("Usage", result.text, result)
+
+    @needs("bacerror")
+    def test_error_is_sent_without_a_failure_message(self):
+        result = self.run_app("bacerror", 1, 1, 1, 1, env=SHORT_WAIT)
+        self.assert_ok(result)
+        self.assertNotIn("Failed to send", result.text, result)
+
     def test_apps_that_send_one_message_and_exit(self):
         """The server has no reply to these, so they must only exit with 0."""
         for app, args in (
             ("baciam", (INSTANCE, 260, 1476, 3)),
             ("bacabort", (1, 1)),
             ("bacwhoami", ()),
-            # without --whois, bacyouare does not exit
+            ("bacyouare", (1234, 260, 456, 789, "0F")),
             ("bacyouare", (1234, 260, 456, 789, "0F", "--whois")),
             ("bacwir", (-1,)),
             ("bacwinn", ()),
             ("bacnni", (86, 1)),
             ("baciamr", (86,)),
         ):
-            with self.subTest(app=app):
+            with self.subTest(app=app, args=args):
                 if itest.missing_apps(BIN_DIR, [app]):
                     self.skipTest("not built in %s: %s" % (BIN_DIR, app))
-                self.assert_ok(self.run_app(app, *args, env=SHORT_WAIT))
+                self.assert_ok(self.run_app(app, *args, env=SHORT_WAIT, timeout=10))
 
 
 class RoutingTests(ServerTestCase):
@@ -642,14 +651,17 @@ class LocalToolTests(unittest.TestCase):
     @needs("mstpcrc")
     def test_mstp_crc(self):
         # Known answers, which agree with the CRC algorithms in Annex G of the
-        # standard. mstpcrc exits with 1 after it calculates, so only its output
-        # is checked. Its lines end with CR LF.
+        # standard. The lines of mstpcrc end with CR LF.
         header = itest.run_app(BIN_DIR, "mstpcrc", "-8", "05", "03", "01", "0D")
+        self.assertEqual(header.returncode, 0, header)
         self.assertEqual(header.stdout.splitlines()[-1], "0xA1 Header CRC", header)
         data = itest.run_app(BIN_DIR, "mstpcrc", "-16", "05", "03", "01", "0D")
+        self.assertEqual(data.returncode, 0, data)
         self.assertEqual(
             data.stdout.splitlines()[-2:], ["0xD0 Data CRC", "0xBF Data CRC"], data
         )
+        nothing = itest.run_app(BIN_DIR, "mstpcrc")
+        self.assertEqual(nothing.returncode, 1, nothing)
 
     @needs("bacts")
     def test_time_synchronization_prints_the_time(self):
@@ -659,10 +671,31 @@ class LocalToolTests(unittest.TestCase):
 
     @needs("mstpcap")
     def test_mstp_capture_lists_the_serial_ports(self):
-        # the other --extcap options start to capture
         result = itest.run_app(BIN_DIR, "mstpcap", "--extcap-interfaces")
         self.assertEqual(result.returncode, 0, result)
         self.assertIn("interface {value=", result.stdout, result)
+
+    @needs("mstpcap")
+    def test_mstp_capture_extcap_options_print_and_exit(self):
+        # Wireshark gives the interface before the option. mstpcap used to take
+        # the option as the baud rate of the interface, and to start to capture.
+        port = "/dev/ttyS0"
+        for option, text in (
+            ("--extcap-dlts", "dlt {number="),
+            ("--extcap-config", "arg {number=0}{call=--baud}"),
+        ):
+            with self.subTest(option=option):
+                result = itest.run_app(
+                    BIN_DIR, "mstpcap", "--extcap-interface", port, option, timeout=3
+                )
+                self.assertEqual(result.returncode, 0, result)
+                self.assertIn(text, result.stdout, result)
+        result = itest.run_app(
+            BIN_DIR, "mstpcap", "--extcap-dlts", "--extcap-interface", port, timeout=3
+        )
+        self.assertIn("dlt {number=", result.stdout, result)
+        result = itest.run_app(BIN_DIR, "mstpcap", "--extcap-dlts", timeout=3)
+        self.assertIn("An interface must be provided", result.stdout, result)
 
 
 def main():
