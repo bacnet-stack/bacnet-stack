@@ -64,3 +64,11 @@ results of running the test.
 * If a file fails pre-commit checking, the file will be re-formated
   correctly by the pre-commit tool. Add the fixed file to the staged
   files and run pre-commit again.
+
+## Integration tests with the demo apps
+
+The `integration/` folder has Python tests that run the demo client apps
+against the demo server apps on the loopback interface. They need the built
+apps, so they are off by default. Turn them on with
+`-DBACNET_TEST_INTEGRATION=ON` and run them with `ctest -L integration`.
+See [integration/README.md](integration/README.md).

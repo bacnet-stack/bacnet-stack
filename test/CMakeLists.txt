@@ -311,6 +311,28 @@ foreach(testdir IN ITEMS ${testdirs})
   set_tests_properties(build_${basename} PROPERTIES FIXTURES_SETUP    fixture_${basename})
 endforeach()
 
+# Optional tests that run the built demo apps on the loopback interface.
+# They are off by default because the apps must be built first.
+# See integration/README.md.
+option(BACNET_TEST_INTEGRATION "run the demo apps integration tests" OFF)
+set(BACNET_APPS_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../bin" CACHE PATH
+  "directory with the built demo apps for the integration tests")
+if(BACNET_TEST_INTEGRATION)
+  find_program(PYTHON3_EXECUTABLE NAMES python3 python)
+  if(PYTHON3_EXECUTABLE)
+    add_test(NAME integration_apps
+      COMMAND ${PYTHON3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_apps.py
+        --bin-dir ${BACNET_APPS_BIN_DIR})
+    set_tests_properties(integration_apps PROPERTIES
+      LABELS integration
+      TIMEOUT 600
+      SKIP_RETURN_CODE 77)
+  else()
+    message(STATUS "BACNET: Python 3 not found: no integration tests")
+  endif()
+endif()
+
 message(STATUS "BACNET: using cmake:....................\"${CMAKE_VERSION}\"")
 message(STATUS "BACNET: CMAKE_C_COMPILER_ID:............\"${CMAKE_C_COMPILER_ID}\"")
 message(STATUS "BACNET: CMAKE_C_COMPILER_VERSION:.......\"${CMAKE_C_COMPILER_VERSION}\"")
