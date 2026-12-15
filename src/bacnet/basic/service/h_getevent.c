@@ -44,6 +44,10 @@ void ge_ack_print_data(
     printf("DeviceID\tType\tInstance\teventState\n");
     printf("--------------- ------- --------------- ---------------\n");
     while (act_data) {
+        if (act_data->objectIdentifier.type >= MAX_BACNET_OBJECT_TYPE) {
+            /* the list is empty */
+            break;
+        }
         if (act_data->eventState < EVENT_STATE_MAX) {
             state_str = state_strs[act_data->eventState];
         } else {
