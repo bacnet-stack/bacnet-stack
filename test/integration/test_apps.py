@@ -663,6 +663,43 @@ class LocalToolTests(unittest.TestCase):
         nothing = itest.run_app(BIN_DIR, "mstpcrc")
         self.assertEqual(nothing.returncode, 1, nothing)
 
+    @needs("mstpcrc")
+    def test_mstp_crc_writes_a_capture_file(self):
+        # -m and -f save the frames to a file for Wireshark
+        for args, files in (
+            (("-m", "05", "03", "01", "0D"), None),
+            (("-f", "capture.txt"), {"capture.txt": "05 03 01 0D\n55 FF 00 01\n"}),
+        ):
+            with self.subTest(args=args):
+                result = itest.run_app(BIN_DIR, "mstpcrc", *args, files=files)
+                self.assertEqual(result.returncode, 0, result)
+                self.assertIn("saving capture to mstp_", result.stdout, result)
+
+    @needs("mstpcrc")
+    def test_mstp_crc_fails_without_a_capture_file(self):
+        # mstpcrc used to exit with 0 after it failed to create the file
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root can write in a directory that is not writable")
+        for args, files in (
+            (("-m", "05", "03", "01", "0D"), None),
+            (("-f", "capture.txt"), {"capture.txt": "05 03 01 0D\n"}),
+        ):
+            with self.subTest(args=args):
+                result = itest.run_app(
+                    BIN_DIR, "mstpcrc", *args, files=files, read_only=True
+                )
+                self.assertEqual(result.returncode, 1, result)
+                self.assertIn("failed to open mstp_", result.stderr, result)
+
+    @needs("mstpcrc")
+    def test_mstp_crc_fails_without_a_text_file(self):
+        # mstpcrc used to crash for a text file that it could not open
+        for args in (("-f", "missing.txt"), ("-f",)):
+            with self.subTest(args=args):
+                result = itest.run_app(BIN_DIR, "mstpcrc", *args)
+                self.assertEqual(result.returncode, 1, result)
+                self.assertIn("-f filename", result.stderr, result)
+
     @needs("bacts")
     def test_time_synchronization_prints_the_time(self):
         result = itest.run_app(BIN_DIR, "bacts", "--now")

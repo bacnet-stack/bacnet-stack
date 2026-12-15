@@ -82,18 +82,23 @@ def app_environment(port, **extra):
     return env
 
 
-def run_app(bin_dir, app, *args, timeout=10):
+def run_app(bin_dir, app, *args, timeout=10, files=None, read_only=False):
     """Run an app that needs no server, for example to print its version.
 
     The app runs in an empty directory, so the files that it writes do not
     stay, and its datalink uses a free loopback UDP port, so it sends nothing
-    on a real network. Return a Result, which has timed_out set when the app
-    did not exit in time.
+    on a real network. The directory has the files in files, a dict of names
+    and text, and it is not writable when read_only is set. Return a Result,
+    which has timed_out set when the app did not exit in time.
     """
     args = [str(a) for a in args]
     env = app_environment(free_udp_ports(1)[0])
     program = str(pathlib.Path(bin_dir).resolve() / app)
     with tempfile.TemporaryDirectory(prefix="bacnet-itest-") as workdir:
+        for name, text in (files or {}).items():
+            (pathlib.Path(workdir) / name).write_text(text)
+        if read_only:
+            os.chmod(workdir, 0o500)
         try:
             done = subprocess.run(
                 [program] + args,
@@ -112,6 +117,9 @@ def run_app(bin_dir, app, *args, timeout=10):
                 _as_text(error.stderr),
                 timed_out=True,
             )
+        finally:
+            if read_only:
+                os.chmod(workdir, 0o700)
     return Result(
         [app] + args, done.returncode, _as_text(done.stdout), _as_text(done.stderr)
     )
