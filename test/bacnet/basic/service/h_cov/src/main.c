@@ -34,6 +34,7 @@ void bip_send_pdu_callback_set(int (*send_pdu)(
     BACNET_NPDU_DATA *npdu_data,
     uint8_t *pdu,
     uint16_t pdu_len));
+void Set_Num_Managed_Devices(uint16_t count);
 
 static float Present_Value;
 static float COV_Increment;
@@ -298,6 +299,46 @@ static void test_h_cov_timer(void)
 {
     handler_cov_timer_seconds(1);
     zassert_true(true, NULL);
+}
+
+/**
+ * @brief Test COV task and timer processing without managed routed devices
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(h_cov_tests, test_h_cov_non_gateway_routing)
+#else
+static void test_h_cov_non_gateway_routing(void)
+#endif
+{
+    uint8_t service_request[128] = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    BACNET_CONFIRMED_SERVICE_DATA service_data = { 0 };
+    BACNET_SUBSCRIBE_COV_DATA cov_data = { 0 };
+    uint8_t apdu[480] = { 0 };
+    unsigned i;
+    int len;
+
+    cov_test_setup();
+    Set_Num_Managed_Devices(0);
+    cov_data.subscriberProcessIdentifier = 1;
+    cov_data.monitoredObjectIdentifier.type = OBJECT_ANALOG_INPUT;
+    cov_data.lifetime = 10;
+    len = cov_subscribe_service_request_encode(
+        service_request, sizeof(service_request), &cov_data);
+    zassert_true(len > 0, NULL);
+    handler_cov_subscribe(service_request, len, &src, &service_data);
+    zassert_equal(Notifications[1], 0, NULL);
+
+    for (i = 0; i < 5; i++) {
+        handler_cov_task();
+    }
+    zassert_equal(Notifications[1], 1, NULL);
+
+    handler_cov_timer_seconds(10);
+    zassert_equal(
+        handler_cov_encode_subscriptions(apdu, sizeof(apdu)), 0, NULL);
+    Set_Num_Managed_Devices(1);
+    cov_test_teardown();
 }
 
 /**
@@ -929,6 +970,7 @@ void test_main(void)
     ztest_test_suite(
         h_cov_tests, ztest_unit_test(test_h_cov_init_encode),
         ztest_unit_test(test_h_cov_timer), ztest_unit_test(test_h_cov_fsm),
+        ztest_unit_test(test_h_cov_non_gateway_routing),
         ztest_unit_test(test_h_cov_subscribe_error_cases),
         ztest_unit_test(test_h_cov_subscribe_out_of_space),
         ztest_unit_test(test_h_cov_timer_expiration),

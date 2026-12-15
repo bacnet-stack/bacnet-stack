@@ -21,6 +21,7 @@ string(REGEX REPLACE
 set(ZTST_DIR "${TST_DIR}/ztest/src")
 
 add_compile_definitions(
+    BAC_ROUTING=1
     BACNET_BIG_ENDIAN=0
     CONFIG_ZTEST=1
     BACAPP_ALL=1
