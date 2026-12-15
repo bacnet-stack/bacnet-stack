@@ -138,7 +138,8 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
 
     /* the Description is empty until it is set */
     zassert_true(test_description_read_same(object_instance, ""), NULL);
-    zassert_equal(strcmp(bacfile_description(object_instance), ""), 0, NULL);
+    zassert_equal(
+        bacnet_strcmp(bacfile_description(object_instance), ""), 0, NULL);
 
     rp_data.object_type = OBJECT_FILE;
     rp_data.object_instance = object_instance;
@@ -186,8 +187,8 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
     zassert_true(
         test_description_read_same(object_instance, test_description), NULL);
     zassert_equal(
-        strcmp(bacfile_description(object_instance), test_description), 0,
-        NULL);
+        bacnet_strcmp(bacfile_description(object_instance), test_description),
+        0, NULL);
     /* the pathname is not a property: writing the Description never sets it */
     zassert_is_null(bacfile_pathname(object_instance), NULL);
 
@@ -250,7 +251,8 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
     zassert_true(status, NULL);
     zassert_not_null(bacfile_file_type(object_instance), NULL);
     zassert_true(
-        strcmp(bacfile_file_type(object_instance), test_file_type) == 0, NULL);
+        bacnet_strcmp(bacfile_file_type(object_instance), test_file_type) == 0,
+        NULL);
 
     rp_data.object_property = PROP_FILE_TYPE;
     rp_data.application_data = apdu;
@@ -279,7 +281,7 @@ static unsigned Backend_Calls;
 static size_t test_backend_file_size(const char *pathname)
 {
     Backend_Calls++;
-    snprintf(Backend_Pathname, sizeof(Backend_Pathname), "%s", pathname);
+    bacnet_strncpy(Backend_Pathname, pathname, sizeof(Backend_Pathname));
 
     return 4;
 }
@@ -293,7 +295,7 @@ static size_t test_backend_read_stream(
     (void)fileStartPosition;
     (void)buffer;
     Backend_Calls++;
-    snprintf(Backend_Pathname, sizeof(Backend_Pathname), "%s", pathname);
+    bacnet_strncpy(Backend_Pathname, pathname, sizeof(Backend_Pathname));
 
     return buffer_size;
 }
@@ -307,7 +309,7 @@ static size_t test_backend_write_stream(
     (void)fileStartPosition;
     (void)buffer;
     Backend_Calls++;
-    snprintf(Backend_Pathname, sizeof(Backend_Pathname), "%s", pathname);
+    bacnet_strncpy(Backend_Pathname, pathname, sizeof(Backend_Pathname));
 
     return buffer_size;
 }
@@ -381,7 +383,8 @@ static void test_BACnet_File_Description_Pathname_Split(void)
        and therefore no file data to access */
     object_instance = bacfile_create(object_instance);
     zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
-    zassert_equal(strcmp(bacfile_description(object_instance), ""), 0, NULL);
+    zassert_equal(
+        bacnet_strcmp(bacfile_description(object_instance), ""), 0, NULL);
     zassert_is_null(bacfile_pathname(object_instance), NULL);
     Backend_Calls = 0;
     zassert_false(test_stream_read(object_instance), NULL);
@@ -393,11 +396,12 @@ static void test_BACnet_File_Description_Pathname_Split(void)
        the Description */
     zassert_true(bacfile_pathname_set(object_instance, pathname), NULL);
     zassert_equal(bacfile_pathname_instance(pathname), object_instance, NULL);
-    zassert_equal(strcmp(bacfile_description(object_instance), ""), 0, NULL);
+    zassert_equal(
+        bacnet_strcmp(bacfile_description(object_instance), ""), 0, NULL);
     zassert_true(test_description_read_same(object_instance, ""), NULL);
     Backend_Pathname[0] = '\0';
     zassert_true(test_stream_read(object_instance), NULL);
-    zassert_equal(strcmp(Backend_Pathname, pathname), 0, NULL);
+    zassert_equal(bacnet_strcmp(Backend_Pathname, pathname), 0, NULL);
 
     /* WriteProperty to the Description stores text, even if the text looks
        like a path, and never changes which file the object accesses */
@@ -407,19 +411,21 @@ static void test_BACnet_File_Description_Pathname_Split(void)
         zassert_true(
             test_description_read_same(object_instance, texts[i]), NULL);
         zassert_equal(
-            strcmp(bacfile_description(object_instance), texts[i]), 0, NULL);
+            bacnet_strcmp(bacfile_description(object_instance), texts[i]), 0,
+            NULL);
         zassert_equal(
-            strcmp(bacfile_pathname(object_instance), pathname), 0, NULL);
+            bacnet_strcmp(bacfile_pathname(object_instance), pathname), 0,
+            NULL);
         zassert_equal(
             bacfile_pathname_instance(pathname), object_instance, NULL);
         zassert_equal(
             bacfile_pathname_instance(texts[i]), BACNET_MAX_INSTANCE, NULL);
         Backend_Pathname[0] = '\0';
         zassert_true(test_stream_read(object_instance), NULL);
-        zassert_equal(strcmp(Backend_Pathname, pathname), 0, NULL);
+        zassert_equal(bacnet_strcmp(Backend_Pathname, pathname), 0, NULL);
         Backend_Pathname[0] = '\0';
         zassert_true(test_stream_write(object_instance), NULL);
-        zassert_equal(strcmp(Backend_Pathname, pathname), 0, NULL);
+        zassert_equal(bacnet_strcmp(Backend_Pathname, pathname), 0, NULL);
     }
 
     /* a File object without a pathname has no file data, even when its
@@ -440,24 +446,30 @@ static void test_BACnet_File_Description_Pathname_Split(void)
     /* the Description API does not change the pathname */
     zassert_true(bacfile_description_set(object_instance, "Static text"), NULL);
     zassert_equal(
-        strcmp(bacfile_description(object_instance), "Static text"), 0, NULL);
+        bacnet_strcmp(bacfile_description(object_instance), "Static text"), 0,
+        NULL);
     zassert_true(
         test_description_read_same(object_instance, "Static text"), NULL);
     zassert_true(bacfile_description_duplicate(object_instance, copy), NULL);
     copy[0] = 'X';
     zassert_equal(
-        strcmp(bacfile_description(object_instance), "Copied text"), 0, NULL);
-    zassert_equal(strcmp(bacfile_pathname(object_instance), pathname), 0, NULL);
+        bacnet_strcmp(bacfile_description(object_instance), "Copied text"), 0,
+        NULL);
+    zassert_equal(
+        bacnet_strcmp(bacfile_pathname(object_instance), pathname), 0, NULL);
     zassert_true(bacfile_description_set(object_instance, NULL), NULL);
-    zassert_equal(strcmp(bacfile_description(object_instance), ""), 0, NULL);
-    zassert_equal(strcmp(bacfile_pathname(object_instance), pathname), 0, NULL);
+    zassert_equal(
+        bacnet_strcmp(bacfile_description(object_instance), ""), 0, NULL);
+    zassert_equal(
+        bacnet_strcmp(bacfile_pathname(object_instance), pathname), 0, NULL);
 
     /* the pathname API does not change the Description */
     zassert_true(bacfile_description_set(object_instance, "Keep me"), NULL);
     zassert_true(bacfile_pathname_set(object_instance, NULL), NULL);
     zassert_is_null(bacfile_pathname(object_instance), NULL);
     zassert_equal(
-        strcmp(bacfile_description(object_instance), "Keep me"), 0, NULL);
+        bacnet_strcmp(bacfile_description(object_instance), "Keep me"), 0,
+        NULL);
     zassert_false(test_stream_read(object_instance), NULL);
 
     /* unknown File object */
@@ -530,7 +542,8 @@ static void test_BACnet_File_Description_Read_Only(void)
     zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
     zassert_equal(wp_data.error_code, ERROR_CODE_WRITE_ACCESS_DENIED, NULL);
     zassert_not_equal(
-        strcmp(bacfile_file_type(object_instance), "text/plain"), 0, NULL);
+        bacnet_strcmp(bacfile_file_type(object_instance), "text/plain"), 0,
+        NULL);
 
     /* the application can also set the Description using the API */
     zassert_true(bacfile_description_set(object_instance, "Updated"), NULL);
