@@ -4619,7 +4619,12 @@ void Device_local_reporting(void)
 #ifdef BAC_ROUTING
     uint16_t dev_id = 0;
     uint16_t current_dev_id = Routed_Device_Object_Index();
-    for (dev_id = 0; dev_id < Get_Num_Managed_Devices(); dev_id++) {
+    uint16_t device_count = 1;
+
+    if (Device_Router_Mode) {
+        device_count = Get_Num_Managed_Devices();
+    }
+    for (dev_id = 0; dev_id < device_count; dev_id++) {
         Set_Routed_Device_Object_Index(dev_id);
         objects_count = Device_Object_List_Count();
         for (idx = 1; idx <= objects_count; idx++) {
