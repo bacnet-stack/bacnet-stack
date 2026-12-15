@@ -575,6 +575,7 @@ static void test_BACnet_File_Description_Printable(void)
                                       "\xE6\xB8\xA9\xE5\xBA\xA6",
                                       "\xF0\x9F\x8C\xA1",
                                       "nbsp\xC2\xA0" };
+    const char invalid_utf8[] = { '\xC3', '\x28', '\0' };
     BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
     uint32_t object_instance = 1;
     size_t i;
@@ -593,6 +594,18 @@ static void test_BACnet_File_Description_Printable(void)
         zassert_true(
             test_description_read_same(object_instance, "kept"), "control[%u]",
             (unsigned)i);
+        zassert_false(
+            bacfile_description_set(object_instance, control[i]),
+            "set control[%u]", (unsigned)i);
+        zassert_true(
+            test_description_read_same(object_instance, "kept"),
+            "set control[%u]", (unsigned)i);
+        zassert_false(
+            bacfile_description_duplicate(object_instance, control[i]),
+            "duplicate control[%u]", (unsigned)i);
+        zassert_true(
+            test_description_read_same(object_instance, "kept"),
+            "duplicate control[%u]", (unsigned)i);
     }
     for (i = 0; i < ARRAY_SIZE(printable); i++) {
         zassert_true(
@@ -601,7 +614,25 @@ static void test_BACnet_File_Description_Printable(void)
         zassert_true(
             test_description_read_same(object_instance, printable[i]),
             "printable[%u]", (unsigned)i);
+        zassert_true(
+            bacfile_description_set(object_instance, printable[i]),
+            "set printable[%u]", (unsigned)i);
+        zassert_true(
+            test_description_read_same(object_instance, printable[i]),
+            "set printable[%u]", (unsigned)i);
+        zassert_true(
+            bacfile_description_duplicate(object_instance, printable[i]),
+            "duplicate printable[%u]", (unsigned)i);
+        zassert_true(
+            test_description_read_same(object_instance, printable[i]),
+            "duplicate printable[%u]", (unsigned)i);
     }
+    zassert_true(bacfile_description_set(object_instance, "kept"), NULL);
+    zassert_false(bacfile_description_set(object_instance, invalid_utf8), NULL);
+    zassert_true(test_description_read_same(object_instance, "kept"), NULL);
+    zassert_false(
+        bacfile_description_duplicate(object_instance, invalid_utf8), NULL);
+    zassert_true(test_description_read_same(object_instance, "kept"), NULL);
     /* Read_Only does not change what is printable */
     zassert_true(bacfile_read_only_set(object_instance, true), NULL);
     zassert_false(

@@ -336,12 +336,64 @@ const char *bacfile_description(uint32_t object_instance)
 }
 
 /**
+ * @brief Check that a UTF-8 string has no control characters.
+ * @note The Description is a string of printable characters
+ *  (ANSI/ASHRAE 135-2024 12.13.4). Any valid UTF-8 character is printable
+ *  except a control character: C0 (U+0000 to U+001F), DEL (U+007F),
+ *  or C1 (U+0080 to U+009F). characterstring_printable() is not used,
+ *  because it accepts only ASCII.
+ * @param value [in] UTF-8 string bytes.
+ * @param length [in] Number of bytes in the string.
+ * @return true if the string has no control characters.
+ */
+static bool bacfile_description_printable(const char *value, size_t length)
+{
+    const unsigned char *bytes = (const unsigned char *)value;
+    size_t i;
+
+    for (i = 0; i < length; i++) {
+        if ((bytes[i] < 0x20) || (bytes[i] == 0x7F)) {
+            return false;
+        }
+        /* a C1 control character is 0xC2 followed by 0x80 to 0x9F */
+        if ((bytes[i] == 0xC2) && ((i + 1) < length) &&
+            (bytes[i + 1] >= 0x80) && (bytes[i + 1] <= 0x9F)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * @brief Validate an ANSI C string for the Description property.
+ * @param value [in] ANSI C string, or NULL to clear the Description.
+ * @return true if the string fits and is printable UTF-8.
+ */
+static bool bacfile_description_valid(const char *value)
+{
+    size_t length;
+
+    if (!value) {
+        return true;
+    }
+    length = bacnet_strnlen(value, MAX_CHARACTER_STRING_BYTES);
+    if (length >= MAX_CHARACTER_STRING_BYTES) {
+        return false;
+    }
+
+    return utf8_isvalid(value, length) &&
+        bacfile_description_printable(value, length);
+}
+
+/**
  * @brief For a given object instance-number, sets the description
  *  by referencing an ANSI C string.
  * @param object_instance object-instance number of the object
  * @param new_description Holds a pointer to a static constant ANSI C string
  *  for zero copy, or NULL to clear it.
- * @return true if the description was set
+ * @return true if the description was set. The description is unchanged on
+ *  failure (object not found, string too long, or invalid text).
  */
 bool bacfile_description_set(
     uint32_t object_instance, const char *new_description)
@@ -350,7 +402,7 @@ bool bacfile_description_set(
     struct object_data *pObject;
 
     pObject = Keylist_Data(Object_List, object_instance);
-    if (pObject) {
+    if (pObject && bacfile_description_valid(new_description)) {
         status = bacnet_character_cstring_set(
             &pObject->Description, new_description);
     }
@@ -364,7 +416,8 @@ bool bacfile_description_set(
  * @param object_instance object-instance number of the object
  * @param new_description ANSI C string to copy, or NULL to clear it.
  * @return true if description was set. The description is unchanged on
- *  failure (object not found, string too long, or out of memory).
+ *  failure (object not found, string too long, invalid text, or out of
+ *  memory).
  */
 bool bacfile_description_duplicate(
     uint32_t object_instance, const char *new_description)
@@ -373,7 +426,7 @@ bool bacfile_description_duplicate(
     struct object_data *pObject;
 
     pObject = Keylist_Data(Object_List, object_instance);
-    if (pObject) {
+    if (pObject && bacfile_description_valid(new_description)) {
         status = bacnet_character_cstring_strndup(
             &pObject->Description, new_description, SIZE_MAX);
     }
@@ -943,38 +996,6 @@ static bool bacfile_object_name_write(
 }
 
 /**
- * @brief Check that a UTF-8 character string has no control characters.
- * @note The Description is a string of printable characters
- *  (ANSI/ASHRAE 135-2024 12.13.4). Any UTF-8 character is printable
- *  except a control character: C0 (U+0000 to U+001F), DEL (U+007F),
- *  or C1 (U+0080 to U+009F). characterstring_printable() is not used,
- *  because it accepts only ASCII.
- * @param cstring [in] Character string that is valid UTF-8.
- * @return true if the string has no control characters.
- */
-static bool
-bacfile_description_printable(const BACNET_CHARACTER_STRING *cstring)
-{
-    const unsigned char *value =
-        (const unsigned char *)characterstring_value_const(cstring);
-    size_t length = characterstring_length(cstring);
-    size_t i;
-
-    for (i = 0; i < length; i++) {
-        if ((value[i] < 0x20) || (value[i] == 0x7F)) {
-            return false;
-        }
-        /* a C1 control character is 0xC2 followed by 0x80 to 0x9F */
-        if ((value[i] == 0xC2) && ((i + 1) < length) &&
-            (value[i + 1] >= 0x80) && (value[i + 1] <= 0x9F)) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-/**
  * @brief Set the Description property value using write-property context.
  * @note The Description is free text and never changes the pathname.
  *  It is always writable, including when Read_Only is TRUE, because
@@ -993,7 +1014,9 @@ static bool bacfile_description_write(
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
         if (characterstring_utf8_valid(cstring) &&
-            bacfile_description_printable(cstring)) {
+            bacfile_description_printable(
+                characterstring_value_const(cstring),
+                characterstring_length(cstring))) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Description, cstring);
             if (!status) {
