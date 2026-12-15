@@ -55,6 +55,8 @@ typedef struct rs485_statistics {
     uint32_t bytes_sent;
     uint32_t bytes_received;
     uint32_t write_errors;
+    /* RTS (transmitter enable) changes the serial driver rejected */
+    uint32_t rts_errors;
     /* turnaround delay actually achieved, microseconds */
     uint32_t turnaround_usec_last;
     uint32_t turnaround_usec_max;

@@ -208,25 +208,51 @@ bool RS485_Set_Baud_Rate(uint32_t baud)
 
 /**
  * @brief Assert or release the RS-485 transmitter enable (RTS line)
+ * @return true if RTS control is off or the driver accepted the change
  */
-static void rs485_rts(int handle, bool on)
+static bool rs485_rts(int handle, bool on)
 {
+    int rv = 0;
+
     if (!RS485_RTS_Control || (handle < 0)) {
-        return;
+        return true;
     }
 #ifdef __QNX__
     {
         int ctl = _CTL_RTS_CHG | (on ? _CTL_RTS : 0);
-        (void)devctl(handle, DCMD_CHR_SERCTL, &ctl, sizeof(ctl), NULL);
+        /* devctl() returns EOK or an errno value */
+        rv = devctl(handle, DCMD_CHR_SERCTL, &ctl, sizeof(ctl), NULL);
+        if (rv != EOK) {
+            errno = rv;
+        }
     }
 #elif defined(TIOCMBIS) && defined(TIOCM_RTS)
     {
         int bits = TIOCM_RTS;
-        (void)ioctl(handle, on ? TIOCMBIS : TIOCMBIC, &bits);
+        rv = ioctl(handle, on ? TIOCMBIS : TIOCMBIC, &bits);
     }
 #else
     (void)on;
+    errno = ENOTSUP;
+    rv = -1;
 #endif
+
+    return rv == 0;
+}
+
+/**
+ * @brief Drive RTS during operation, counting and reporting failures
+ */
+static void rs485_rts_set(bool on)
+{
+    if (!rs485_rts(RS485_Handle, on)) {
+        RS485_STATS_LOCK();
+        RS485_Stats.rts_errors++;
+        RS485_STATS_UNLOCK();
+        debug_fprintf(
+            stderr, "RS485: RTS %s failed: %s\n", on ? "on" : "off",
+            strerror(errno));
+    }
 }
 
 static uint64_t timespec_usec(const struct timespec *ts)
@@ -279,7 +305,7 @@ void RS485_Send_Frame(
     }
     RS485_STATS_UNLOCK();
 
-    rs485_rts(RS485_Handle, true);
+    rs485_rts_set(true);
     while (total < nbytes) {
         written = write(RS485_Handle, buffer + total, nbytes - total);
         if (written < 0) {
@@ -313,7 +339,7 @@ void RS485_Send_Frame(
         }
         sleep_until(&deadline);
     }
-    rs485_rts(RS485_Handle, false);
+    rs485_rts_set(false);
     RS485_STATS_LOCK();
     RS485_Stats.frames_sent++;
     RS485_Stats.bytes_sent += (uint32_t)total;
@@ -334,12 +360,14 @@ static void rs485_print_statistics(void)
     RS485_Statistics(&stats);
     fprintf(
         stderr,
-        "RS485 %s @ %lu bps: frames=%lu tx=%lu rx=%lu write_errors=%lu\n"
+        "RS485 %s @ %lu bps: frames=%lu tx=%lu rx=%lu write_errors=%lu "
+        "rts_errors=%lu\n"
         "RS485 Tturnaround target=%luus last=%luus max=%luus\n",
         RS485_Port_Name, (unsigned long)RS485_Baud,
         (unsigned long)stats.frames_sent, (unsigned long)stats.bytes_sent,
         (unsigned long)stats.bytes_received, (unsigned long)stats.write_errors,
-        (unsigned long)target_usec, (unsigned long)stats.turnaround_usec_last,
+        (unsigned long)stats.rts_errors, (unsigned long)target_usec,
+        (unsigned long)stats.turnaround_usec_last,
         (unsigned long)stats.turnaround_usec_max);
 }
 
@@ -466,7 +494,20 @@ bool RS485_Initialize(void)
         RS485_oldtio_valid = false;
         return false;
     }
-    rs485_rts(RS485_Handle, false);
+    if (!rs485_rts(RS485_Handle, false)) {
+        /* BACNET_RS485_RTS=1 asked for RTS direction control: without
+           it the transceiver is never enabled, so do not carry on */
+        fprintf(
+            stderr, "RS485: RTS direction control unavailable on %s: %s\n",
+            RS485_Port_Name, strerror(errno));
+        if (RS485_oldtio_valid) {
+            (void)tcsetattr(RS485_Handle, TCSANOW, &RS485_oldtio);
+        }
+        close(RS485_Handle);
+        RS485_Handle = -1;
+        RS485_oldtio_valid = false;
+        return false;
+    }
     /* destructor for standalone RS485 users; registered once so that
        re-initializing does not stack a handler that would run (LIFO)
        before a datalink cleanup that still has to stop the MS/TP thread */

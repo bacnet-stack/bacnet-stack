@@ -50,6 +50,11 @@ static struct timespec Clock_Get_Time_Start;
 static bool Thread_Run;
 /* local MS/TP port data - shared with RS-485 */
 static struct mstp_port_struct_t MSTP_Port;
+/* MSTP_Init() expects the caller to supply Max_Master and
+   Max_Info_Frames: dlmstp_init() applies the standard defaults to any
+   the application has not set */
+static bool Max_Master_Set;
+static bool Max_Info_Frames_Set;
 static bool DLMSTP_Resources_Initialized;
 /* buffers needed by mstp port struct */
 static uint8_t TxBuffer[DLMSTP_MPDU_MAX];
@@ -470,6 +475,21 @@ uint16_t dlmstp_receive(
  * @brief Thread for the MS/TP state machines
  * @param pArg not used
  */
+/**
+ * @brief Length of the received frame data that is safe to hand to a
+ *  callback: a header with a bad CRC, or a frame too large for us, can
+ *  carry a DataLength larger than InputBuffer
+ * @return DataLength, limited to InputBufferSize
+ */
+static uint16_t dlmstp_callback_length(void)
+{
+    if (MSTP_Port.DataLength > MSTP_Port.InputBufferSize) {
+        return MSTP_Port.InputBufferSize;
+    }
+
+    return MSTP_Port.DataLength;
+}
+
 static void *dlmstp_thread(void *pArg)
 {
     uint32_t silence_milliseconds = 0;
@@ -511,7 +531,7 @@ static void *dlmstp_thread(void *pArg)
                     Valid_Frame_Rx_Callback(
                         MSTP_Port.SourceAddress, MSTP_Port.DestinationAddress,
                         MSTP_Port.FrameType, MSTP_Port.InputBuffer,
-                        MSTP_Port.DataLength);
+                        dlmstp_callback_length());
                 }
             }
             run_master = true;
@@ -521,7 +541,7 @@ static void *dlmstp_thread(void *pArg)
                 Valid_Frame_Not_For_Us_Rx_Callback(
                     MSTP_Port.SourceAddress, MSTP_Port.DestinationAddress,
                     MSTP_Port.FrameType, MSTP_Port.InputBuffer,
-                    MSTP_Port.DataLength);
+                    dlmstp_callback_length());
             }
             /* the state machines consume this flag: WAIT_FOR_REPLY and
                POLL_FOR_MASTER must see it to take their transitions */
@@ -532,7 +552,7 @@ static void *dlmstp_thread(void *pArg)
                 Invalid_Frame_Rx_Callback(
                     MSTP_Port.SourceAddress, MSTP_Port.DestinationAddress,
                     MSTP_Port.FrameType, MSTP_Port.InputBuffer,
-                    MSTP_Port.DataLength);
+                    dlmstp_callback_length());
             }
             run_master = true;
         } else if (MSTP_Port.SlaveNodeEnabled) {
@@ -563,7 +583,11 @@ static void *dlmstp_thread(void *pArg)
                     break;
             }
         }
-        if (run_master) {
+        /* run the node state machines only between frames, as in
+           src/bacnet/datalink/dlmstp.c: never reply or wait in
+           MSTP_Get_Reply() while a frame is still arriving */
+        if (run_master &&
+            (MSTP_Port.receive_state == MSTP_RECEIVE_STATE_IDLE)) {
             run_master = false;
             if (MSTP_Port.SlaveNodeEnabled) {
                 MSTP_Slave_Node_FSM(&MSTP_Port);
@@ -675,6 +699,7 @@ void dlmstp_set_max_info_frames(uint8_t max_info_frames)
         } else {
             MSTP_Port.Nmax_info_frames = max_info_frames;
         }
+        Max_Info_Frames_Set = true;
         pthread_mutex_unlock(&Config_Mutex);
     }
 
@@ -720,6 +745,7 @@ void dlmstp_set_max_master(uint8_t max_master)
         } else {
             MSTP_Port.Nmax_master = max_master;
         }
+        Max_Master_Set = true;
         pthread_mutex_unlock(&Config_Mutex);
     }
 
@@ -1138,6 +1164,12 @@ bool dlmstp_init(const char *ifname)
     MSTP_Port.ValidFrameTimerReset = dlmstp_valid_frame_milliseconds_reset;
     MSTP_Port.BaudRate = dlmstp_baud_rate;
     MSTP_Port.BaudRateSet = dlmstp_set_baud_rate;
+    if (!Max_Master_Set) {
+        MSTP_Port.Nmax_master = DEFAULT_MAX_MASTER;
+    }
+    if (!Max_Info_Frames_Set) {
+        MSTP_Port.Nmax_info_frames = DEFAULT_MAX_INFO_FRAMES;
+    }
     MSTP_Init(&MSTP_Port);
 #if PRINT_ENABLED
     debug_fprintf(stderr, "MS/TP MAC: %02X\n", MSTP_Port.This_Station);
