@@ -673,7 +673,12 @@ class LocalToolTests(unittest.TestCase):
     def test_mstp_capture_lists_the_serial_ports(self):
         result = itest.run_app(BIN_DIR, "mstpcap", "--extcap-interfaces")
         self.assertEqual(result.returncode, 0, result)
-        self.assertIn("interface {value=", result.stdout, result)
+        # a host without serial ports, such as a container, prints nothing
+        lines = result.stdout.splitlines()
+        if not lines:
+            self.skipTest("the host has no serial ports")
+        for line in lines:
+            self.assertRegex(line, r"^interface \{value=.+\}\{display=.+\}$", result)
 
     @needs("mstpcap")
     def test_mstp_capture_extcap_options_print_and_exit(self):
