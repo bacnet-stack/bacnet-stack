@@ -15,6 +15,7 @@
  * Usage:
  *   sudo ./modbusgw [config.json] [device_instance_override]
  *   ./modbusgw --version
+ *   ./modbusgw --help
  *
  * Default config file: gateway_config.json (in the working directory)
  *
@@ -138,6 +139,32 @@ static void Init_Service_Handlers(void)
 }
 
 /* ────────────────────────────────────────────────────────────────────────
+ * Print the usage and the help
+ * ──────────────────────────────────────────────────────────────────────*/
+static void print_usage(const char *filename)
+{
+    printf("Usage: %s [config.json] [device-instance]\n", filename);
+    printf("       [--version][--help]\n");
+}
+
+static void print_help(const char *filename)
+{
+    printf("Generic Modbus RTU <-> BACnet Gateway\n"
+           "config.json:\n"
+           "The JSON file with the BACnet settings, the Modbus settings,\n"
+           "and the point table. The default is gateway_config.json\n"
+           "in the working directory.\n"
+           "device-instance:\n"
+           "BACnet Device Object Instance number, which is used instead\n"
+           "of the one in the configuration file.\n"
+           "\nExample:\n");
+    printf(
+        "To use the configuration file my_config.json and Device 12345:\n"
+        "%s my_config.json 12345\n",
+        filename);
+}
+
+/* ────────────────────────────────────────────────────────────────────────
  * main
  * ──────────────────────────────────────────────────────────────────────*/
 int main(int argc, char *argv[])
@@ -161,6 +188,7 @@ int main(int argc, char *argv[])
     int i;
 
     /* ── Parse CLI arguments ──
+     *   --help    : print the usage and exit
      *   --version : print the version and exit
      *   argv[1] : optional path to JSON config file
      *   argv[2] : optional Device Instance override (integer)
@@ -170,6 +198,11 @@ int main(int argc, char *argv[])
         char *end = NULL;
         uint32_t v = 0;
 
+        if (strcmp(argv[i], "--help") == 0) {
+            print_usage(filename);
+            print_help(filename);
+            return 0;
+        }
         if (strcmp(argv[i], "--version") == 0) {
             printf("%s %s\n", filename, BACNET_VERSION_TEXT);
             printf("Copyright (C) 2026 by LG Electronics Inc.\n"

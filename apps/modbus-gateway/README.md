@@ -234,6 +234,9 @@ sudo ./modbusgw /etc/modbus-gateway/my_config.json 12345
 
 # Print the version and exit
 ./modbusgw --version
+
+# Print the usage and exit
+./modbusgw --help
 ```
 
 ### Running with BACnet/SC (`BACDL=bsc` build)

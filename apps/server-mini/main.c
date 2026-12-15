@@ -288,6 +288,40 @@ static void Init_Service_Handlers(void)
 }
 
 /**
+ * @brief Print the usage of this program
+ * @param filename [in] The name of this program
+ */
+static void print_usage(const char *filename)
+{
+    printf("Usage: %s [device-instance [device-name]]\n", filename);
+    printf("       [--version][--help]\n");
+}
+
+/**
+ * @brief Print the description and the examples of this program
+ * @param filename [in] The name of this program
+ */
+static void print_help(const char *filename)
+{
+    printf("Simulate a minimal BACnet server device\n"
+           "device-instance:\n"
+           "BACnet Device Object Instance number that you are\n"
+           "trying to simulate. The default is 123456.\n"
+           "device-name:\n"
+           "The Device object-name is the text name for the device.\n"
+           "The default is MiniServer.\n"
+           "\nExample:\n");
+    printf(
+        "To simulate Device 123, use the following command:\n"
+        "%s 123\n",
+        filename);
+    printf(
+        "To simulate Device 123 named Fred, use following command:\n"
+        "%s 123 Fred\n",
+        filename);
+}
+
+/**
  * @brief Main entry point for the BACnet server.
  */
 int main(int argc, char *argv[])
@@ -298,19 +332,27 @@ int main(int argc, char *argv[])
     unsigned timeout = 1000;
     time_t last_update_time = 0;
     time_t current_time;
+    int argi;
 
     const char *device_name = "MiniServer"; /* Default device name */
     uint32_t device_instance = 123456; /* Default device instance ID */
 
     filename = filename_remove_path(argv[0]);
-    if ((argc > 1) && (strcmp(argv[1], "--version") == 0)) {
-        printf("%s %s\n", filename, BACNET_VERSION_TEXT);
-        printf("Copyright (C) 2025 by Steve Karg.\n"
-               "This is free software; see the source for copying "
-               "conditions.\n"
-               "There is NO warranty; not even for MERCHANTABILITY or\n"
-               "FITNESS FOR A PARTICULAR PURPOSE.\n");
-        return 0;
+    for (argi = 1; argi < argc; argi++) {
+        if (strcmp(argv[argi], "--help") == 0) {
+            print_usage(filename);
+            print_help(filename);
+            return 0;
+        }
+        if (strcmp(argv[argi], "--version") == 0) {
+            printf("%s %s\n", filename, BACNET_VERSION_TEXT);
+            printf("Copyright (C) 2025 by Steve Karg.\n"
+                   "This is free software; see the source for copying "
+                   "conditions.\n"
+                   "There is NO warranty; not even for MERCHANTABILITY or\n"
+                   "FITNESS FOR A PARTICULAR PURPOSE.\n");
+            return 0;
+        }
     }
 
     printf("Starting BACnet Server...\n");
