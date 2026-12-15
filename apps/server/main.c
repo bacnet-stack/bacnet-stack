@@ -304,6 +304,9 @@ static void Init_Service_Handlers(void)
     object_data.object_instance = bacfile_index_to_instance(0);
     if (object_data.object_instance < BACNET_MAX_INSTANCE) {
         bacfile_pathname_set(object_data.object_instance, Backup_File_Pathname);
+        /* only the application can set the pathname, so a File object
+           deleted by a client cannot be bound to the file again */
+        bacfile_delete_locked_set(object_data.object_instance, true);
         Device_Configuration_File_Set(0, object_data.object_instance);
         printf(
             "Created %s-%u path=%s for backup and restore (%u files).\n",
