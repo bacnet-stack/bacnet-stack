@@ -42,6 +42,8 @@ BASELINE = HERE / "known-failures.json"
 INSTANCE = itest.DEVICE_INSTANCE
 BACKUP_FILE_CONTENT = b"HELLO-BACKUP-FILE\n"
 FAILED = ("FAIL", "ERROR")
+# the reports that BACpicker writes in the report directory in every run
+REPORT_FILES = ("report.json", "report.junit.xml", "report.epics")
 
 
 def clause_key(clause):
@@ -104,6 +106,11 @@ def generate_epics(connection, report_dir, timeout):
     None when BACpicker did not write it.
     """
     path = report_dir / "iut.tpi"
+    # the EPICS of an earlier run must not pass for the one of this run
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
     with open(str(report_dir / "bacpicker-epics.log"), "wb") as log:
         try:
             code = subprocess.run(
@@ -143,6 +150,19 @@ def run_bacpicker(connection, epics, report_dir, writes, timeout, extra):
             ).returncode
         except subprocess.TimeoutExpired:
             return None
+
+
+def remove_old_reports(report_dir):
+    """Remove the reports that an earlier run left in the report directory.
+
+    BACpicker can exit before it writes a report. The reports of the earlier
+    run must not pass for the results of this run.
+    """
+    for name in REPORT_FILES:
+        try:
+            (report_dir / name).unlink()
+        except FileNotFoundError:
+            pass
 
 
 def load_results(report_dir):
@@ -261,6 +281,7 @@ def main():
 
     report_dir = pathlib.Path(options.report_dir).resolve()
     report_dir.mkdir(parents=True, exist_ok=True)
+    remove_old_reports(report_dir)
     server = itest.Server(
         options.bin_dir,
         name="ComplianceIUT",
@@ -291,6 +312,9 @@ def main():
         return 1
     if code == 2:
         print("FAIL: bacpicker did not find the server (see %s)" % report_dir)
+        return 1
+    if not (report_dir / "report.json").exists():
+        print("FAIL: bacpicker did not write a report (see %s)" % report_dir)
         return 1
     version, results = load_results(report_dir)
     if options.update_baseline:
