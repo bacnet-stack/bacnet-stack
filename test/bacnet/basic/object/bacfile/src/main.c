@@ -216,9 +216,9 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
 
     /* locking only protects the object from removal: the Description and
        File_Type stay writable, and Read_Only is not changed */
-    zassert_false(bacfile_pathname_locked(object_instance), NULL);
-    zassert_true(bacfile_pathname_locked_set(object_instance, true), NULL);
-    zassert_true(bacfile_pathname_locked(object_instance), NULL);
+    zassert_false(bacfile_delete_locked(object_instance), NULL);
+    zassert_true(bacfile_delete_locked_set(object_instance, true), NULL);
+    zassert_true(bacfile_delete_locked(object_instance), NULL);
     BACfile_Writable_Property_List(object_instance, &writable_properties);
     zassert_true(
         property_list_member(writable_properties, PROP_DESCRIPTION), NULL);
@@ -232,8 +232,8 @@ static void test_BACnet_File_Object_name_description_file_type_write(void)
     /* locked File objects reject DeleteObject removal */
     zassert_false(bacfile_delete(object_instance), NULL);
     zassert_true(bacfile_valid_instance(object_instance), NULL);
-    zassert_true(bacfile_pathname_locked(object_instance), NULL);
-    zassert_true(bacfile_pathname_locked_set(object_instance, false), NULL);
+    zassert_true(bacfile_delete_locked(object_instance), NULL);
+    zassert_true(bacfile_delete_locked_set(object_instance, false), NULL);
     status =
         test_description_write(object_instance, test_description, &wp_data);
     zassert_true(status, NULL);

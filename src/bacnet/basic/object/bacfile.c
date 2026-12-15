@@ -46,7 +46,7 @@ struct object_data {
     bool File_Access_Stream : 1;
     bool Read_Only : 1;
     bool Archive : 1;
-    bool Pathname_Locked : 1;
+    bool Delete_Locked : 1;
 };
 /* Key List for storing the object data sorted by instance number  */
 static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
@@ -179,49 +179,6 @@ bool bacfile_pathname_set(uint32_t object_instance, const char *pathname)
     pObject = Keylist_Data(Object_List, object_instance);
     if (pObject) {
         status = bacnet_character_cstring_set(&pObject->Pathname, pathname);
-    }
-
-    return status;
-}
-
-/**
- * @brief Return whether the File object is locked against removal by
- *  DeleteObject, which would also remove the pathname that the application
- *  set with bacfile_pathname_set().
- * @param object_instance - object-instance number of the object
- * @return true if the object is locked, false otherwise
- */
-bool bacfile_pathname_locked(uint32_t object_instance)
-{
-    struct object_data *pObject;
-    bool status = false;
-
-    pObject = Keylist_Data(Object_List, object_instance);
-    if (pObject) {
-        status = pObject->Pathname_Locked;
-    }
-
-    return status;
-}
-
-/**
- * @brief Lock or unlock the File object against removal by DeleteObject
- *  and the Device object restore procedure, so that the pathname that the
- *  application set with bacfile_pathname_set() is kept. The File object
- *  properties and the file data stay writable when Read_Only is false.
- * @param object_instance - object-instance number of the object
- * @param locked - true to reject bacfile_delete()
- * @return true if object was found and updated
- */
-bool bacfile_pathname_locked_set(uint32_t object_instance, bool locked)
-{
-    struct object_data *pObject;
-    bool status = false;
-
-    pObject = Keylist_Data(Object_List, object_instance);
-    if (pObject) {
-        pObject->Pathname_Locked = locked;
-        status = true;
     }
 
     return status;
@@ -1823,7 +1780,51 @@ uint32_t bacfile_create(uint32_t object_instance)
 }
 
 /**
- * @brief Deletes an object unless its pathname is locked
+ * @brief Return whether the File object is locked against deletion
+ * @note A locked object cannot be removed by the DeleteObject service or by
+ *  the Device object restore procedure, because bacfile_delete() fails.
+ * @param object_instance - object-instance number of the object
+ * @return true if the object is locked, false otherwise
+ */
+bool bacfile_delete_locked(uint32_t object_instance)
+{
+    struct object_data *pObject;
+    bool status = false;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        status = pObject->Delete_Locked;
+    }
+
+    return status;
+}
+
+/**
+ * @brief Lock or unlock the File object against deletion
+ * @note Lock a File object that the application bound to a local file
+ *  with bacfile_pathname_set(). Only the application can set the pathname,
+ *  so a deleted File object loses it. A lock does not change the properties
+ *  or the file data of the object.
+ * @param object_instance - object-instance number of the object
+ * @param locked - true to make bacfile_delete() fail
+ * @return true if object was found and updated
+ */
+bool bacfile_delete_locked_set(uint32_t object_instance, bool locked)
+{
+    struct object_data *pObject;
+    bool status = false;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        pObject->Delete_Locked = locked;
+        status = true;
+    }
+
+    return status;
+}
+
+/**
+ * @brief Deletes an object unless it is locked
  * @param object_instance - object-instance number of the object
  * @return true if the object-instance was deleted
  */
@@ -1833,7 +1834,7 @@ bool bacfile_delete(uint32_t object_instance)
     struct object_data *pObject = NULL;
 
     pObject = Keylist_Data(Object_List, object_instance);
-    if (pObject && pObject->Pathname_Locked) {
+    if (pObject && pObject->Delete_Locked) {
         return false;
     }
     pObject = Keylist_Data_Delete(Object_List, object_instance);
