@@ -11,6 +11,16 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <ctype.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
 #include "bacnet/basic/object/bacfile.h"
@@ -76,7 +86,7 @@ size_t bacfile_posix_local_file_size(const char *pathname)
  */
 size_t bacfile_posix_file_size(const char *pathname)
 {
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return 0;
     }
 
@@ -206,7 +216,7 @@ bool bacfile_posix_local_file_size_set(const char *pathname, size_t file_size)
 bool bacfile_posix_file_size_set(const char *pathname, size_t file_size)
 {
     /* Validate the input path before doing any file operations. */
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return false;
     }
 
@@ -271,7 +281,7 @@ size_t bacfile_posix_read_stream_data(
     uint8_t *fileData,
     size_t fileDataLen)
 {
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return 0;
     }
 
@@ -363,7 +373,7 @@ size_t bacfile_posix_write_stream_data(
     const uint8_t *fileData,
     size_t fileDataLen)
 {
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return 0;
     }
 
@@ -431,7 +441,7 @@ size_t bacfile_posix_local_record_count(const char *pathname)
  */
 size_t bacfile_posix_record_count(const char *pathname)
 {
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return 0;
     }
 
@@ -750,7 +760,7 @@ bool bacfile_posix_write_record_data(
     const uint8_t *fileData,
     size_t fileDataLen)
 {
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return false;
     }
 
@@ -848,7 +858,7 @@ bool bacfile_posix_read_record_data(
     uint8_t *fileData,
     size_t fileDataLen)
 {
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return false;
     }
 
@@ -856,11 +866,180 @@ bool bacfile_posix_read_record_data(
         pathname, fileStartRecord, fileIndexRecord, fileData, fileDataLen);
 }
 
+#if !defined(_WIN32)
+/**
+ * @brief Split a POSIX pathname into its parent directory and basename.
+ * @param pathname Input pathname.
+ * @param dir Output buffer for parent directory.
+ * @param dir_size Size of dir buffer in bytes (including NUL).
+ * @param base Receives pointer to basename within pathname.
+ * @return true if split succeeded, false otherwise.
+ */
+static bool posix_split_parent_and_base(
+    const char *pathname, char *dir, size_t dir_size, const char **base)
+{
+    const char *slash;
+    size_t dir_len;
+
+    if (!pathname || (pathname[0] == '\0') || !dir || (dir_size < 2U) ||
+        !base) {
+        return false;
+    }
+    slash = strrchr(pathname, '/');
+    if (!slash) {
+        dir[0] = '.';
+        dir[1] = '\0';
+        *base = pathname;
+        return true;
+    }
+    if (slash[1] == '\0') {
+        return false;
+    }
+    if (slash == pathname) {
+        dir[0] = '/';
+        dir[1] = '\0';
+    } else {
+        dir_len = (size_t)(slash - pathname);
+        if (dir_len >= dir_size) {
+            return false;
+        }
+        memcpy(dir, pathname, dir_len);
+        dir[dir_len] = '\0';
+    }
+    *base = slash + 1;
+
+    return true;
+}
+
+/**
+ * @brief Build an absolute pathname by prepending cwd when pathname is
+ *  relative.
+ * @param pathname Input pathname.
+ * @param cwd Current working directory.
+ * @param out Output buffer.
+ * @param out_size Size of output buffer in bytes (including NUL).
+ * @return true if output buffer holds the result, false otherwise.
+ */
+static bool posix_make_absolute_path(
+    const char *pathname, const char *cwd, char *out, size_t out_size)
+{
+    int written;
+
+    if (!pathname || !cwd || !out || (out_size == 0U)) {
+        return false;
+    }
+    if (pathname[0] == '/') {
+        written = snprintf(out, out_size, "%s", pathname);
+    } else {
+        written = snprintf(out, out_size, "%s/%s", cwd, pathname);
+    }
+
+    return (written > 0) && ((size_t)written < out_size);
+}
+#endif
+
+/**
+ * @brief Determine whether two pathnames refer to the same underlying file.
+ *  Resolves relative vs. absolute paths, redundant segments, symlinks,
+ *  hardlinks, and case-insensitive filesystems where supported by the OS.
+ * @param path1 First pathname.
+ * @param path2 Second pathname.
+ * @return true if both paths resolve to the same file, false otherwise.
+ */
+bool bacfile_posix_same_file(const char *path1, const char *path2)
+{
+#if defined(_WIN32)
+    HANDLE h1 = INVALID_HANDLE_VALUE;
+    HANDLE h2 = INVALID_HANDLE_VALUE;
+    BY_HANDLE_FILE_INFORMATION info1;
+    BY_HANDLE_FILE_INFORMATION info2;
+    char full1[1024];
+    char full2[1024];
+    size_t i;
+    bool same = false;
+
+    if (!path1 || !path2 || (path1[0] == '\0') || (path2[0] == '\0')) {
+        return false;
+    }
+    h1 = CreateFileA(
+        path1, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    h2 = CreateFileA(
+        path2, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if ((h1 != INVALID_HANDLE_VALUE) && (h2 != INVALID_HANDLE_VALUE)) {
+        if (GetFileInformationByHandle(h1, &info1) &&
+            GetFileInformationByHandle(h2, &info2)) {
+            same = (info1.dwVolumeSerialNumber == info2.dwVolumeSerialNumber) &&
+                (info1.nFileIndexHigh == info2.nFileIndexHigh) &&
+                (info1.nFileIndexLow == info2.nFileIndexLow);
+        }
+        CloseHandle(h1);
+        CloseHandle(h2);
+        return same;
+    }
+    if (h1 != INVALID_HANDLE_VALUE) {
+        CloseHandle(h1);
+    }
+    if (h2 != INVALID_HANDLE_VALUE) {
+        CloseHandle(h2);
+    }
+    if ((_fullpath(full1, path1, sizeof(full1)) != NULL) &&
+        (_fullpath(full2, path2, sizeof(full2)) != NULL)) {
+        for (i = 0U; (full1[i] != '\0') && (full2[i] != '\0'); i++) {
+            if (tolower((unsigned char)full1[i]) !=
+                tolower((unsigned char)full2[i])) {
+                return false;
+            }
+        }
+        return (full1[i] == '\0') && (full2[i] == '\0');
+    }
+
+    return false;
+#else
+    struct stat st1;
+    struct stat st2;
+    char dir1[1024];
+    char dir2[1024];
+    const char *base1 = NULL;
+    const char *base2 = NULL;
+    char cwd[1024];
+    char abs1[1024];
+    char abs2[1024];
+
+    if (!path1 || !path2 || (path1[0] == '\0') || (path2[0] == '\0')) {
+        return false;
+    }
+    if ((stat(path1, &st1) == 0) && (stat(path2, &st2) == 0)) {
+        return (st1.st_dev == st2.st_dev) && (st1.st_ino == st2.st_ino);
+    }
+    /* One or both files may not exist yet; compare parent directory identity
+       and basename so non-existent targets in existing directories match. */
+    if (posix_split_parent_and_base(path1, dir1, sizeof(dir1), &base1) &&
+        posix_split_parent_and_base(path2, dir2, sizeof(dir2), &base2) &&
+        (strcmp(base1, base2) == 0)) {
+        if ((stat(dir1, &st1) == 0) && (stat(dir2, &st2) == 0)) {
+            return (st1.st_dev == st2.st_dev) && (st1.st_ino == st2.st_ino);
+        }
+    }
+    /* Final fallback when even the parent directory does not exist yet. */
+    if (getcwd(cwd, sizeof(cwd)) != NULL) {
+        if (posix_make_absolute_path(path1, cwd, abs1, sizeof(abs1)) &&
+            posix_make_absolute_path(path2, cwd, abs2, sizeof(abs2))) {
+            return strcmp(abs1, abs2) == 0;
+        }
+    }
+
+    return false;
+#endif
+}
+
 /**
  * @brief Initializes the object data
  */
 void bacfile_posix_init(void)
 {
+    filename_path_same_file_callback_set(bacfile_posix_same_file);
     bacfile_write_stream_data_callback_set(bacfile_posix_write_stream_data);
     bacfile_read_stream_data_callback_set(bacfile_posix_read_stream_data);
     bacfile_write_record_data_callback_set(bacfile_posix_write_record_data);

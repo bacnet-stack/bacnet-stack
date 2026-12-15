@@ -6,6 +6,7 @@
 #include <zephyr/ztest.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -566,6 +567,124 @@ static void test_local_record_and_size_set(void)
     zassert_true(filename_allowed_dir_add(test_dir), NULL);
 }
 
+static void test_denied_path_resolution(void)
+{
+    const char *key_rel = "files/bacfile_posix_denied_key.tmp";
+    const char *key_dot = "./files/bacfile_posix_denied_key.tmp";
+    const char *key_symlink = "files/bacfile_posix_denied_symlink.tmp";
+    const char *key_hardlink = "files/bacfile_posix_denied_hardlink.tmp";
+    const char *other_rel = "files/bacfile_posix_other.tmp";
+    const char *future_rel = "files/bacfile_posix_future_key.tmp";
+    const char *missing_dir_rel = "nodir_bacfile_test/future_key.tmp";
+    const uint8_t key_bytes[] = "PRIVATE-KEY-SECRET";
+    const uint8_t other_bytes[] = "PUBLIC-CERT-DATA";
+    uint8_t buffer[32] = { 0 };
+    char cwd[512] = { 0 };
+    char key_abs[1024] = { 0 };
+    char future_abs[1024] = { 0 };
+    char missing_dir_abs[1024] = { 0 };
+    size_t len = 0;
+
+    (void)unlink(key_rel);
+    (void)unlink(key_symlink);
+    (void)unlink(key_hardlink);
+    (void)unlink(other_rel);
+    (void)unlink(future_rel);
+
+    zassert_not_null(getcwd(cwd, sizeof(cwd)), NULL);
+    zassert_true(
+        snprintf(key_abs, sizeof(key_abs), "%s/%s", cwd, key_rel) > 0, NULL);
+    zassert_true(
+        snprintf(future_abs, sizeof(future_abs), "%s/%s", cwd, future_rel) > 0,
+        NULL);
+    zassert_true(
+        snprintf(
+            missing_dir_abs, sizeof(missing_dir_abs), "%s/%s", cwd,
+            missing_dir_rel) > 0,
+        NULL);
+
+    /* Create the private key and a sibling file via local helpers */
+    len = bacfile_posix_local_write_stream_data(
+        key_rel, 0, key_bytes, sizeof(key_bytes) - 1);
+    zassert_equal(len, sizeof(key_bytes) - 1, NULL);
+    len = bacfile_posix_local_write_stream_data(
+        other_rel, 0, other_bytes, sizeof(other_bytes) - 1);
+    zassert_equal(len, sizeof(other_bytes) - 1, NULL);
+
+    /* Register POSIX same-file callback via bacfile_posix_init() */
+    bacfile_posix_init();
+
+    /* Case 1: denied path given with leading "./" */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(key_dot), NULL);
+    zassert_true(filename_path_denied(key_rel), NULL);
+    zassert_false(filename_path_denied(other_rel), NULL);
+    zassert_equal(bacfile_posix_file_size(key_rel), 0U, NULL);
+    zassert_equal(
+        bacfile_posix_read_stream_data(key_rel, 0, buffer, sizeof(buffer)), 0U,
+        NULL);
+    zassert_equal(
+        bacfile_posix_write_stream_data(key_rel, 0, other_bytes, 4U), 0U, NULL);
+    /* Device-local access to the key still works */
+    len = bacfile_posix_local_read_stream_data(
+        key_rel, 0, buffer, sizeof(buffer));
+    zassert_equal(len, sizeof(key_bytes) - 1, NULL);
+    zassert_equal(memcmp(buffer, key_bytes, sizeof(key_bytes) - 1), 0, NULL);
+    /* Sibling file in the same allowed directory remains accessible */
+    len = bacfile_posix_read_stream_data(other_rel, 0, buffer, sizeof(buffer));
+    zassert_equal(len, sizeof(other_bytes) - 1, NULL);
+
+    /* Case 2: denied path given as an absolute path */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(key_abs), NULL);
+    zassert_true(bacfile_posix_same_file(key_rel, key_abs), NULL);
+    zassert_true(filename_path_denied(key_rel), NULL);
+    zassert_false(filename_path_denied(other_rel), NULL);
+    zassert_equal(
+        bacfile_posix_read_stream_data(key_rel, 0, buffer, sizeof(buffer)), 0U,
+        NULL);
+
+    /* Case 3: symlink and hardlink aliases to the denied file */
+    if (symlink("bacfile_posix_denied_key.tmp", key_symlink) == 0) {
+        zassert_true(bacfile_posix_same_file(key_symlink, key_abs), NULL);
+        zassert_true(filename_path_denied(key_symlink), NULL);
+        zassert_equal(
+            bacfile_posix_read_stream_data(
+                key_symlink, 0, buffer, sizeof(buffer)),
+            0U, NULL);
+        (void)unlink(key_symlink);
+    }
+    if (link(key_rel, key_hardlink) == 0) {
+        zassert_true(bacfile_posix_same_file(key_hardlink, key_abs), NULL);
+        zassert_true(filename_path_denied(key_hardlink), NULL);
+        zassert_equal(
+            bacfile_posix_read_stream_data(
+                key_hardlink, 0, buffer, sizeof(buffer)),
+            0U, NULL);
+        (void)unlink(key_hardlink);
+    }
+
+    /* Case 4: non-existent denied file in existing directory */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(future_abs), NULL);
+    zassert_true(filename_path_denied(future_rel), NULL);
+    zassert_equal(
+        bacfile_posix_write_stream_data(future_rel, 0, other_bytes, 4U), 0U,
+        NULL);
+
+    /* Case 5: non-existent denied file in non-existent directory */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(missing_dir_abs), NULL);
+    zassert_true(filename_path_denied(missing_dir_rel), NULL);
+    zassert_true(
+        filename_path_denied("./nodir_bacfile_test/future_key.tmp"), NULL);
+
+    filename_denied_path_clear();
+    (void)unlink(key_rel);
+    (void)unlink(other_rel);
+    (void)unlink(future_rel);
+}
+
 void test_main(void)
 {
     (void)mkdir(test_dir, 0755);
@@ -586,7 +705,8 @@ void test_main(void)
         ztest_unit_test(test_record_long_line),
         ztest_unit_test(test_record_count),
         ztest_unit_test(test_local_isolated_from_allowlist),
-        ztest_unit_test(test_local_record_and_size_set));
+        ztest_unit_test(test_local_record_and_size_set),
+        ztest_unit_test(test_denied_path_resolution));
 
     ztest_run_test_suite(bacfile_posix_tests);
     filename_allowed_dir_clear();

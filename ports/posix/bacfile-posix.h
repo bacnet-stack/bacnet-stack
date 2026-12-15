@@ -99,6 +99,8 @@ bool bacfile_posix_local_read_record_data(
     uint8_t *fileData,
     size_t fileDataLen);
 BACNET_STACK_EXPORT
+bool bacfile_posix_same_file(const char *path1, const char *path2);
+BACNET_STACK_EXPORT
 void bacfile_posix_init(void);
 
 #ifdef __cplusplus
