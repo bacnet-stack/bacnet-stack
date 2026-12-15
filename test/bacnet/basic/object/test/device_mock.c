@@ -145,6 +145,7 @@ bool Device_Encode_Value_List(
 
 static uint16_t Current_Device_Index;
 static uint16_t Num_Managed_Devices = 1;
+static DEVICE_OBJECT_DATA Routed_Device;
 
 uint16_t Routed_Device_Object_Index(void)
 {
@@ -168,4 +169,18 @@ uint16_t Get_Num_Managed_Devices(void)
 void Set_Num_Managed_Devices(uint16_t count)
 {
     Num_Managed_Devices = count;
+}
+
+DEVICE_OBJECT_DATA *Get_Routed_Device_Object(int index)
+{
+    (void)index;
+
+    return &Routed_Device;
+}
+
+void Routed_Device_Get_My_Address(BACNET_ADDRESS *my_address)
+{
+    if (my_address) {
+        my_address->mac_len = 0;
+    }
 }
