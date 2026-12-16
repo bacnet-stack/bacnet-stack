@@ -249,10 +249,8 @@ static uint8_t bip_prefix_from_netmask(uint32_t mask)
 static void bip_mac_to_addr(ip4_addr_t *address, const uint8_t *mac)
 {
     if (mac && address) {
-        address->addr = ((u32_t)((((uint32_t)mac[0]) << 24) & 0xff000000));
-        address->addr |= ((u32_t)((((uint32_t)mac[1]) << 16) & 0x00ff0000));
-        address->addr |= ((u32_t)((((uint32_t)mac[2]) << 8) & 0x0000ff00));
-        address->addr |= ((u32_t)(((uint32_t)mac[3]) & 0x000000ff));
+        /* LwIP stores the IPv4 value in network byte order. */
+        IP4_ADDR(address, mac[0], mac[1], mac[2], mac[3]);
     }
 }
 
@@ -285,10 +283,11 @@ static int bip_decode_bip_address(
 static void bip_addr_to_mac(uint8_t *mac, const ip4_addr_t *address)
 {
     if (mac && address) {
-        mac[0] = (uint8_t)(address->addr >> 24);
-        mac[1] = (uint8_t)(address->addr >> 16);
-        mac[2] = (uint8_t)(address->addr >> 8);
-        mac[3] = (uint8_t)(address->addr);
+        /* Read the octets in network order. A host shift reverses them. */
+        mac[0] = ip4_addr1(address);
+        mac[1] = ip4_addr2(address);
+        mac[2] = ip4_addr3(address);
+        mac[3] = ip4_addr4(address);
     }
 }
 
@@ -325,7 +324,7 @@ int bip_send_mpdu(
     const BACNET_IP_ADDRESS *dest, const uint8_t *mtu, uint16_t mtu_len)
 {
     struct pbuf *pkt = NULL;
-    /* addr and port in host format */
+    /* LwIP address is network byte order. The UDP port is host order. */
     ip_addr_t dst_ip;
     uint16_t port = 0;
     err_t status = ERR_OK;

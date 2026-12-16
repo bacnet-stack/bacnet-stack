@@ -14,7 +14,12 @@
 #include "lwip/udp.h"
 
 static struct udp_pcb Test_Pcb;
+static struct pbuf Test_Pbuf;
 static u16_t Test_Bind_Port;
+static u16_t Test_Send_Port;
+static ip_addr_t Test_Send_Dest;
+static BACNET_IP_ADDRESS Test_Rx_Addr;
+static int Test_Handler_Calls;
 struct netif *netif_default;
 const ip_addr_t ip_addr_any = { 0 };
 
@@ -58,8 +63,10 @@ err_t udp_sendto(
 {
     (void)pcb;
     (void)p;
-    (void)dst_ip;
-    (void)dst_port;
+    if (dst_ip) {
+        Test_Send_Dest = *dst_ip;
+    }
+    Test_Send_Port = dst_port;
 
     return ERR_OK;
 }
@@ -69,8 +76,9 @@ struct pbuf *pbuf_alloc(pbuf_layer layer, u16_t length, pbuf_type type)
     (void)layer;
     (void)length;
     (void)type;
+    memset(&Test_Pbuf, 0, sizeof(Test_Pbuf));
 
-    return NULL;
+    return &Test_Pbuf;
 }
 
 u8_t pbuf_free(struct pbuf *p)
@@ -105,10 +113,13 @@ int bvlc_handler(
     uint8_t *npdu,
     uint16_t npdu_len)
 {
-    (void)addr;
     (void)src;
     (void)npdu;
     (void)npdu_len;
+    if (addr) {
+        memcpy(&Test_Rx_Addr, addr, sizeof(Test_Rx_Addr));
+    }
+    Test_Handler_Calls++;
 
     return 0;
 }
@@ -126,6 +137,13 @@ int bvlc_send_pdu(
 
     return 0;
 }
+
+void bip_server_callback(
+    void *arg,
+    struct udp_pcb *upcb,
+    struct pbuf *pkt,
+    const ip_addr_t *addr,
+    u16_t port);
 
 void npdu_handler(BACNET_ADDRESS *src, uint8_t *pdu, uint16_t pdu_len)
 {
@@ -154,6 +172,43 @@ static void test_port_is_host_order(void)
     assert(bip_get_port() == 0xBAC1);
     assert(bip_get_addr(&read_back));
     assert(read_back.port == 0xBAC1);
+}
+
+static void test_receive_keeps_ipv4_octet_order(void)
+{
+    ip_addr_t src_ip = { 0 };
+    struct pbuf pkt = { 0 };
+    uint8_t payload[4] = { 0x81, 0x0b, 0x00, 0x04 };
+    BACNET_IP_ADDRESS dest = { 0 };
+    uint8_t mtu[8] = { 0x81, 0x0a, 0x00, 0x08, 0x01, 0x00, 0x00, 0x00 };
+
+    IP_ADDR4(&src_ip, 192, 168, 1, 50);
+    pkt.payload = payload;
+    pkt.len = sizeof(payload);
+    pkt.tot_len = sizeof(payload);
+    Test_Handler_Calls = 0;
+    memset(&Test_Rx_Addr, 0, sizeof(Test_Rx_Addr));
+    bip_server_callback(NULL, NULL, &pkt, &src_ip, 0xBAC0);
+    assert(Test_Handler_Calls == 1);
+    assert(Test_Rx_Addr.address[0] == 192);
+    assert(Test_Rx_Addr.address[1] == 168);
+    assert(Test_Rx_Addr.address[2] == 1);
+    assert(Test_Rx_Addr.address[3] == 50);
+    assert(Test_Rx_Addr.port == 0xBAC0);
+
+    dest.address[0] = 192;
+    dest.address[1] = 168;
+    dest.address[2] = 1;
+    dest.address[3] = 50;
+    dest.port = 0xBAC0;
+    memset(&Test_Send_Dest, 0, sizeof(Test_Send_Dest));
+    Test_Send_Port = 0;
+    assert(bip_send_mpdu(&dest, mtu, sizeof(mtu)) == (int)sizeof(mtu));
+    assert(ip4_addr1(ip_2_ip4(&Test_Send_Dest)) == 192);
+    assert(ip4_addr2(ip_2_ip4(&Test_Send_Dest)) == 168);
+    assert(ip4_addr3(ip_2_ip4(&Test_Send_Dest)) == 1);
+    assert(ip4_addr4(ip_2_ip4(&Test_Send_Dest)) == 50);
+    assert(Test_Send_Port == 0xBAC0);
 }
 
 static void test_bind_uses_host_order_port(void)
@@ -185,6 +240,7 @@ static void test_prefix_comes_from_default_netif(void)
 int main(void)
 {
     test_port_is_host_order();
+    test_receive_keeps_ipv4_octet_order();
     test_prefix_comes_from_default_netif();
     test_bind_uses_host_order_port();
 
