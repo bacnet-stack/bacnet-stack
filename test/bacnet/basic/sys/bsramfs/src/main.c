@@ -233,8 +233,7 @@ static void test_BSRAMFS_invalid_positions(void)
 
     status = bacfile_sramfs_read_record_data(
         record_file.pathname, 0, 0, NULL, sizeof(read_buf));
-    zassert_false(
-        status, "read_record with NULL buffer must return false");
+    zassert_false(status, "read_record with NULL buffer must return false");
 }
 
 /**
