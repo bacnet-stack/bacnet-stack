@@ -328,6 +328,7 @@ static bool bbmd_address_match_self(const BACNET_IP_ADDRESS *addr)
  * 135-2024 J.4.5 reads the mask on this BBMD entry in the BDT.
  * A mask of all ones means two-hop distribution.
  * A subnet mask means a directed broadcast already reached this subnet.
+ * Under NAT the own entry holds the global address.
  * When this BBMD has no BDT entry, two-hop distribution applies.
  * 135-2024 J.4.3 requires two-hop distribution.
  *
@@ -347,7 +348,10 @@ static bool bbmd_own_bdt_mask_is_unicast(void)
     bvlc_broadcast_distribution_mask_from_host(&unicast_mask, 0xFFFFFFFFL);
     for (i = 0; i < MAX_BBMD_ENTRIES; i++) {
         if (BBMD_Table[i].valid &&
-            !bvlc_address_different(&my_addr, &BBMD_Table[i].dest_address)) {
+            (!bvlc_address_different(&my_addr, &BBMD_Table[i].dest_address) ||
+             (BVLC_NAT_Handling &&
+              !bvlc_address_different(
+                  &BVLC_Global_Address, &BBMD_Table[i].dest_address)))) {
             found = true;
             unicast = !bvlc_broadcast_distribution_mask_different(
                 &BBMD_Table[i].broadcast_mask, &unicast_mask);

@@ -854,6 +854,7 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     BACNET_IP_ADDRESS local_fd = { 0 };
     BACNET_IP_ADDRESS local_fd_other_port = { 0 };
     BACNET_IP_ADDRESS remote_stranger = { 0 };
+    BACNET_IP_ADDRESS global_address = { 0 };
     BACNET_IP_BROADCAST_DISTRIBUTION_TABLE_ENTRY *bdt = NULL;
     bool status = false;
 
@@ -1053,6 +1054,19 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     assert(test_sent_message_dest_contains(&fd_remote));
     assert(test_sent_message_dest_contains(&local_fd_other_port));
     Test_Bip_Send_Fail = false;
+
+    /* Under NAT the own BDT entry holds the global address. Its subnet
+       mask means a directed broadcast reached this subnet. */
+    bvlc_address_set(&global_address, 203, 0, 113, 9);
+    global_address.port = 0xBAC0U;
+    bvlc_set_global_address_for_nat(&global_address);
+    test_bdt_set_self(bdt, 4, 255, 255, 255, 0);
+    bvlc_address_copy(&bdt[4].dest_address, &global_address);
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&peer_C, &src, &mtu[0], mtu_len);
+    assert(offset > 0);
+    assert(!test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
+    bvlc_disable_nat();
 
     bvlc_bdt_list_clear();
     bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
