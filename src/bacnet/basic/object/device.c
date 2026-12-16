@@ -4628,7 +4628,10 @@ void Device_End_Restore(void)
 }
 
 #if defined(INTRINSIC_REPORTING)
-void Device_local_reporting(void)
+/**
+ * @brief Run intrinsic reporting for each object of the current device
+ */
+static void device_local_reporting_objects(void)
 {
     struct object_functions *pObject = NULL;
     uint32_t objects_count = 0;
@@ -4636,28 +4639,6 @@ void Device_local_reporting(void)
     BACNET_OBJECT_TYPE object_type = OBJECT_NONE;
     uint32_t idx = 0;
 
-/* loop for all objects */
-#ifdef BAC_ROUTING
-    uint16_t dev_id = 0;
-    uint16_t current_dev_id = Routed_Device_Object_Index();
-    for (dev_id = 0; dev_id < Get_Num_Managed_Devices(); dev_id++) {
-        Set_Routed_Device_Object_Index(dev_id);
-        objects_count = Device_Object_List_Count();
-        for (idx = 1; idx <= objects_count; idx++) {
-            Device_Object_List_Identifier(idx, &object_type, &object_instance);
-            pObject = Device_Object_Functions_Find(object_type);
-            if (pObject != NULL) {
-                if (pObject->Object_Valid_Instance &&
-                    pObject->Object_Valid_Instance(object_instance)) {
-                    if (pObject->Object_Intrinsic_Reporting) {
-                        pObject->Object_Intrinsic_Reporting(object_instance);
-                    }
-                }
-            }
-        }
-    }
-    Set_Routed_Device_Object_Index(current_dev_id);
-#else
     objects_count = Device_Object_List_Count();
     for (idx = 1; idx <= objects_count; idx++) {
         Device_Object_List_Identifier(idx, &object_type, &object_instance);
@@ -4671,6 +4652,27 @@ void Device_local_reporting(void)
             }
         }
     }
+}
+
+void Device_local_reporting(void)
+{
+#ifdef BAC_ROUTING
+    uint16_t dev_id = 0;
+    uint16_t current_dev_id = 0;
+
+    if (Device_Router_Mode) {
+        current_dev_id = Routed_Device_Object_Index();
+        for (dev_id = 0; dev_id < Get_Num_Managed_Devices(); dev_id++) {
+            Set_Routed_Device_Object_Index(dev_id);
+            device_local_reporting_objects();
+        }
+        Set_Routed_Device_Object_Index(current_dev_id);
+    } else {
+        /* This device is not a gateway. Scan its objects once. */
+        device_local_reporting_objects();
+    }
+#else
+    device_local_reporting_objects();
 #endif
 }
 #endif

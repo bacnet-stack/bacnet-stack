@@ -91,6 +91,7 @@ CMakeSettings.json
 /twister-out/*
 /test/build/
 /cmake-build-*
+/build-*/
 /.idea
 
 # doxygen artifacts

@@ -609,6 +609,78 @@ static bool Write_Property_Proprietary(BACNET_WRITE_PROPERTY_DATA *data)
     return status;
 }
 
+#if defined(BAC_ROUTING) && defined(INTRINSIC_REPORTING)
+static unsigned Intrinsic_Reporting_Calls;
+static uint16_t Intrinsic_Reporting_Device_Indexes[MAX_NUM_DEVICES];
+
+static unsigned test_intrinsic_reporting_object_count(void)
+{
+    return 1;
+}
+
+static uint32_t
+test_intrinsic_reporting_object_index_to_instance(unsigned index)
+{
+    return index;
+}
+
+static bool test_intrinsic_reporting_object_valid(uint32_t object_instance)
+{
+    return object_instance == 0;
+}
+
+static void test_intrinsic_reporting_callback(uint32_t object_instance)
+{
+    (void)object_instance;
+    if (Intrinsic_Reporting_Calls < MAX_NUM_DEVICES) {
+        Intrinsic_Reporting_Device_Indexes[Intrinsic_Reporting_Calls] =
+            Routed_Device_Object_Index();
+    }
+    Intrinsic_Reporting_Calls++;
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(device_tests, test_Device_Local_Reporting_Routing)
+#else
+static void test_Device_Local_Reporting_Routing(void)
+#endif
+{
+    object_functions_t object_table[2] = { 0 };
+    BACNET_CHARACTER_STRING object_name = { 0 };
+
+    object_table[0].Object_Type = OBJECT_DEVICE;
+    object_table[0].Object_Count = test_intrinsic_reporting_object_count;
+    object_table[0].Object_Index_To_Instance =
+        test_intrinsic_reporting_object_index_to_instance;
+    object_table[0].Object_Valid_Instance =
+        test_intrinsic_reporting_object_valid;
+    object_table[0].Object_Intrinsic_Reporting =
+        test_intrinsic_reporting_callback;
+    object_table[1].Object_Type = MAX_BACNET_OBJECT_TYPE;
+
+    Device_Init(object_table);
+    Intrinsic_Reporting_Calls = 0;
+    zassert_equal(Get_Num_Managed_Devices(), 0, NULL);
+    Device_local_reporting();
+    zassert_equal(Intrinsic_Reporting_Calls, 1, NULL);
+    zassert_equal(Intrinsic_Reporting_Device_Indexes[0], 0, NULL);
+
+    Routing_Device_Init(1000);
+    zassert_true(characterstring_init_ansi(&object_name, "Routed 1001"), NULL);
+    zassert_equal(Add_Routed_Device(1001, &object_name, "Virtual"), 1, NULL);
+    zassert_true(characterstring_init_ansi(&object_name, "Routed 1002"), NULL);
+    zassert_equal(Add_Routed_Device(1002, &object_name, "Virtual"), 2, NULL);
+    zassert_true(Set_Routed_Device_Object_Index(1), NULL);
+    Intrinsic_Reporting_Calls = 0;
+    Device_local_reporting();
+    zassert_equal(Intrinsic_Reporting_Calls, 3, NULL);
+    zassert_equal(Intrinsic_Reporting_Device_Indexes[0], 0, NULL);
+    zassert_equal(Intrinsic_Reporting_Device_Indexes[1], 1, NULL);
+    zassert_equal(Intrinsic_Reporting_Device_Indexes[2], 2, NULL);
+    zassert_equal(Routed_Device_Object_Index(), 1, NULL);
+}
+#endif
+
 #if defined(BAC_ROUTING)
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST(device_tests, test_Routed_Device_Object_Name_Database_Revision)
@@ -2095,6 +2167,12 @@ ZTEST_SUITE(device_tests, NULL, NULL, NULL, NULL, NULL);
 #else
 #define TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT
 #endif
+#if defined(BAC_ROUTING) && defined(INTRINSIC_REPORTING)
+#define TEST_DEVICE_LOCAL_REPORTING_ROUTING \
+    ztest_unit_test(test_Device_Local_Reporting_Routing),
+#else
+#define TEST_DEVICE_LOCAL_REPORTING_ROUTING
+#endif
 void test_main(void)
 {
 #if defined(BAC_ROUTING) && defined(BACNET_BACKUP_RESTORE)
@@ -2105,9 +2183,10 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Device_Backup_Failure_Timeout_Internal_Access),
+        TEST_DEVICE_LOCAL_REPORTING_ROUTING
+            TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
+                TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+                    test_Device_Backup_Failure_Timeout_Internal_Access),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
         ztest_unit_test(test_Routed_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Routed_Device_DCC_Remains_Blocked),
@@ -2129,9 +2208,10 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Routed_Device_Object_Name_Database_Revision),
+        TEST_DEVICE_LOCAL_REPORTING_ROUTING
+            TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
+                TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+                    test_Routed_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Routed_Device_DCC_Remains_Blocked),
         ztest_unit_test(test_Routed_Device_Reinitialize),
         ztest_unit_test(test_Routed_Device_Read_Property_Instance),
@@ -2146,9 +2226,10 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Device_Backup_Failure_Timeout_Internal_Access),
+        TEST_DEVICE_LOCAL_REPORTING_ROUTING
+            TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
+                TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+                    test_Device_Backup_Failure_Timeout_Internal_Access),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
         ztest_unit_test(test_Device_Create_Object_Limits),
         ztest_unit_test(test_Device_End_Restore_Create_Failure),
@@ -2163,9 +2244,10 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Max_Info_Frames_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Device_Create_Object_Limits));
+        TEST_DEVICE_LOCAL_REPORTING_ROUTING
+            TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
+                TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+                    test_Device_Create_Object_Limits));
 #else
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),
@@ -2174,9 +2256,10 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Device_Create_Object_Limits));
+        TEST_DEVICE_LOCAL_REPORTING_ROUTING
+            TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
+                TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+                    test_Device_Create_Object_Limits));
 #endif
 
     ztest_run_test_suite(device_tests);
