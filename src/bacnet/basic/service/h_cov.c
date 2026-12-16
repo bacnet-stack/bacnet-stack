@@ -68,19 +68,26 @@ typedef struct BACnet_COV_Handler_Subscription {
 static OS_Keylist COV_Subscriptions_List[MAX_NUM_DEVICES];
 #ifdef BAC_ROUTING
 #define COV_Subscriptions (COV_Subscriptions_List[Routed_Device_Object_Index()])
+#else
+#define COV_Subscriptions (COV_Subscriptions_List[0])
+#endif
 
+#ifdef BAC_ROUTING
+/**
+ * @brief Return the number of devices the COV service must scan
+ * @return managed device count, or 1 when none are registered
+ */
 static uint16_t cov_routed_device_count(void)
 {
     uint16_t count = Get_Num_Managed_Devices();
 
     if (count == 0) {
+        /* A standalone server does not call Routing_Device_Init(). */
         count = 1;
     }
 
     return count;
 }
-#else
-#define COV_Subscriptions (COV_Subscriptions_List[0])
 #endif
 #ifndef MAX_COV_ADDRESSES
 #define MAX_COV_ADDRESSES 16

@@ -36,6 +36,35 @@ void bip_send_pdu_callback_set(int (*send_pdu)(
     uint16_t pdu_len));
 void Set_Num_Managed_Devices(uint16_t count);
 
+#ifdef BAC_ROUTING
+static DEVICE_OBJECT_DATA Test_Routed_Device;
+
+/**
+ * @brief Return one local device for NPDU encoding in this test
+ * @param index - routed device index, ignored by this stub
+ * @return the local test device
+ */
+DEVICE_OBJECT_DATA *Get_Routed_Device_Object(int index)
+{
+    (void)index;
+
+    return &Test_Routed_Device;
+}
+
+/**
+ * @brief Clear the local MAC address
+ * @param my_address - address to clear
+ *
+ * With BAC_ROUTING and BACDL_BIP, datalink_get_my_address maps here.
+ */
+void Routed_Device_Get_My_Address(BACNET_ADDRESS *my_address)
+{
+    if (my_address) {
+        my_address->mac_len = 0;
+    }
+}
+#endif
+
 static float Present_Value;
 static float COV_Increment;
 static bool Out_Of_Service;
@@ -189,6 +218,9 @@ static void cov_test_cycle(void)
  */
 static void cov_test_setup(void)
 {
+#ifdef BAC_ROUTING
+    Set_Num_Managed_Devices(1);
+#endif
     cov_test_cycle();
     handler_cov_init();
     Present_Value = 10.0f;
@@ -301,13 +333,14 @@ static void test_h_cov_timer(void)
     zassert_true(true, NULL);
 }
 
+#ifdef BAC_ROUTING
 /**
- * @brief Test COV task and timer processing without managed routed devices
+ * @brief Test COV task and timer processing with no managed devices
  */
 #if defined(CONFIG_ZTEST_NEW_API)
-ZTEST(h_cov_tests, test_h_cov_non_gateway_routing)
+ZTEST(h_cov_tests, test_h_cov_no_managed_devices)
 #else
-static void test_h_cov_non_gateway_routing(void)
+static void test_h_cov_no_managed_devices(void)
 #endif
 {
     uint8_t service_request[128] = { 0 };
@@ -315,13 +348,16 @@ static void test_h_cov_non_gateway_routing(void)
     BACNET_CONFIRMED_SERVICE_DATA service_data = { 0 };
     BACNET_SUBSCRIBE_COV_DATA cov_data = { 0 };
     uint8_t apdu[480] = { 0 };
-    unsigned i;
-    int len;
+    unsigned i = 0;
+    int len = 0;
 
     cov_test_setup();
     Set_Num_Managed_Devices(0);
     cov_data.subscriberProcessIdentifier = 1;
     cov_data.monitoredObjectIdentifier.type = OBJECT_ANALOG_INPUT;
+    cov_data.monitoredObjectIdentifier.instance = 0;
+    cov_data.cancellationRequest = false;
+    cov_data.issueConfirmedNotifications = false;
     cov_data.lifetime = 10;
     len = cov_subscribe_service_request_encode(
         service_request, sizeof(service_request), &cov_data);
@@ -332,14 +368,14 @@ static void test_h_cov_non_gateway_routing(void)
     for (i = 0; i < 5; i++) {
         handler_cov_task();
     }
-    zassert_equal(Notifications[1], 1, NULL);
-
     handler_cov_timer_seconds(10);
+    Set_Num_Managed_Devices(1);
+    zassert_equal(Notifications[1], 1, NULL);
     zassert_equal(
         handler_cov_encode_subscriptions(apdu, sizeof(apdu)), 0, NULL);
-    Set_Num_Managed_Devices(1);
     cov_test_teardown();
 }
+#endif
 
 /**
  * @brief Test test_h_cov_fsm
@@ -970,7 +1006,9 @@ void test_main(void)
     ztest_test_suite(
         h_cov_tests, ztest_unit_test(test_h_cov_init_encode),
         ztest_unit_test(test_h_cov_timer), ztest_unit_test(test_h_cov_fsm),
-        ztest_unit_test(test_h_cov_non_gateway_routing),
+#ifdef BAC_ROUTING
+        ztest_unit_test(test_h_cov_no_managed_devices),
+#endif
         ztest_unit_test(test_h_cov_subscribe_error_cases),
         ztest_unit_test(test_h_cov_subscribe_out_of_space),
         ztest_unit_test(test_h_cov_timer_expiration),

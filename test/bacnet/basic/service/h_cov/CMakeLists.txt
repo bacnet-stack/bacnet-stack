@@ -21,7 +21,6 @@ string(REGEX REPLACE
 set(ZTST_DIR "${TST_DIR}/ztest/src")
 
 add_compile_definitions(
-    BAC_ROUTING=1
     BACNET_BIG_ENDIAN=0
     CONFIG_ZTEST=1
     BACAPP_ALL=1
@@ -32,7 +31,7 @@ include_directories(
     ${TST_DIR}/ztest/include
     )
 
-add_executable(${PROJECT_NAME}
+set(TEST_H_COV_SOURCES
     # File(s) under test
     ${SRC_DIR}/bacnet/basic/service/h_cov.c
     ${SRC_DIR}/bacnet/basic/object/ao.c
@@ -87,3 +86,29 @@ add_executable(${PROJECT_NAME}
     ${ZTST_DIR}/ztest_mock.c
     ${ZTST_DIR}/ztest.c
     )
+
+add_executable(${PROJECT_NAME}
+    ${TEST_H_COV_SOURCES}
+    )
+
+# Same sources with BAC_ROUTING, for a server that is not a gateway.
+add_executable(${PROJECT_NAME}_bac_routing
+    ${TEST_H_COV_SOURCES}
+    )
+target_compile_definitions(${PROJECT_NAME}_bac_routing PRIVATE
+    BAC_ROUTING
+    )
+
+add_test(
+    NAME build_${basename}_bac_routing
+    COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}"
+            --config $<CONFIG> --target ${PROJECT_NAME}_bac_routing)
+add_test(
+    NAME test_${basename}_bac_routing
+    COMMAND $<TARGET_FILE:${PROJECT_NAME}_bac_routing>)
+set_tests_properties(
+    test_${basename}_bac_routing
+    PROPERTIES FIXTURES_REQUIRED fixture_${basename}_bac_routing)
+set_tests_properties(
+    build_${basename}_bac_routing
+    PROPERTIES FIXTURES_SETUP fixture_${basename}_bac_routing)
