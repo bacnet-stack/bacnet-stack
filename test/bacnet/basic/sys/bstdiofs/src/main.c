@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Validation tests for POSIX BACnet File Object backend
+ * @brief Validation tests for the stdio BACnet File object backend
  * @copyright SPDX-License-Identifier: MIT
  */
 #include <zephyr/ztest.h>
@@ -12,10 +12,11 @@
 #include <stdbool.h>
 
 #include <bacnet/basic/sys/filename.h>
-#include <bacfile-posix.h>
+#include <bacnet/basic/sys/bstdiofs.h>
+#include <bacfile-init.h>
 
 static const char *test_dir = "files";
-static const char *test_file = "files/bacfile_posix_validation.tmp";
+static const char *test_file = "files/bacfile_stdio_validation.tmp";
 
 static void remove_test_file(void)
 {
@@ -28,26 +29,26 @@ static void test_stream_read_write_append(void)
     const uint8_t data2[] = { 'X', 'Y' };
     const uint8_t data3[] = { 'Z' };
     /* leave a gap of 2 bytes when the padding limit allows it */
-    const size_t gap = (BACNET_FILE_POSIX_MAX_PAD_BYTES > 2)
+    const size_t gap = (BACNET_FILE_STDIO_MAX_PAD_BYTES > 2)
         ? 2
-        : BACNET_FILE_POSIX_MAX_PAD_BYTES;
+        : BACNET_FILE_STDIO_MAX_PAD_BYTES;
     const size_t pos = sizeof(data1) + gap;
     uint8_t buffer[8] = { 0 };
     size_t len = 0;
 
     remove_test_file();
 
-    len = bacfile_posix_write_stream_data(test_file, 0, data1, sizeof(data1));
+    len = bacfile_stdio_write_stream_data(test_file, 0, data1, sizeof(data1));
     zassert_equal(len, sizeof(data1), NULL);
 
-    len = bacfile_posix_write_stream_data(
+    len = bacfile_stdio_write_stream_data(
         test_file, (int32_t)pos, data2, sizeof(data2));
     zassert_equal(len, sizeof(data2), NULL);
 
     zassert_equal(
-        bacfile_posix_file_size(test_file), pos + sizeof(data2), NULL);
+        bacfile_stdio_file_size(test_file), pos + sizeof(data2), NULL);
 
-    len = bacfile_posix_read_stream_data(test_file, 0, buffer, sizeof(buffer));
+    len = bacfile_stdio_read_stream_data(test_file, 0, buffer, sizeof(buffer));
     zassert_equal(len, pos + sizeof(data2), NULL);
     zassert_equal(buffer[0], 'A', NULL);
     zassert_equal(buffer[1], 'B', NULL);
@@ -55,15 +56,15 @@ static void test_stream_read_write_append(void)
     zassert_equal(buffer[pos], 'X', NULL);
     zassert_equal(buffer[pos + 1], 'Y', NULL);
 
-    len = bacfile_posix_write_stream_data(test_file, -1, data3, sizeof(data3));
+    len = bacfile_stdio_write_stream_data(test_file, -1, data3, sizeof(data3));
     zassert_equal(len, sizeof(data3), NULL);
 
     zassert_equal(
-        bacfile_posix_file_size(test_file), pos + sizeof(data2) + sizeof(data3),
+        bacfile_stdio_file_size(test_file), pos + sizeof(data2) + sizeof(data3),
         NULL);
 
     memset(buffer, 0, sizeof(buffer));
-    len = bacfile_posix_read_stream_data(
+    len = bacfile_stdio_read_stream_data(
         test_file, (int32_t)(pos + sizeof(data2)), buffer, 1);
     zassert_equal(len, 1U, NULL);
     zassert_equal(buffer[0], 'Z', NULL);
@@ -79,25 +80,25 @@ static void test_file_size_set_no_resize(void)
 
     remove_test_file();
 
-    len = bacfile_posix_write_stream_data(test_file, 0, data, sizeof(data));
+    len = bacfile_stdio_write_stream_data(test_file, 0, data, sizeof(data));
     zassert_equal(len, sizeof(data), NULL);
 
     /* growing or shrinking to an arbitrary size is rejected unchanged */
-    zassert_false(bacfile_posix_file_size_set(test_file, 10U), NULL);
-    zassert_equal(bacfile_posix_file_size(test_file), sizeof(data), NULL);
-    zassert_false(bacfile_posix_file_size_set(test_file, SIZE_MAX), NULL);
-    zassert_equal(bacfile_posix_file_size(test_file), sizeof(data), NULL);
-    zassert_false(bacfile_posix_file_size_set(test_file, 2U), NULL);
-    zassert_equal(bacfile_posix_file_size(test_file), sizeof(data), NULL);
-    len = bacfile_posix_read_stream_data(test_file, 0, out, sizeof(out));
+    zassert_false(bacfile_stdio_file_size_set(test_file, 10U), NULL);
+    zassert_equal(bacfile_stdio_file_size(test_file), sizeof(data), NULL);
+    zassert_false(bacfile_stdio_file_size_set(test_file, SIZE_MAX), NULL);
+    zassert_equal(bacfile_stdio_file_size(test_file), sizeof(data), NULL);
+    zassert_false(bacfile_stdio_file_size_set(test_file, 2U), NULL);
+    zassert_equal(bacfile_stdio_file_size(test_file), sizeof(data), NULL);
+    len = bacfile_stdio_read_stream_data(test_file, 0, out, sizeof(out));
     zassert_equal(len, sizeof(data), NULL);
     zassert_equal(memcmp(out, data, sizeof(data)), 0, NULL);
 
     /* same size is a no-op, and zero truncates */
-    zassert_true(bacfile_posix_file_size_set(test_file, sizeof(data)), NULL);
-    zassert_equal(bacfile_posix_file_size(test_file), sizeof(data), NULL);
-    zassert_true(bacfile_posix_file_size_set(test_file, 0U), NULL);
-    zassert_equal(bacfile_posix_file_size(test_file), 0U, NULL);
+    zassert_true(bacfile_stdio_file_size_set(test_file, sizeof(data)), NULL);
+    zassert_equal(bacfile_stdio_file_size(test_file), sizeof(data), NULL);
+    zassert_true(bacfile_stdio_file_size_set(test_file, 0U), NULL);
+    zassert_equal(bacfile_stdio_file_size(test_file), 0U, NULL);
 
     remove_test_file();
 }
@@ -110,18 +111,18 @@ static void test_invalid_parameters(void)
     remove_test_file();
 
     zassert_equal(
-        bacfile_posix_write_stream_data(test_file, -2, data, sizeof(data)), 0U,
+        bacfile_stdio_write_stream_data(test_file, -2, data, sizeof(data)), 0U,
         NULL);
     zassert_equal(
-        bacfile_posix_read_stream_data(test_file, -1, out, sizeof(out)), 0U,
+        bacfile_stdio_read_stream_data(test_file, -1, out, sizeof(out)), 0U,
         NULL);
 
-    zassert_equal(bacfile_posix_file_size(NULL), 0U, NULL);
-    zassert_false(bacfile_posix_file_size_set(NULL, 1U), NULL);
+    zassert_equal(bacfile_stdio_file_size(NULL), 0U, NULL);
+    zassert_false(bacfile_stdio_file_size_set(NULL, 1U), NULL);
     zassert_equal(
-        bacfile_posix_write_stream_data(NULL, 0, data, sizeof(data)), 0U, NULL);
+        bacfile_stdio_write_stream_data(NULL, 0, data, sizeof(data)), 0U, NULL);
     zassert_equal(
-        bacfile_posix_read_stream_data(NULL, 0, out, sizeof(out)), 0U, NULL);
+        bacfile_stdio_read_stream_data(NULL, 0, out, sizeof(out)), 0U, NULL);
 
     remove_test_file();
 }
@@ -131,7 +132,7 @@ static bool record_equals(int32_t start, const char *expected)
     uint8_t buffer[32] = { 0 };
     size_t len = strlen(expected);
 
-    if (!bacfile_posix_read_record_data(
+    if (!bacfile_stdio_read_record_data(
             test_file, start, 0, buffer, sizeof(buffer))) {
         return false;
     }
@@ -141,7 +142,7 @@ static bool record_equals(int32_t start, const char *expected)
 
 static bool record_write(int32_t start, const char *data)
 {
-    return bacfile_posix_write_record_data(
+    return bacfile_stdio_write_record_data(
         test_file, start, 0, (const uint8_t *)data, strlen(data));
 }
 
@@ -161,18 +162,18 @@ static void test_record_read_write(void)
     zassert_true(record_equals(2, "record-2"), NULL);
     /* one past the last record is the end of the file */
     zassert_false(
-        bacfile_posix_read_record_data(test_file, 3, 0, buffer, sizeof(buffer)),
+        bacfile_stdio_read_record_data(test_file, 3, 0, buffer, sizeof(buffer)),
         NULL);
 
     zassert_false(
-        bacfile_posix_read_record_data(
+        bacfile_stdio_read_record_data(
             test_file, -1, 0, buffer, sizeof(buffer)),
         NULL);
     zassert_false(
-        bacfile_posix_read_record_data(NULL, 1, 0, buffer, sizeof(buffer)),
+        bacfile_stdio_read_record_data(NULL, 1, 0, buffer, sizeof(buffer)),
         NULL);
     zassert_false(
-        bacfile_posix_write_record_data(NULL, 1, 0, (const uint8_t *)"a", 1),
+        bacfile_stdio_write_record_data(NULL, 1, 0, (const uint8_t *)"a", 1),
         NULL);
     zassert_false(record_write(-2, "a"), NULL);
 
@@ -188,7 +189,7 @@ static void test_record_write_multiple_at_start(void)
 
     for (i = 0; i < 3; i++) {
         zassert_true(
-            bacfile_posix_write_record_data(
+            bacfile_stdio_write_record_data(
                 test_file, 0, i, (const uint8_t *)records[i],
                 strlen(records[i])),
             NULL);
@@ -230,7 +231,7 @@ static void test_record_replace_different_length(void)
     /* record is truncated to the buffer, and the rest is skipped */
     zassert_true(record_write(1, "0123456789"), NULL);
     zassert_true(
-        bacfile_posix_read_record_data(test_file, 1, 0, buffer, sizeof(buffer)),
+        bacfile_stdio_read_record_data(test_file, 1, 0, buffer, sizeof(buffer)),
         NULL);
     zassert_mem_equal(buffer, "01234567", sizeof(buffer), NULL);
     zassert_true(record_equals(2, "ccc"), NULL);
@@ -246,9 +247,9 @@ static void test_record_empty_and_end_of_file(void)
 
     /* empty file has no records */
     zassert_equal(
-        bacfile_posix_write_stream_data(test_file, 0, buffer, 0), 0U, NULL);
+        bacfile_stdio_write_stream_data(test_file, 0, buffer, 0), 0U, NULL);
     zassert_false(
-        bacfile_posix_read_record_data(test_file, 0, 0, buffer, sizeof(buffer)),
+        bacfile_stdio_read_record_data(test_file, 0, 0, buffer, sizeof(buffer)),
         NULL);
     remove_test_file();
 
@@ -259,7 +260,7 @@ static void test_record_empty_and_end_of_file(void)
     zassert_true(record_equals(1, ""), NULL);
     zassert_true(record_equals(2, "third"), NULL);
     zassert_false(
-        bacfile_posix_read_record_data(test_file, 3, 0, buffer, sizeof(buffer)),
+        bacfile_stdio_read_record_data(test_file, 3, 0, buffer, sizeof(buffer)),
         NULL);
 
     /* a record cannot contain the line terminator */
@@ -283,13 +284,13 @@ static void test_record_no_trailing_newline(void)
     remove_test_file();
 
     zassert_equal(
-        bacfile_posix_write_stream_data(test_file, 0, data, sizeof(data)),
+        bacfile_stdio_write_stream_data(test_file, 0, data, sizeof(data)),
         sizeof(data), NULL);
     /* last line without a newline is still a record */
     zassert_true(record_equals(0, "aa"), NULL);
     zassert_true(record_equals(1, "bb"), NULL);
     zassert_false(
-        bacfile_posix_read_record_data(test_file, 2, 0, buffer, sizeof(buffer)),
+        bacfile_stdio_read_record_data(test_file, 2, 0, buffer, sizeof(buffer)),
         NULL);
     /* append does not join the new record to the last line */
     zassert_true(record_write(-1, "cc"), NULL);
@@ -325,12 +326,12 @@ static void test_record_long_line(void)
 
     memset(data, 'x', sizeof(data));
     zassert_true(
-        bacfile_posix_write_record_data(test_file, -1, 0, data, sizeof(data)),
+        bacfile_stdio_write_record_data(test_file, -1, 0, data, sizeof(data)),
         NULL);
     zassert_true(record_write(-1, "next"), NULL);
     zassert_true(record_equals(1, "next"), NULL);
     zassert_true(
-        bacfile_posix_read_record_data(test_file, 0, 0, buffer, sizeof(buffer)),
+        bacfile_stdio_read_record_data(test_file, 0, 0, buffer, sizeof(buffer)),
         NULL);
     zassert_mem_equal(buffer, data, sizeof(data), NULL);
 
@@ -343,21 +344,21 @@ static void test_record_count(void)
 
     remove_test_file();
 
-    zassert_equal(bacfile_posix_record_count(test_file), 0U, NULL);
+    zassert_equal(bacfile_stdio_record_count(test_file), 0U, NULL);
     zassert_true(record_write(-1, "one"), NULL);
-    zassert_equal(bacfile_posix_record_count(test_file), 1U, NULL);
+    zassert_equal(bacfile_stdio_record_count(test_file), 1U, NULL);
     zassert_true(record_write(-1, ""), NULL);
-    zassert_equal(bacfile_posix_record_count(test_file), 2U, NULL);
+    zassert_equal(bacfile_stdio_record_count(test_file), 2U, NULL);
     zassert_true(record_write(3, "four"), NULL);
-    zassert_equal(bacfile_posix_record_count(test_file), 4U, NULL);
-    zassert_equal(bacfile_posix_record_count(NULL), 0U, NULL);
+    zassert_equal(bacfile_stdio_record_count(test_file), 4U, NULL);
+    zassert_equal(bacfile_stdio_record_count(NULL), 0U, NULL);
 
     remove_test_file();
     /* the last line without a newline is a record */
     zassert_equal(
-        bacfile_posix_write_stream_data(test_file, 0, data, sizeof(data)),
+        bacfile_stdio_write_stream_data(test_file, 0, data, sizeof(data)),
         sizeof(data), NULL);
-    zassert_equal(bacfile_posix_record_count(test_file), 3U, NULL);
+    zassert_equal(bacfile_stdio_record_count(test_file), 3U, NULL);
 
     remove_test_file();
 }
@@ -365,37 +366,37 @@ static void test_record_count(void)
 static void test_stream_write_past_end(void)
 {
     const uint8_t data[] = { 'A', 'B', 'C', 'D' };
-    uint8_t buffer[BACNET_FILE_POSIX_MAX_PAD_BYTES + sizeof(data)] = { 0xFF };
+    uint8_t buffer[BACNET_FILE_STDIO_MAX_PAD_BYTES + sizeof(data)] = { 0xFF };
     size_t len = 0;
     size_t i;
 
     remove_test_file();
 
-    len = bacfile_posix_write_stream_data(test_file, 0, data, sizeof(data));
+    len = bacfile_stdio_write_stream_data(test_file, 0, data, sizeof(data));
     zassert_equal(len, sizeof(data), NULL);
     /* a gap larger than the limit is rejected and the file is unchanged */
-    len = bacfile_posix_write_stream_data(
+    len = bacfile_stdio_write_stream_data(
         test_file, INT32_MAX, data, sizeof(data));
     zassert_equal(len, 0U, NULL);
-    len = bacfile_posix_write_stream_data(
+    len = bacfile_stdio_write_stream_data(
         test_file,
-        (int32_t)(sizeof(data) + BACNET_FILE_POSIX_MAX_PAD_BYTES + 1), data,
+        (int32_t)(sizeof(data) + BACNET_FILE_STDIO_MAX_PAD_BYTES + 1), data,
         sizeof(data));
     zassert_equal(len, 0U, NULL);
-    zassert_equal(bacfile_posix_file_size(test_file), sizeof(data), NULL);
+    zassert_equal(bacfile_stdio_file_size(test_file), sizeof(data), NULL);
     /* the largest allowed gap is zero filled */
-    len = bacfile_posix_write_stream_data(
-        test_file, (int32_t)(sizeof(data) + BACNET_FILE_POSIX_MAX_PAD_BYTES),
+    len = bacfile_stdio_write_stream_data(
+        test_file, (int32_t)(sizeof(data) + BACNET_FILE_STDIO_MAX_PAD_BYTES),
         data, sizeof(data));
     zassert_equal(len, sizeof(data), NULL);
     zassert_equal(
-        bacfile_posix_file_size(test_file),
-        2 * sizeof(data) + BACNET_FILE_POSIX_MAX_PAD_BYTES, NULL);
-    len = bacfile_posix_read_stream_data(
+        bacfile_stdio_file_size(test_file),
+        2 * sizeof(data) + BACNET_FILE_STDIO_MAX_PAD_BYTES, NULL);
+    len = bacfile_stdio_read_stream_data(
         test_file, (int32_t)sizeof(data), buffer,
-        BACNET_FILE_POSIX_MAX_PAD_BYTES);
-    zassert_equal(len, BACNET_FILE_POSIX_MAX_PAD_BYTES, NULL);
-    for (i = 0; i != BACNET_FILE_POSIX_MAX_PAD_BYTES; i++) {
+        BACNET_FILE_STDIO_MAX_PAD_BYTES);
+    zassert_equal(len, BACNET_FILE_STDIO_MAX_PAD_BYTES, NULL);
+    for (i = 0; i != BACNET_FILE_STDIO_MAX_PAD_BYTES; i++) {
         zassert_equal(buffer[i], 0U, NULL);
     }
 
@@ -404,7 +405,7 @@ static void test_stream_write_past_end(void)
 
 static void test_local_isolated_from_allowlist(void)
 {
-    const char *local_file = "bacfile_posix_local_key.tmp";
+    const char *local_file = "bacfile_stdio_local_key.tmp";
     const uint8_t key_bytes[] = "PRIVATE-KEY";
     uint8_t buffer[32] = { 0 };
 
@@ -412,25 +413,25 @@ static void test_local_isolated_from_allowlist(void)
     /* local_file is outside the allowed "files" directory */
     zassert_false(filename_path_valid(local_file), NULL);
     zassert_equal(
-        bacfile_posix_write_stream_data(
+        bacfile_stdio_write_stream_data(
             local_file, 0, key_bytes, sizeof(key_bytes) - 1),
         0, NULL);
     /* device-local I/O succeeds without allowlisting the key path */
     zassert_equal(
-        bacfile_posix_local_write_stream_data(
+        bacfile_stdio_local_write_stream_data(
             local_file, 0, key_bytes, sizeof(key_bytes) - 1),
         sizeof(key_bytes) - 1, NULL);
     zassert_equal(
-        bacfile_posix_local_file_size(local_file), sizeof(key_bytes) - 1, NULL);
+        bacfile_stdio_local_file_size(local_file), sizeof(key_bytes) - 1, NULL);
     zassert_equal(
-        bacfile_posix_local_read_stream_data(
+        bacfile_stdio_local_read_stream_data(
             local_file, 0, buffer, sizeof(buffer)),
         sizeof(key_bytes) - 1, NULL);
     zassert_equal(memcmp(buffer, key_bytes, sizeof(key_bytes) - 1), 0, NULL);
-    /* remote POSIX functions still reject the un-allowlisted file */
-    zassert_equal(bacfile_posix_file_size(local_file), 0, NULL);
+    /* remote stdio functions still reject the un-allowlisted file */
+    zassert_equal(bacfile_stdio_file_size(local_file), 0, NULL);
     zassert_equal(
-        bacfile_posix_read_stream_data(local_file, 0, buffer, sizeof(buffer)),
+        bacfile_stdio_read_stream_data(local_file, 0, buffer, sizeof(buffer)),
         0, NULL);
     (void)unlink(local_file);
 }
@@ -450,118 +451,118 @@ static void test_local_record_and_size_set(void)
     /* with no allowed directories, bare filename is rejected by public API */
     zassert_false(filename_path_valid(local_file), NULL);
     zassert_false(
-        bacfile_posix_write_record_data(
+        bacfile_stdio_write_record_data(
             local_file, 0, 0, rec0, sizeof(rec0) - 1),
         NULL);
     zassert_false(
-        bacfile_posix_read_record_data(
+        bacfile_stdio_read_record_data(
             local_file, 0, 0, buffer, sizeof(buffer)),
         NULL);
-    zassert_equal(bacfile_posix_record_count(local_file), 0U, NULL);
-    zassert_false(bacfile_posix_file_size_set(local_file, 0U), NULL);
+    zassert_equal(bacfile_stdio_record_count(local_file), 0U, NULL);
+    zassert_false(bacfile_stdio_file_size_set(local_file, 0U), NULL);
 
     /* local record write: success cases (create, append, shrink in place) */
     zassert_true(
-        bacfile_posix_local_write_record_data(
+        bacfile_stdio_local_write_record_data(
             local_file, 0, 0, rec0, sizeof(rec0) - 1),
         NULL);
     zassert_true(
-        bacfile_posix_local_write_record_data(
+        bacfile_stdio_local_write_record_data(
             local_file, -1, 0, rec1, sizeof(rec1) - 1),
         NULL);
     /* local record count: success case */
-    zassert_equal(bacfile_posix_local_record_count(local_file), 2U, NULL);
+    zassert_equal(bacfile_stdio_local_record_count(local_file), 2U, NULL);
     /* public record count still rejects the bare filename */
-    zassert_equal(bacfile_posix_record_count(local_file), 0U, NULL);
+    zassert_equal(bacfile_stdio_record_count(local_file), 0U, NULL);
 
     /* local record read: success cases */
     zassert_true(
-        bacfile_posix_local_read_record_data(
+        bacfile_stdio_local_read_record_data(
             local_file, 0, 0, buffer, sizeof(buffer)),
         NULL);
     zassert_equal(memcmp(buffer, rec0, sizeof(rec0) - 1), 0, NULL);
     zassert_true(
-        bacfile_posix_local_read_record_data(
+        bacfile_stdio_local_read_record_data(
             local_file, 1, 0, buffer, sizeof(buffer)),
         NULL);
     zassert_equal(memcmp(buffer, rec1, sizeof(rec1) - 1), 0, NULL);
     /* public record read still rejects the bare filename */
     zassert_false(
-        bacfile_posix_read_record_data(
+        bacfile_stdio_read_record_data(
             local_file, 0, 0, buffer, sizeof(buffer)),
         NULL);
 
     /* replacing with a shorter record exercises file_truncate on local path */
     zassert_true(
-        bacfile_posix_local_write_record_data(
+        bacfile_stdio_local_write_record_data(
             local_file, 0, 0, rec0_short, sizeof(rec0_short) - 1),
         NULL);
-    zassert_equal(bacfile_posix_local_record_count(local_file), 2U, NULL);
+    zassert_equal(bacfile_stdio_local_record_count(local_file), 2U, NULL);
     zassert_true(
-        bacfile_posix_local_read_record_data(
+        bacfile_stdio_local_read_record_data(
             local_file, 0, 0, buffer, sizeof(buffer)),
         NULL);
     zassert_equal(strcmp((const char *)buffer, "r0"), 0, NULL);
     zassert_true(
-        bacfile_posix_local_read_record_data(
+        bacfile_stdio_local_read_record_data(
             local_file, 1, 0, buffer, sizeof(buffer)),
         NULL);
     zassert_equal(strcmp((const char *)buffer, "record-one"), 0, NULL);
 
     /* local record write: error cases */
     zassert_false(
-        bacfile_posix_local_write_record_data(
+        bacfile_stdio_local_write_record_data(
             local_file, -2, 0, rec0, sizeof(rec0) - 1),
         NULL);
     zassert_false(
-        bacfile_posix_local_write_record_data(NULL, 0, 0, rec0, 1), NULL);
+        bacfile_stdio_local_write_record_data(NULL, 0, 0, rec0, 1), NULL);
     zassert_false(
-        bacfile_posix_local_write_record_data("", 0, 0, rec0, 1), NULL);
+        bacfile_stdio_local_write_record_data("", 0, 0, rec0, 1), NULL);
     zassert_false(
-        bacfile_posix_local_write_record_data(local_file, 0, 0, NULL, 1), NULL);
+        bacfile_stdio_local_write_record_data(local_file, 0, 0, NULL, 1), NULL);
 
     /* local record read: error cases */
     zassert_false(
-        bacfile_posix_local_read_record_data(local_file, 0, 0, NULL, 8), NULL);
+        bacfile_stdio_local_read_record_data(local_file, 0, 0, NULL, 8), NULL);
     zassert_false(
-        bacfile_posix_local_read_record_data(
+        bacfile_stdio_local_read_record_data(
             local_file, -1, 0, buffer, sizeof(buffer)),
         NULL);
     zassert_false(
-        bacfile_posix_local_read_record_data(
+        bacfile_stdio_local_read_record_data(
             NULL, 0, 0, buffer, sizeof(buffer)),
         NULL);
     zassert_false(
-        bacfile_posix_local_read_record_data("", 0, 0, buffer, sizeof(buffer)),
+        bacfile_stdio_local_read_record_data("", 0, 0, buffer, sizeof(buffer)),
         NULL);
     zassert_false(
-        bacfile_posix_local_read_record_data(
+        bacfile_stdio_local_read_record_data(
             local_file, 2, 0, buffer, sizeof(buffer)),
         NULL);
 
     /* local record count: error cases */
-    zassert_equal(bacfile_posix_local_record_count(NULL), 0U, NULL);
-    zassert_equal(bacfile_posix_local_record_count(""), 0U, NULL);
+    zassert_equal(bacfile_stdio_local_record_count(NULL), 0U, NULL);
+    zassert_equal(bacfile_stdio_local_record_count(""), 0U, NULL);
 
     /* local file-size-set: error cases and success cases */
-    current_size = bacfile_posix_local_file_size(local_file);
+    current_size = bacfile_stdio_local_file_size(local_file);
     zassert_true(current_size > 0U, NULL);
-    zassert_false(bacfile_posix_local_file_size_set(NULL, 0U), NULL);
-    zassert_false(bacfile_posix_local_file_size_set("", 0U), NULL);
+    zassert_false(bacfile_stdio_local_file_size_set(NULL, 0U), NULL);
+    zassert_false(bacfile_stdio_local_file_size_set("", 0U), NULL);
     zassert_false(
-        bacfile_posix_local_file_size_set(local_file, current_size + 10U),
+        bacfile_stdio_local_file_size_set(local_file, current_size + 10U),
         NULL);
     /* public file-size-set still rejects the bare filename */
-    zassert_false(bacfile_posix_file_size_set(local_file, current_size), NULL);
-    zassert_false(bacfile_posix_file_size_set(local_file, 0U), NULL);
+    zassert_false(bacfile_stdio_file_size_set(local_file, current_size), NULL);
+    zassert_false(bacfile_stdio_file_size_set(local_file, 0U), NULL);
     /* same size succeeds as no-op, zero truncates */
     zassert_true(
-        bacfile_posix_local_file_size_set(local_file, current_size), NULL);
+        bacfile_stdio_local_file_size_set(local_file, current_size), NULL);
     zassert_equal(
-        bacfile_posix_local_file_size(local_file), current_size, NULL);
-    zassert_true(bacfile_posix_local_file_size_set(local_file, 0U), NULL);
-    zassert_equal(bacfile_posix_local_file_size(local_file), 0U, NULL);
-    zassert_equal(bacfile_posix_local_record_count(local_file), 0U, NULL);
+        bacfile_stdio_local_file_size(local_file), current_size, NULL);
+    zassert_true(bacfile_stdio_local_file_size_set(local_file, 0U), NULL);
+    zassert_equal(bacfile_stdio_local_file_size(local_file), 0U, NULL);
+    zassert_equal(bacfile_stdio_local_record_count(local_file), 0U, NULL);
 
     (void)unlink(local_file);
     zassert_true(filename_allowed_dir_add(test_dir), NULL);
@@ -569,12 +570,12 @@ static void test_local_record_and_size_set(void)
 
 static void test_denied_path_resolution(void)
 {
-    const char *key_rel = "files/bacfile_posix_denied_key.tmp";
-    const char *key_dot = "./files/bacfile_posix_denied_key.tmp";
-    const char *key_symlink = "files/bacfile_posix_denied_symlink.tmp";
-    const char *key_hardlink = "files/bacfile_posix_denied_hardlink.tmp";
-    const char *other_rel = "files/bacfile_posix_other.tmp";
-    const char *future_rel = "files/bacfile_posix_future_key.tmp";
+    const char *key_rel = "files/bacfile_stdio_denied_key.tmp";
+    const char *key_dot = "./files/bacfile_stdio_denied_key.tmp";
+    const char *key_symlink = "files/bacfile_stdio_denied_symlink.tmp";
+    const char *key_hardlink = "files/bacfile_stdio_denied_hardlink.tmp";
+    const char *other_rel = "files/bacfile_stdio_other.tmp";
+    const char *future_rel = "files/bacfile_stdio_future_key.tmp";
     const char *missing_dir_rel = "nodir_bacfile_test/future_key.tmp";
     const uint8_t key_bytes[] = "PRIVATE-KEY-SECRET";
     const uint8_t other_bytes[] = "PUBLIC-CERT-DATA";
@@ -604,61 +605,61 @@ static void test_denied_path_resolution(void)
         NULL);
 
     /* Create the private key and a sibling file via local helpers */
-    len = bacfile_posix_local_write_stream_data(
+    len = bacfile_stdio_local_write_stream_data(
         key_rel, 0, key_bytes, sizeof(key_bytes) - 1);
     zassert_equal(len, sizeof(key_bytes) - 1, NULL);
-    len = bacfile_posix_local_write_stream_data(
+    len = bacfile_stdio_local_write_stream_data(
         other_rel, 0, other_bytes, sizeof(other_bytes) - 1);
     zassert_equal(len, sizeof(other_bytes) - 1, NULL);
 
-    /* Register POSIX same-file callback via bacfile_posix_init() */
-    bacfile_posix_init();
+    /* Register the host file-identity check via bacfile_port_init() */
+    bacfile_port_init();
 
     /* Case 1: denied path given with leading "./" */
     filename_denied_path_clear();
     zassert_true(filename_denied_path_add(key_dot), NULL);
     zassert_true(filename_path_denied(key_rel), NULL);
     zassert_false(filename_path_denied(other_rel), NULL);
-    zassert_equal(bacfile_posix_file_size(key_rel), 0U, NULL);
+    zassert_equal(bacfile_stdio_file_size(key_rel), 0U, NULL);
     zassert_equal(
-        bacfile_posix_read_stream_data(key_rel, 0, buffer, sizeof(buffer)), 0U,
+        bacfile_stdio_read_stream_data(key_rel, 0, buffer, sizeof(buffer)), 0U,
         NULL);
     zassert_equal(
-        bacfile_posix_write_stream_data(key_rel, 0, other_bytes, 4U), 0U, NULL);
+        bacfile_stdio_write_stream_data(key_rel, 0, other_bytes, 4U), 0U, NULL);
     /* Device-local access to the key still works */
-    len = bacfile_posix_local_read_stream_data(
+    len = bacfile_stdio_local_read_stream_data(
         key_rel, 0, buffer, sizeof(buffer));
     zassert_equal(len, sizeof(key_bytes) - 1, NULL);
     zassert_equal(memcmp(buffer, key_bytes, sizeof(key_bytes) - 1), 0, NULL);
     /* Sibling file in the same allowed directory remains accessible */
-    len = bacfile_posix_read_stream_data(other_rel, 0, buffer, sizeof(buffer));
+    len = bacfile_stdio_read_stream_data(other_rel, 0, buffer, sizeof(buffer));
     zassert_equal(len, sizeof(other_bytes) - 1, NULL);
 
     /* Case 2: denied path given as an absolute path */
     filename_denied_path_clear();
     zassert_true(filename_denied_path_add(key_abs), NULL);
-    zassert_true(bacfile_posix_same_file(key_rel, key_abs), NULL);
+    zassert_true(bacfile_same_file(key_rel, key_abs), NULL);
     zassert_true(filename_path_denied(key_rel), NULL);
     zassert_false(filename_path_denied(other_rel), NULL);
     zassert_equal(
-        bacfile_posix_read_stream_data(key_rel, 0, buffer, sizeof(buffer)), 0U,
+        bacfile_stdio_read_stream_data(key_rel, 0, buffer, sizeof(buffer)), 0U,
         NULL);
 
     /* Case 3: symlink and hardlink aliases to the denied file */
-    if (symlink("bacfile_posix_denied_key.tmp", key_symlink) == 0) {
-        zassert_true(bacfile_posix_same_file(key_symlink, key_abs), NULL);
+    if (symlink("bacfile_stdio_denied_key.tmp", key_symlink) == 0) {
+        zassert_true(bacfile_same_file(key_symlink, key_abs), NULL);
         zassert_true(filename_path_denied(key_symlink), NULL);
         zassert_equal(
-            bacfile_posix_read_stream_data(
+            bacfile_stdio_read_stream_data(
                 key_symlink, 0, buffer, sizeof(buffer)),
             0U, NULL);
         (void)unlink(key_symlink);
     }
     if (link(key_rel, key_hardlink) == 0) {
-        zassert_true(bacfile_posix_same_file(key_hardlink, key_abs), NULL);
+        zassert_true(bacfile_same_file(key_hardlink, key_abs), NULL);
         zassert_true(filename_path_denied(key_hardlink), NULL);
         zassert_equal(
-            bacfile_posix_read_stream_data(
+            bacfile_stdio_read_stream_data(
                 key_hardlink, 0, buffer, sizeof(buffer)),
             0U, NULL);
         (void)unlink(key_hardlink);
@@ -669,7 +670,7 @@ static void test_denied_path_resolution(void)
     zassert_true(filename_denied_path_add(future_abs), NULL);
     zassert_true(filename_path_denied(future_rel), NULL);
     zassert_equal(
-        bacfile_posix_write_stream_data(future_rel, 0, other_bytes, 4U), 0U,
+        bacfile_stdio_write_stream_data(future_rel, 0, other_bytes, 4U), 0U,
         NULL);
 
     /* Case 5: non-existent denied file in non-existent directory */
@@ -692,7 +693,7 @@ void test_main(void)
     zassert_true(filename_allowed_dir_add(test_dir), NULL);
 
     ztest_test_suite(
-        bacfile_posix_tests, ztest_unit_test(test_stream_read_write_append),
+        bacfile_stdio_tests, ztest_unit_test(test_stream_read_write_append),
         ztest_unit_test(test_file_size_set_no_resize),
         ztest_unit_test(test_stream_write_past_end),
         ztest_unit_test(test_invalid_parameters),
@@ -708,6 +709,6 @@ void test_main(void)
         ztest_unit_test(test_local_record_and_size_set),
         ztest_unit_test(test_denied_path_resolution));
 
-    ztest_run_test_suite(bacfile_posix_tests);
+    ztest_run_test_suite(bacfile_stdio_tests);
     filename_allowed_dir_clear();
 }

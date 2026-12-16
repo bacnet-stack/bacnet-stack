@@ -1,6 +1,13 @@
 /**
  * @file
- * @brief A POSIX BACnet File Object implementation.
+ * @brief A stdio BACnet File object implementation.
+ * @details The public bacfile_stdio_* functions enforce filename_path_valid()
+ *  and the configured directory allowlist for remote BACnet AtomicReadFile,
+ *  AtomicWriteFile, and File object requests. The bacfile_stdio_local_*
+ *  variants skip the remote directory allowlist and are only for device-local
+ *  files (such as backup files or private keys) that BACnet clients cannot
+ *  reach. File identity checks that need the operating system stay in the
+ *  port bacfile-init.c.
  * @author Steve Karg
  * @date 2005
  * @copyright SPDX-License-Identifier: MIT
@@ -11,23 +18,13 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#include <ctype.h>
-#else
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
 #include "bacnet/basic/object/bacfile.h"
 #include "bacnet/basic/sys/debug.h"
 #include "bacnet/basic/sys/filename.h"
 /* me! */
-#include "bacfile-posix.h"
+#include "bacnet/basic/sys/bstdiofs.h"
 
 /**
  * @brief Determines the file size for a given file
@@ -55,7 +52,7 @@ static long fsize(FILE *pFile)
  * @param pathname - name of the file to get the size for
  * @return file size in bytes, or 0 if not found
  */
-size_t bacfile_posix_local_file_size(const char *pathname)
+size_t bacfile_stdio_local_file_size(const char *pathname)
 {
     FILE *pFile = NULL;
     long file_position = 0;
@@ -84,13 +81,13 @@ size_t bacfile_posix_local_file_size(const char *pathname)
  * @param  pathname - name of the file to get the size for
  * @return  file size in bytes, or 0 if not found
  */
-size_t bacfile_posix_file_size(const char *pathname)
+size_t bacfile_stdio_file_size(const char *pathname)
 {
     if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return 0;
     }
 
-    return bacfile_posix_local_file_size(pathname);
+    return bacfile_stdio_local_file_size(pathname);
 }
 
 /**
@@ -109,7 +106,7 @@ static bool file_truncate(const char *pathname, size_t file_size)
     size_t chunk_size = 0;
     uint8_t buffer[256] = { 0 };
 
-    if (file_size >= bacfile_posix_local_file_size(pathname)) {
+    if (file_size >= bacfile_stdio_local_file_size(pathname)) {
         return false;
     }
     pFile = fopen(pathname, "rb");
@@ -168,7 +165,7 @@ cleanup:
  * @param file_size - value of the file size property
  * @return true if the file now has the requested size
  */
-bool bacfile_posix_local_file_size_set(const char *pathname, size_t file_size)
+bool bacfile_stdio_local_file_size_set(const char *pathname, size_t file_size)
 {
     FILE *pFile = NULL;
     size_t current_size = 0;
@@ -195,7 +192,7 @@ bool bacfile_posix_local_file_size_set(const char *pathname, size_t file_size)
     }
 
     /* Read current size and return early if no resize is needed. */
-    current_size = bacfile_posix_local_file_size(pathname);
+    current_size = bacfile_stdio_local_file_size(pathname);
     if (file_size == current_size) {
         return true;
     }
@@ -213,14 +210,14 @@ bool bacfile_posix_local_file_size_set(const char *pathname, size_t file_size)
  * @param file_size - value of the file size property
  * @return true if the file now has the requested size
  */
-bool bacfile_posix_file_size_set(const char *pathname, size_t file_size)
+bool bacfile_stdio_file_size_set(const char *pathname, size_t file_size)
 {
     /* Validate the input path before doing any file operations. */
     if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return false;
     }
 
-    return bacfile_posix_local_file_size_set(pathname, file_size);
+    return bacfile_stdio_local_file_size_set(pathname, file_size);
 }
 
 /**
@@ -233,7 +230,7 @@ bool bacfile_posix_file_size_set(const char *pathname, size_t file_size)
  * @param fileDataLen - size of the data buffer
  * @return number of bytes read, or 0 if not successful
  */
-size_t bacfile_posix_local_read_stream_data(
+size_t bacfile_stdio_local_read_stream_data(
     const char *pathname,
     int32_t fileStartPosition,
     uint8_t *fileData,
@@ -275,7 +272,7 @@ size_t bacfile_posix_local_read_stream_data(
  * @param fileDataLen - size of the data buffer
  * @return number of bytes read, or 0 if not successful
  */
-size_t bacfile_posix_read_stream_data(
+size_t bacfile_stdio_read_stream_data(
     const char *pathname,
     int32_t fileStartPosition,
     uint8_t *fileData,
@@ -285,7 +282,7 @@ size_t bacfile_posix_read_stream_data(
         return 0;
     }
 
-    return bacfile_posix_local_read_stream_data(
+    return bacfile_stdio_local_read_stream_data(
         pathname, fileStartPosition, fileData, fileDataLen);
 }
 
@@ -299,7 +296,7 @@ size_t bacfile_posix_read_stream_data(
  * @param fileDataLen - size of the data buffer
  * @return number of bytes written, or 0 if not successful
  */
-size_t bacfile_posix_local_write_stream_data(
+size_t bacfile_stdio_local_write_stream_data(
     const char *pathname,
     int32_t fileStartPosition,
     const uint8_t *fileData,
@@ -329,7 +326,7 @@ size_t bacfile_posix_local_write_stream_data(
             if ((size < 0) ||
                 ((fileStartPosition > size) &&
                  ((fileStartPosition - size) >
-                  BACNET_FILE_POSIX_MAX_PAD_BYTES))) {
+                  BACNET_FILE_STDIO_MAX_PAD_BYTES))) {
                 fclose(pFile);
                 return 0;
             }
@@ -364,10 +361,10 @@ size_t bacfile_posix_local_write_stream_data(
  * @param fileData - data buffer to write from
  * @param fileDataLen - size of the data buffer
  * @return number of bytes written, or 0 if not successful
- * @note A write that starts more than BACNET_FILE_POSIX_MAX_PAD_BYTES past
+ * @note A write that starts more than BACNET_FILE_STDIO_MAX_PAD_BYTES past
  *  the end of the file fails.
  */
-size_t bacfile_posix_write_stream_data(
+size_t bacfile_stdio_write_stream_data(
     const char *pathname,
     int32_t fileStartPosition,
     const uint8_t *fileData,
@@ -377,7 +374,7 @@ size_t bacfile_posix_write_stream_data(
         return 0;
     }
 
-    return bacfile_posix_local_write_stream_data(
+    return bacfile_stdio_local_write_stream_data(
         pathname, fileStartPosition, fileData, fileDataLen);
 }
 
@@ -416,7 +413,7 @@ static bool record_line_copy(FILE *src, FILE *dst)
  * @param pathname - name of the file
  * @return number of records, or 0 if the file is not found
  */
-size_t bacfile_posix_local_record_count(const char *pathname)
+size_t bacfile_stdio_local_record_count(const char *pathname)
 {
     FILE *pFile;
     size_t count = 0;
@@ -439,13 +436,13 @@ size_t bacfile_posix_local_record_count(const char *pathname)
  * @param pathname - name of the file
  * @return number of records, or 0 if the file is not found
  */
-size_t bacfile_posix_record_count(const char *pathname)
+size_t bacfile_stdio_record_count(const char *pathname)
 {
     if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return 0;
     }
 
-    return bacfile_posix_local_record_count(pathname);
+    return bacfile_stdio_local_record_count(pathname);
 }
 
 /**
@@ -505,7 +502,7 @@ static bool file_move(FILE *pFile, long from, long to, long len, bool ascending)
  *  if the file has fewer records than the target record.
  * @param pathname - name of the file to write to
  * @param target - record number, 0..N; fails if padding would exceed
- *  BACNET_FILE_POSIX_MAX_PAD_RECORDS
+ *  BACNET_FILE_STDIO_MAX_PAD_RECORDS
  * @param fileData - record data
  * @param fileDataLen - size of the record data
  * @return true if successful
@@ -562,7 +559,7 @@ static bool record_replace(
         if (unterminated) {
             records++;
         }
-        if ((target - records) > BACNET_FILE_POSIX_MAX_PAD_RECORDS) {
+        if ((target - records) > BACNET_FILE_STDIO_MAX_PAD_RECORDS) {
             fclose(pFile);
             return false;
         }
@@ -691,7 +688,7 @@ record_append(const char *pathname, const uint8_t *fileData, size_t fileDataLen)
  *  and fileIndexRecord can be ignored.
  *  If the parameter exceeds the actual number of records,
  *  the file is extended with empty records, up to
- *  BACNET_FILE_POSIX_MAX_PAD_RECORDS, otherwise the write fails.
+ *  BACNET_FILE_STDIO_MAX_PAD_RECORDS, otherwise the write fails.
  * @param fileIndexRecord - index of the record to write
  * @param fileData - record data to write; one trailing newline is ignored
  * @param fileDataLen - size of the record data
@@ -700,7 +697,7 @@ record_append(const char *pathname, const uint8_t *fileData, size_t fileDataLen)
  *  A record that contains a newline other than a single trailing one
  *  cannot be stored.
  */
-bool bacfile_posix_local_write_record_data(
+bool bacfile_stdio_local_write_record_data(
     const char *pathname,
     int32_t fileStartRecord,
     size_t fileIndexRecord,
@@ -744,7 +741,7 @@ bool bacfile_posix_local_write_record_data(
  *  and fileIndexRecord can be ignored.
  *  If the parameter exceeds the actual number of records,
  *  the file is extended with empty records, up to
- *  BACNET_FILE_POSIX_MAX_PAD_RECORDS, otherwise the write fails.
+ *  BACNET_FILE_STDIO_MAX_PAD_RECORDS, otherwise the write fails.
  * @param fileIndexRecord - index of the record to write
  * @param fileData - record data to write; one trailing newline is ignored
  * @param fileDataLen - size of the record data
@@ -753,7 +750,7 @@ bool bacfile_posix_local_write_record_data(
  *  A record that contains a newline other than a single trailing one
  *  cannot be stored.
  */
-bool bacfile_posix_write_record_data(
+bool bacfile_stdio_write_record_data(
     const char *pathname,
     int32_t fileStartRecord,
     size_t fileIndexRecord,
@@ -764,7 +761,7 @@ bool bacfile_posix_write_record_data(
         return false;
     }
 
-    return bacfile_posix_local_write_record_data(
+    return bacfile_stdio_local_write_record_data(
         pathname, fileStartRecord, fileIndexRecord, fileData, fileDataLen);
 }
 
@@ -785,7 +782,7 @@ bool bacfile_posix_write_record_data(
  *  remainder of the buffer is zero filled. A record longer than the
  *  buffer is truncated.
  */
-bool bacfile_posix_local_read_record_data(
+bool bacfile_stdio_local_read_record_data(
     const char *pathname,
     int32_t fileStartRecord,
     size_t fileIndexRecord,
@@ -851,7 +848,7 @@ bool bacfile_posix_local_read_record_data(
  *  remainder of the buffer is zero filled. A record longer than the
  *  buffer is truncated.
  */
-bool bacfile_posix_read_record_data(
+bool bacfile_stdio_read_record_data(
     const char *pathname,
     int32_t fileStartRecord,
     size_t fileIndexRecord,
@@ -862,194 +859,26 @@ bool bacfile_posix_read_record_data(
         return false;
     }
 
-    return bacfile_posix_local_read_record_data(
+    return bacfile_stdio_local_read_record_data(
         pathname, fileStartRecord, fileIndexRecord, fileData, fileDataLen);
 }
 
-#if !defined(_WIN32)
 /**
- * @brief Split a POSIX pathname into its parent directory and basename.
- * @param pathname Input pathname.
- * @param dir Output buffer for parent directory.
- * @param dir_size Size of dir buffer in bytes (including NUL).
- * @param base Receives pointer to basename within pathname.
- * @return true if split succeeded, false otherwise.
+ * @brief Register the stdio file callbacks.
+ *  The port bacfile_port_init() also registers the host file-identity check.
  */
-static bool posix_split_parent_and_base(
-    const char *pathname, char *dir, size_t dir_size, const char **base)
+void bacfile_stdio_init(void)
 {
-    const char *slash;
-    size_t dir_len;
-
-    if (!pathname || (pathname[0] == '\0') || !dir || (dir_size < 2U) ||
-        !base) {
-        return false;
-    }
-    slash = strrchr(pathname, '/');
-    if (!slash) {
-        dir[0] = '.';
-        dir[1] = '\0';
-        *base = pathname;
-        return true;
-    }
-    if (slash[1] == '\0') {
-        return false;
-    }
-    if (slash == pathname) {
-        dir[0] = '/';
-        dir[1] = '\0';
-    } else {
-        dir_len = (size_t)(slash - pathname);
-        if (dir_len >= dir_size) {
-            return false;
-        }
-        memcpy(dir, pathname, dir_len);
-        dir[dir_len] = '\0';
-    }
-    *base = slash + 1;
-
-    return true;
-}
-
-/**
- * @brief Build an absolute pathname by prepending cwd when pathname is
- *  relative.
- * @param pathname Input pathname.
- * @param cwd Current working directory.
- * @param out Output buffer.
- * @param out_size Size of output buffer in bytes (including NUL).
- * @return true if output buffer holds the result, false otherwise.
- */
-static bool posix_make_absolute_path(
-    const char *pathname, const char *cwd, char *out, size_t out_size)
-{
-    int written;
-
-    if (!pathname || !cwd || !out || (out_size == 0U)) {
-        return false;
-    }
-    if (pathname[0] == '/') {
-        written = snprintf(out, out_size, "%s", pathname);
-    } else {
-        written = snprintf(out, out_size, "%s/%s", cwd, pathname);
-    }
-
-    return (written > 0) && ((size_t)written < out_size);
-}
-#endif
-
-/**
- * @brief Determine whether two pathnames refer to the same underlying file.
- *  Resolves relative vs. absolute paths, redundant segments, symlinks,
- *  hardlinks, and case-insensitive filesystems where supported by the OS.
- * @param path1 First pathname.
- * @param path2 Second pathname.
- * @return true if both paths resolve to the same file, false otherwise.
- */
-bool bacfile_posix_same_file(const char *path1, const char *path2)
-{
-#if defined(_WIN32)
-    HANDLE h1 = INVALID_HANDLE_VALUE;
-    HANDLE h2 = INVALID_HANDLE_VALUE;
-    BY_HANDLE_FILE_INFORMATION info1;
-    BY_HANDLE_FILE_INFORMATION info2;
-    char full1[1024];
-    char full2[1024];
-    size_t i;
-    bool same = false;
-
-    if (!path1 || !path2 || (path1[0] == '\0') || (path2[0] == '\0')) {
-        return false;
-    }
-    h1 = CreateFileA(
-        path1, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    h2 = CreateFileA(
-        path2, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if ((h1 != INVALID_HANDLE_VALUE) && (h2 != INVALID_HANDLE_VALUE)) {
-        if (GetFileInformationByHandle(h1, &info1) &&
-            GetFileInformationByHandle(h2, &info2)) {
-            same = (info1.dwVolumeSerialNumber == info2.dwVolumeSerialNumber) &&
-                (info1.nFileIndexHigh == info2.nFileIndexHigh) &&
-                (info1.nFileIndexLow == info2.nFileIndexLow);
-        }
-        CloseHandle(h1);
-        CloseHandle(h2);
-        return same;
-    }
-    if (h1 != INVALID_HANDLE_VALUE) {
-        CloseHandle(h1);
-    }
-    if (h2 != INVALID_HANDLE_VALUE) {
-        CloseHandle(h2);
-    }
-    if ((_fullpath(full1, path1, sizeof(full1)) != NULL) &&
-        (_fullpath(full2, path2, sizeof(full2)) != NULL)) {
-        for (i = 0U; (full1[i] != '\0') && (full2[i] != '\0'); i++) {
-            if (tolower((unsigned char)full1[i]) !=
-                tolower((unsigned char)full2[i])) {
-                return false;
-            }
-        }
-        return (full1[i] == '\0') && (full2[i] == '\0');
-    }
-
-    return false;
-#else
-    struct stat st1;
-    struct stat st2;
-    char dir1[1024];
-    char dir2[1024];
-    const char *base1 = NULL;
-    const char *base2 = NULL;
-    char cwd[1024];
-    char abs1[1024];
-    char abs2[1024];
-
-    if (!path1 || !path2 || (path1[0] == '\0') || (path2[0] == '\0')) {
-        return false;
-    }
-    if ((stat(path1, &st1) == 0) && (stat(path2, &st2) == 0)) {
-        return (st1.st_dev == st2.st_dev) && (st1.st_ino == st2.st_ino);
-    }
-    /* One or both files may not exist yet; compare parent directory identity
-       and basename so non-existent targets in existing directories match. */
-    if (posix_split_parent_and_base(path1, dir1, sizeof(dir1), &base1) &&
-        posix_split_parent_and_base(path2, dir2, sizeof(dir2), &base2) &&
-        (strcmp(base1, base2) == 0)) {
-        if ((stat(dir1, &st1) == 0) && (stat(dir2, &st2) == 0)) {
-            return (st1.st_dev == st2.st_dev) && (st1.st_ino == st2.st_ino);
-        }
-    }
-    /* Final fallback when even the parent directory does not exist yet. */
-    if (getcwd(cwd, sizeof(cwd)) != NULL) {
-        if (posix_make_absolute_path(path1, cwd, abs1, sizeof(abs1)) &&
-            posix_make_absolute_path(path2, cwd, abs2, sizeof(abs2))) {
-            return strcmp(abs1, abs2) == 0;
-        }
-    }
-
-    return false;
-#endif
-}
-
-/**
- * @brief Initializes the object data
- */
-void bacfile_posix_init(void)
-{
-    filename_path_same_file_callback_set(bacfile_posix_same_file);
-    bacfile_write_stream_data_callback_set(bacfile_posix_write_stream_data);
-    bacfile_read_stream_data_callback_set(bacfile_posix_read_stream_data);
-    bacfile_write_record_data_callback_set(bacfile_posix_write_record_data);
-    bacfile_read_record_data_callback_set(bacfile_posix_read_record_data);
-    bacfile_file_size_callback_set(bacfile_posix_file_size);
-    bacfile_record_count_callback_set(bacfile_posix_record_count);
-    bacfile_file_size_set_callback_set(bacfile_posix_file_size_set);
-    bacfile_local_file_size_callback_set(bacfile_posix_local_file_size);
+    bacfile_write_stream_data_callback_set(bacfile_stdio_write_stream_data);
+    bacfile_read_stream_data_callback_set(bacfile_stdio_read_stream_data);
+    bacfile_write_record_data_callback_set(bacfile_stdio_write_record_data);
+    bacfile_read_record_data_callback_set(bacfile_stdio_read_record_data);
+    bacfile_file_size_callback_set(bacfile_stdio_file_size);
+    bacfile_record_count_callback_set(bacfile_stdio_record_count);
+    bacfile_file_size_set_callback_set(bacfile_stdio_file_size_set);
+    bacfile_local_file_size_callback_set(bacfile_stdio_local_file_size);
     bacfile_local_read_stream_data_callback_set(
-        bacfile_posix_local_read_stream_data);
+        bacfile_stdio_local_read_stream_data);
     bacfile_local_write_stream_data_callback_set(
-        bacfile_posix_local_write_stream_data);
+        bacfile_stdio_local_write_stream_data);
 }

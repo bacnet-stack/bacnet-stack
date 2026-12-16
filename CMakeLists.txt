@@ -634,6 +634,8 @@ add_library(${PROJECT_NAME}
   src/bacnet/basic/sys/bramfs.h
   src/bacnet/basic/sys/bsramfs.c
   src/bacnet/basic/sys/bsramfs.h
+  src/bacnet/basic/sys/bstdiofs.c
+  src/bacnet/basic/sys/bstdiofs.h
   src/bacnet/basic/sys/color_rgb.c
   src/bacnet/basic/sys/color_rgb.h
   src/bacnet/basic/sys/days.c
@@ -831,13 +833,12 @@ elseif(${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
   set(BACNET_PORT_DIRECTORY_PATH ${CMAKE_CURRENT_LIST_DIR}/ports/linux)
   target_link_libraries(${PROJECT_NAME} PUBLIC m)
   add_compile_definitions(BACNET_PORT=linux)
-  include_directories(ports/posix)
 
   target_sources(${PROJECT_NAME} PRIVATE
     ports/linux/bacport.h
     ports/linux/datetime-init.c
-    ports/posix/bacfile-posix.c
-    ports/posix/bacfile-posix.h
+    ports/linux/bacfile-init.c
+    ports/linux/bacfile-init.h
     $<$<BOOL:${BACDL_BIP}>:ports/linux/bip-init.c>
     $<$<BOOL:${BACDL_BIP6}>:ports/linux/bip6.c>
     $<$<BOOL:${BACDL_ARCNET}>:ports/linux/arcnet.c>
@@ -864,12 +865,10 @@ elseif(WIN32)
     $<$<BOOL:${BACDL_BIP} OR BOOL:${BACDL_BIP6}>:ws2_32>
     $<$<BOOL:${BACDL_BIP} OR BOOL:${BACDL_BIP6}>:iphlpapi>)
 
-  include_directories(ports/posix)
-
   target_sources(${PROJECT_NAME} PRIVATE
     ports/win32/bacport.h
-    ports/posix/bacfile-posix.c
-    ports/posix/bacfile-posix.h
+    ports/win32/bacfile-init.c
+    ports/win32/bacfile-init.h
     $<$<BOOL:${BACDL_BIP6}>:ports/win32/bip6.c>
     $<$<BOOL:${BACDL_BIP}>:ports/win32/bip-init.c>
     ports/win32/datetime-init.c
@@ -916,12 +915,11 @@ elseif(APPLE)
   set(BACNET_PORT_DIRECTORY_PATH ${CMAKE_CURRENT_LIST_DIR}/ports/bsd)
   add_compile_definitions(BACNET_PORT=bsd)
   add_compile_definitions(USE_MACH_TIME)
-  include_directories(ports/posix)
 
   target_sources(${PROJECT_NAME} PRIVATE
     ports/bsd/bacport.h
-    ports/posix/bacfile-posix.c
-    ports/posix/bacfile-posix.h
+    ports/bsd/bacfile-init.c
+    ports/bsd/bacfile-init.h
     $<$<BOOL:${BACDL_BIP}>:ports/bsd/bip-init.c>
     $<$<BOOL:${BACDL_BIP6}>:ports/bsd/bip6.c>
     $<$<BOOL:${BACDL_MSTP}>:ports/bsd/rs485.c>
@@ -958,7 +956,6 @@ elseif(APPLE)
 elseif(${CMAKE_SYSTEM_NAME} STREQUAL "FreeBSD")
   message(STATUS "BACNET: building for FreeBSD")
   set(BACNET_PORT_DIRECTORY_PATH ${CMAKE_CURRENT_LIST_DIR}/ports/bsd)
-  include_directories(ports/posix)
   link_directories(/usr/lib)
   link_libraries(c)
   link_libraries(m)
@@ -974,8 +971,8 @@ elseif(${CMAKE_SYSTEM_NAME} STREQUAL "FreeBSD")
 
   target_sources(${PROJECT_NAME} PRIVATE
     ports/bsd/bacport.h
-    ports/posix/bacfile-posix.c
-    ports/posix/bacfile-posix.h
+    ports/bsd/bacfile-init.c
+    ports/bsd/bacfile-init.h
     $<$<BOOL:${BACDL_BIP}>:ports/bsd/bip-init.c>
     $<$<BOOL:${BACDL_BIP6}>:ports/bsd/bip6.c>
     $<$<BOOL:${BACDL_MSTP}>:ports/bsd/rs485.c>

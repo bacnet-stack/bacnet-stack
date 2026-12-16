@@ -59,7 +59,7 @@
 #endif /* defined(INTRINSIC_REPORTING) */
 #include "bacnet/basic/object/bacfile.h"
 #if defined BACNET_BACKUP_RESTORE
-#include "bacfile-posix.h"
+#include "bacfile-init.h"
 #endif
 #if defined(BAC_UCI)
 #include "bacnet/basic/ucix/ucix.h"
@@ -298,8 +298,8 @@ static void Init_Service_Handlers(void)
                 "files/backup_1.bin");
         }
     }
-    /* initialize the POSIX file object backend */
-    bacfile_posix_init();
+    /* initialize the stdio file object backend */
+    bacfile_port_init();
     /* file for backup and restore example */
     object_data.object_instance = bacfile_index_to_instance(0);
     if (object_data.object_instance < BACNET_MAX_INSTANCE) {
