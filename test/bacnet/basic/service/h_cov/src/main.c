@@ -1001,15 +1001,19 @@ static void test_h_cov_legacy_detection(void)
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(h_cov_tests, NULL, NULL, NULL, NULL, NULL);
 #else
+#if defined(BAC_ROUTING)
+#define TEST_H_COV_NO_MANAGED_DEVICES \
+    ztest_unit_test(test_h_cov_no_managed_devices),
+#else
+#define TEST_H_COV_NO_MANAGED_DEVICES
+#endif
 void test_main(void)
 {
     ztest_test_suite(
         h_cov_tests, ztest_unit_test(test_h_cov_init_encode),
         ztest_unit_test(test_h_cov_timer), ztest_unit_test(test_h_cov_fsm),
-#ifdef BAC_ROUTING
-        ztest_unit_test(test_h_cov_no_managed_devices),
-#endif
-        ztest_unit_test(test_h_cov_subscribe_error_cases),
+        TEST_H_COV_NO_MANAGED_DEVICES ztest_unit_test(
+            test_h_cov_subscribe_error_cases),
         ztest_unit_test(test_h_cov_subscribe_out_of_space),
         ztest_unit_test(test_h_cov_timer_expiration),
         ztest_unit_test(test_h_cov_address_management),
