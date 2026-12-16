@@ -15,6 +15,7 @@
 #include "bacnet/basic/services.h"
 #include "bacnet/basic/bbmd/h_bbmd.h"
 #include "bacport.h" /* custom per port */
+#include "lwip/netif.h"
 
 /** @file bip.c  Configuration and Operations for BACnet/IP */
 
@@ -73,7 +74,19 @@ uint32_t bip_stats_drop(void)
  */
 bool bip_set_addr(const BACNET_IP_ADDRESS *addr)
 {
-    return bvlc_address_copy(&BIP_Address, addr);
+    bool status = false;
+    uint16_t port = 0;
+
+    /* The API port is host order. Store it in network order. */
+    if (addr) {
+        port = addr->port;
+    }
+    status = bvlc_address_copy(&BIP_Address, addr);
+    if (status) {
+        BIP_Address.port = htons(port);
+    }
+
+    return status;
 }
 
 /**
@@ -83,7 +96,15 @@ bool bip_set_addr(const BACNET_IP_ADDRESS *addr)
  */
 bool bip_get_addr(BACNET_IP_ADDRESS *addr)
 {
-    return bvlc_address_copy(addr, &BIP_Address);
+    bool status = false;
+
+    status = bvlc_address_copy(addr, &BIP_Address);
+    if (status) {
+        /* Stored port is network order. The API returns host order. */
+        addr->port = ntohs(BIP_Address.port);
+    }
+
+    return status;
 }
 
 /**
@@ -195,6 +216,29 @@ bool bip_set_subnet_prefix(uint8_t prefix)
 uint8_t bip_get_subnet_prefix(void)
 {
     return BIP_Subnet_Prefix;
+}
+
+/**
+ * @brief Count the CIDR prefix in a host-order netmask.
+ * @param mask - IPv4 netmask in host order
+ * @return prefix length 1..32, or zero when the mask is empty or not contiguous
+ */
+static uint8_t bip_prefix_from_netmask(uint32_t mask)
+{
+    uint8_t prefix = 0;
+
+    if (mask == 0) {
+        return 0;
+    }
+    while ((mask & 0x80000000UL) != 0) {
+        prefix++;
+        mask <<= 1;
+    }
+    if (mask != 0) {
+        return 0;
+    }
+
+    return prefix;
 }
 
 /**
@@ -422,7 +466,24 @@ void bip_get_broadcast_address(BACNET_ADDRESS *dest)
  */
 bool bip_init(const char *ifname)
 {
+    const ip4_addr_t *netmask = NULL;
+    uint32_t mask = 0;
+    uint8_t prefix = 0;
+
     (void)ifname;
+    /* The integration example may set only the IP address. Take the
+       prefix from the default netif when the caller did not set one.
+       A prefix of zero rejects same-subnet Forwarded-NPDU sources. */
+    if ((BIP_Subnet_Prefix == 0) && (netif_default != NULL)) {
+        netmask = netif_ip4_netmask(netif_default);
+        if (netmask != NULL) {
+            mask = lwip_ntohl(ip4_addr_get_u32(netmask));
+            prefix = bip_prefix_from_netmask(mask);
+            if (prefix != 0) {
+                BIP_Subnet_Prefix = prefix;
+            }
+        }
+    }
     /* Create a new UDP control block  */
     Server_upcb = udp_new();
     if (Server_upcb == NULL) {
@@ -430,9 +491,9 @@ bool bip_init(const char *ifname)
             /* fixme: increase MEMP_NUM_UDP_PCB in lwipopts.h */
         };
     }
-    /* Bind the upcb to the UDP_PORT port */
-    /* Using IP_ADDR_ANY allow the upcb to be used by any local interface */
-    udp_bind(Server_upcb, IP_ADDR_ANY, BIP_Address.port);
+    /* Bind the upcb to the UDP_PORT port.
+       lwIP expects the port in host order. */
+    udp_bind(Server_upcb, IP_ADDR_ANY, bip_get_port());
     /* Set a receive callback for the upcb */
     udp_recv(Server_upcb, bip_server_callback, NULL);
 

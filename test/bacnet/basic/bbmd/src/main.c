@@ -848,6 +848,7 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     BACNET_IP_ADDRESS peer_B = { 0 };
     BACNET_IP_ADDRESS peer_C = { 0 };
     BACNET_IP_ADDRESS local_peer_other_port = { 0 };
+    BACNET_IP_ADDRESS local_peer_same_port = { 0 };
     BACNET_IP_ADDRESS fd_remote = { 0 };
     BACNET_IP_ADDRESS local_sender = { 0 };
     BACNET_IP_ADDRESS local_fd = { 0 };
@@ -865,6 +866,8 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     peer_B.port = 0xBAC0U;
     bvlc_address_set(&local_peer_other_port, 192, 168, 1, 20);
     local_peer_other_port.port = 0xBAC1U;
+    bvlc_address_set(&local_peer_same_port, 192, 168, 1, 21);
+    local_peer_same_port.port = 0xBAC0U;
     bvlc_address_set(&fd_remote, 192, 168, 3, 50);
     fd_remote.port = 0xBAC0U;
     bvlc_address_set(&local_sender, 192, 168, 1, 50);
@@ -990,6 +993,22 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     assert(test_sent_message_dest_contains(&fd_remote));
     assert(!test_sent_message_dest_contains(&local_fd));
     assert(test_sent_message_dest_contains(&local_fd_other_port));
+
+    /* A same-subnet peer on the broadcast port can unicast.
+       135-2024 J.4.5 still broadcasts when this mask is all ones. */
+    bdt[5].valid = true;
+    bvlc_address_copy(&bdt[5].dest_address, &local_peer_same_port);
+    bvlc_broadcast_distribution_mask_set(
+        &bdt[5].broadcast_mask, 255, 255, 255, 255);
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(
+        &local_peer_same_port, &src, &mtu[0], mtu_len);
+    assert(offset > 0);
+    assert(test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
+    assert(test_sent_message_dest_contains(&fd_remote));
+    assert(!test_sent_message_dest_contains(&local_fd));
+    assert(test_sent_message_dest_contains(&local_fd_other_port));
+    assert(!test_sent_message_dest_contains(&local_peer_same_port));
 
     /* Own mask is all ones. Peer C uses a subnet mask.
        135-2024 J.4.5 still broadcasts on this subnet. */

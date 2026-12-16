@@ -1214,12 +1214,22 @@ int bvlc_bbmd_enabled_handler(
                    Forwarded-NPDU from any other sender. Still deliver an
                    unconfirmed NPDU locally (J.2.5). */
                 if (bbmd_forwarded_npdu_redistribute(addr)) {
-                    /* 135-2024 J.4.5 reads this BBMD mask, not the sender
-                       mask. All ones means the subnet has not seen the
-                       message. A source on this broadcast address has
-                       already reached the subnet. Omit the local FDT
-                       copy only when that broadcast reached the device. */
-                    local_reached = bbmd_address_receives_local_broadcast(addr);
+                    /* 135-2024 J.4.5 reads this BBMD mask.
+                       All ones means a peer unicasts to this BBMD.
+                       That peer can share this subnet. The source port
+                       does not show that the subnet heard a broadcast.
+                       Broadcast locally in that case.
+                       A source that is not a peer and that uses this
+                       broadcast address has already reached the subnet.
+                       Omit the local FDT copy only when that broadcast
+                       reached the device. */
+                    if (bbmd_own_bdt_mask_is_unicast() &&
+                        bbmd_bdt_member(addr)) {
+                        local_reached = false;
+                    } else {
+                        local_reached =
+                            bbmd_address_receives_local_broadcast(addr);
+                    }
                     if (!local_reached && bbmd_own_bdt_mask_is_unicast()) {
                         if (bip_get_broadcast_addr(&broadcast_address) &&
                             (bip_send_mpdu(&broadcast_address, mtu, mtu_len) >
