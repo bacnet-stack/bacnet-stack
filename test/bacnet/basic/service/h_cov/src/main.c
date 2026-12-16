@@ -739,6 +739,48 @@ static void test_h_cov_invoke_id_reuse(void)
     handler_cov_init();
 }
 
+#ifdef BAC_ROUTING
+/**
+ * @brief Expiry with no managed devices must not free a reused invoke ID
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(h_cov_tests, test_h_cov_no_managed_invoke_id)
+#else
+static void test_h_cov_no_managed_invoke_id(void)
+#endif
+{
+    uint8_t apdu[480] = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    BACNET_SUBSCRIBE_COV_DATA cov_data = { 0 };
+    const uint8_t invoke_id = 200;
+    unsigned i = 0;
+
+    src.mac_len = 1;
+    src.mac[0] = 42;
+    cov_data.subscriberProcessIdentifier = 99;
+    cov_data.monitoredObjectIdentifier.type = OBJECT_ANALOG_INPUT;
+    cov_data.monitoredObjectIdentifier.instance = 1;
+    cov_data.issueConfirmedNotifications = true;
+    cov_data.cancellationRequest = false;
+    cov_data.lifetime = 60;
+
+    Set_Num_Managed_Devices(0);
+    h_cov_invoke_id_reuse_setup(&cov_data, &src, invoke_id);
+    for (i = 0; i < 5; i++) {
+        handler_cov_task();
+    }
+    handler_cov_timer_seconds(cov_data.lifetime + 1);
+    Set_Num_Managed_Devices(1);
+    /* The subscription expired, and the reused transaction is still active. */
+    zassert_equal(
+        handler_cov_encode_subscriptions(apdu, sizeof(apdu)), 0, NULL);
+    zassert_false(tsm_invoke_id_free(invoke_id), NULL);
+    zassert_false(tsm_invoke_id_failed(invoke_id), NULL);
+    tsm_free_invoke_id(invoke_id);
+    handler_cov_init();
+}
+#endif
+
 /**
  * @brief Test that a new subscription does not move the COV_Increment
  *  reference of an existing subscription
@@ -1018,6 +1060,9 @@ void test_main(void)
         ztest_unit_test(test_h_cov_timer_expiration),
         ztest_unit_test(test_h_cov_address_management),
         ztest_unit_test(test_h_cov_invoke_id_reuse),
+#ifdef BAC_ROUTING
+        ztest_unit_test(test_h_cov_no_managed_invoke_id),
+#endif
         ztest_unit_test(test_h_cov_per_subscription_reference),
         ztest_unit_test(test_h_cov_initial_reference),
         ztest_unit_test(test_h_cov_zero_increment),
