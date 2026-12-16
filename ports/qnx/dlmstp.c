@@ -108,11 +108,11 @@ static struct {
 
 /**
  * @brief Apply configuration changes handed over by the setters
- * @note Called by the MS/TP thread, and by dlmstp_init() before it starts
+ * @note Caller holds Config_Mutex: the MS/TP thread on each loop pass, and
+ *  dlmstp_cleanup() once the thread has stopped
  */
-static void dlmstp_apply_pending_config(void)
+static void dlmstp_apply_pending_config_locked(void)
 {
-    pthread_mutex_lock(&Config_Mutex);
     if (Config_Pending.max_master_pending) {
         MSTP_Port.Nmax_master = Config_Pending.max_master;
         Config_Pending.max_master_pending = false;
@@ -121,6 +121,12 @@ static void dlmstp_apply_pending_config(void)
         MSTP_Port.Nmax_info_frames = Config_Pending.max_info_frames;
         Config_Pending.max_info_frames_pending = false;
     }
+}
+
+static void dlmstp_apply_pending_config(void)
+{
+    pthread_mutex_lock(&Config_Mutex);
+    dlmstp_apply_pending_config_locked();
     pthread_mutex_unlock(&Config_Mutex);
 }
 
@@ -143,6 +149,9 @@ void dlmstp_cleanup(void)
     }
     RS485_Cleanup();
     pthread_mutex_lock(&Config_Mutex);
+    /* the MS/TP thread has stopped: apply any change it did not pick
+       up, so getters and a later dlmstp_init() see the latest value */
+    dlmstp_apply_pending_config_locked();
     DLMSTP_Initialized = false;
     pthread_mutex_unlock(&Config_Mutex);
 }
