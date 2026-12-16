@@ -322,35 +322,40 @@ static bool bbmd_address_match_self(const BACNET_IP_ADDRESS *addr)
 }
 
 #if BBMD_ENABLED
-/** Determines if a BDT member has a unicast mask
+/**
+ * @brief True when peers unicast a Forwarded-NPDU to this BBMD.
  *
- * @param addr - BDT member that is sought
+ * 135-2024 J.4.5 reads the mask on this BBMD entry in the BDT.
+ * A mask of all ones means two-hop distribution.
+ * A subnet mask means a directed broadcast already reached this subnet.
+ * When this BBMD has no BDT entry, two-hop distribution applies.
+ * 135-2024 J.4.3 requires two-hop distribution.
  *
- * @return True if BDT member is found and has a unicast mask
+ * @return true when this BBMD must broadcast the Forwarded-NPDU locally
  */
-static bool bbmd_bdt_member_mask_is_unicast(const BACNET_IP_ADDRESS *addr)
+static bool bbmd_own_bdt_mask_is_unicast(void)
 {
+    bool found = false;
     bool unicast = false;
     BACNET_IP_ADDRESS my_addr = { 0 };
     BACNET_IP_BROADCAST_DISTRIBUTION_MASK unicast_mask = { 0 };
-    BACNET_IP_ADDRESS *dest_address = NULL;
-    BACNET_IP_BROADCAST_DISTRIBUTION_MASK *broadcast_mask = NULL;
     unsigned i = 0; /* loop counter */
 
-    bip_get_addr(&my_addr);
+    if (!bip_get_addr(&my_addr)) {
+        return true;
+    }
     bvlc_broadcast_distribution_mask_from_host(&unicast_mask, 0xFFFFFFFFL);
     for (i = 0; i < MAX_BBMD_ENTRIES; i++) {
-        if (BBMD_Table[i].valid) {
-            dest_address = &BBMD_Table[i].dest_address;
-            broadcast_mask = &BBMD_Table[i].broadcast_mask;
-            if (bvlc_address_different(&my_addr, dest_address) &&
-                !bvlc_address_different(addr, dest_address) &&
-                !bvlc_broadcast_distribution_mask_different(
-                    broadcast_mask, &unicast_mask)) {
-                unicast = true;
-                break;
-            }
+        if (BBMD_Table[i].valid &&
+            !bvlc_address_different(&my_addr, &BBMD_Table[i].dest_address)) {
+            found = true;
+            unicast = !bvlc_broadcast_distribution_mask_different(
+                &BBMD_Table[i].broadcast_mask, &unicast_mask);
+            break;
         }
+    }
+    if (!found) {
+        return true;
     }
 
     return unicast;
@@ -1168,7 +1173,7 @@ int bvlc_bbmd_enabled_handler(
                transmission. A BBMD may ascertain the method by which
                Forwarded-NPDU messages will arrive by inspecting the
                broadcast distribution mask field in its own BDT entry
-               since all BDTs are required to be identical.
+               since masks for the same B/IP address match in every BDT.
                If the message arrived via directed broadcast,
                it was also received by the other devices on the
                BBMD's subnet. In this case the BBMD merely retransmits
@@ -1209,15 +1214,18 @@ int bvlc_bbmd_enabled_handler(
                    Forwarded-NPDU from any other sender. Still deliver an
                    unconfirmed NPDU locally (J.2.5). */
                 if (bbmd_forwarded_npdu_redistribute(addr)) {
-                    /* A sender on this subnet and broadcast port already
-                       broadcast the message. */
+                    /* 135-2024 J.4.5 reads this BBMD mask, not the sender
+                       mask. All ones means the subnet has not seen the
+                       message. A source on this broadcast address has
+                       already reached the subnet. Omit the local FDT
+                       copy only when that broadcast reached the device. */
                     local_reached = bbmd_address_receives_local_broadcast(addr);
-                    if (!local_reached &&
-                        bbmd_bdt_member_mask_is_unicast(addr)) {
-                        /* Two-hop: the subnet has not seen this message. */
-                        bip_get_broadcast_addr(&broadcast_address);
-                        bip_send_mpdu(&broadcast_address, mtu, mtu_len);
-                        local_reached = true;
+                    if (!local_reached && bbmd_own_bdt_mask_is_unicast()) {
+                        if (bip_get_broadcast_addr(&broadcast_address) &&
+                            (bip_send_mpdu(&broadcast_address, mtu, mtu_len) >
+                             0)) {
+                            local_reached = true;
+                        }
                     }
                     /* Unicast to foreign devices. Skip the UDP sender and
                        peer BBMDs so the copy is not reflected back into
