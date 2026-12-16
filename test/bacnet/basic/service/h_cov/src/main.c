@@ -1046,8 +1046,11 @@ ZTEST_SUITE(h_cov_tests, NULL, NULL, NULL, NULL, NULL);
 #if defined(BAC_ROUTING)
 #define TEST_H_COV_NO_MANAGED_DEVICES \
     ztest_unit_test(test_h_cov_no_managed_devices),
+#define TEST_H_COV_NO_MANAGED_INVOKE_ID \
+    ztest_unit_test(test_h_cov_no_managed_invoke_id),
 #else
 #define TEST_H_COV_NO_MANAGED_DEVICES
+#define TEST_H_COV_NO_MANAGED_INVOKE_ID
 #endif
 void test_main(void)
 {
@@ -1060,10 +1063,8 @@ void test_main(void)
         ztest_unit_test(test_h_cov_timer_expiration),
         ztest_unit_test(test_h_cov_address_management),
         ztest_unit_test(test_h_cov_invoke_id_reuse),
-#ifdef BAC_ROUTING
-        ztest_unit_test(test_h_cov_no_managed_invoke_id),
-#endif
-        ztest_unit_test(test_h_cov_per_subscription_reference),
+        TEST_H_COV_NO_MANAGED_INVOKE_ID ztest_unit_test(
+            test_h_cov_per_subscription_reference),
         ztest_unit_test(test_h_cov_initial_reference),
         ztest_unit_test(test_h_cov_zero_increment),
         ztest_unit_test(test_h_cov_renewed_reference),
