@@ -32,6 +32,34 @@ requests avoids merge conflicts and makes it easier to backport fixes to
 release branches. Contributors do not need to edit CHANGELOG.md in their
 pull requests.
 
+## Commit Messages and Pull Requests
+
+Every commit message has three parts: a subject line, a body, and a
+sign-off.
+
+```text
+<area>: <summary>
+
+<What the change does and why it is needed>
+
+Signed-off-by: <Real Name> <real.email@example.com>
+```
+
+* **Subject:** `<area>: <summary>` in lowercase. The area is the path or
+  subsystem that changes, with nested areas separated by a colon and a
+  space, for example `bacnet: basic: bbmd:` or `ports: linux:`.
+  Use the imperative mood.
+* **Body:** The body is required. Explain what the change does and why it is
+  needed. Write in the imperative mood and in ASD-STE100 Simplified
+  Technical English.
+* **Sign-off:** Use a real name and a real email address. Pseudonyms and
+  GitHub `no-reply` addresses fail the automated CI checks.
+
+The PR title and description must match this commit message template. The PR
+title and description are used in the merge commit as the only commit
+message, so the PR title is the subject line and the PR description is the
+body and sign-off.
+
 ## Pre-commit Hooks
 
 This project uses `pre-commit` to ensure code formatting and quality standards.
@@ -72,6 +100,10 @@ for test conventions, framework details, and instructions for running tests.
 The demo apps also have integration and compliance tests, described in
 [Integration and Compliance Testing](#integration-and-compliance-testing).
 
+Base each pull request on `master`. The CI workflows run for pull requests
+that have a base branch name without a slash. A pull request with a base
+branch such as `bugfix/example` does not start the CI jobs.
+
 ## Integration and Compliance Testing
 
 The unit tests check the library modules. Two more kinds of tests in `test/`
@@ -108,6 +140,11 @@ applications including `router-mstp`; otherwise use the corresponding target
 from `apps/Makefile`. Invoking an application Makefile directly from a deeper
 subdirectory is not self-contained and can fail before compilation with a
 missing header such as `bacnet/bacdef.h`.
+
+The `make gateway` and `make gateway2` targets build the shared source files
+with `-DBAC_ROUTING` in the source folders. If you then run `make apps`, the
+link step fails with undefined `Routed_Device_*` symbols. Run `make clean`
+before you change between these targets.
 
 ## Code and Platform Guidelines
 
@@ -163,6 +200,19 @@ copies only when the data fits in the destination buffer, and the encode and
 decode functions in `bacdcode.h`, `bacint.h`, and `bacreal.h` do not depend on
 byte order or alignment, unlike a cast of a buffer to a wider integer or
 floating-point type.
+
+Some helpers have return values or ownership rules that are easy to miss:
+- `Keylist_Delete()` frees the list nodes and the list storage. It does not
+  free the data in the nodes. Free data that is allocated on the heap with
+  `Keylist_Data_Free()` or with your own cleanup code before you delete the
+  list.
+- `days_since_epoch()` returns 0 for a date that is not valid or is out of
+  range. It also returns 0 for January 1 of the epoch year. Validate the date
+  before you use the result, and do not use 0 as an error value.
+- `bacnet_array_write()` and `bacnet_array_write_resizable()` reject an
+  element index that is larger than the array size. They resize the array on
+  a write of the whole array, or return an INVALID_ARRAY_SIZE error when the
+  array size is fixed.
 
 The application layer uses standard C structures with function pointers and
 callbacks for its object-oriented patterns.
