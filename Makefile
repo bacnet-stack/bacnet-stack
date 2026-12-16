@@ -629,6 +629,34 @@ test-websockets:
 	$(MAKE) -s -C test clean
 	$(MAKE) -s -j -C test test-websockets
 
+# Python 3 runs the integration and compliance tests
+PYTHON ?= python3
+
+# Integration tests run the demo client apps against the demo server apps
+# on the loopback interface, using the apps that "make apps" built in ./bin
+# The smoke tests of bacgateway and bacgateway2 are skipped unless those apps
+# are in ./bin too. Use INTEGRATION_OPTIONS to select tests, for example:
+#   make INTEGRATION_OPTIONS="-k backup -v" integration
+# See test/integration/README.md
+INTEGRATION_OPTIONS ?=
+.PHONY: integration
+integration: apps
+	$(PYTHON) test/integration/test_apps.py --bin-dir "$(CURDIR)/bin" \
+		$(INTEGRATION_OPTIONS)
+
+# Compliance tests run BACpicker, the ANSI/ASHRAE 135.1 conformance tests,
+# against the bacserv demo server that "make apps" built in ./bin
+# The first run installs BACpicker into BACPICKER_VENV, which needs network
+# access. Use COMPLIANCE_OPTIONS for more options, for example:
+#   make COMPLIANCE_OPTIONS="--no-writes" compliance
+# See test/compliance/README.md
+BACPICKER_VENV ?= .venv-bacpicker
+COMPLIANCE_OPTIONS ?=
+.PHONY: compliance
+compliance: apps
+	$(PYTHON) test/compliance/run_bacpicker.py --bin-dir "$(CURDIR)/bin" \
+		--venv "$(BACPICKER_VENV)" --install $(COMPLIANCE_OPTIONS)
+
 # Zephyr unit testing with twister
 # expects zephyr to be installed in ../zephyr in Workspace
 # expects ZEPHYR_BASE to be set. E.g. source ../zephyr/zephyr-env.sh

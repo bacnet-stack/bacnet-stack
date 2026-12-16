@@ -988,6 +988,8 @@ int main(int argc, char *argv[])
     uint32_t header_len = 0;
     int argi = 0;
     const char *filename = NULL;
+    bool extcap_dlts = false;
+    bool interface_set = false;
 
     MSTP_Port.InputBuffer = &RxBuffer[0];
     MSTP_Port.InputBufferSize = sizeof(RxBuffer);
@@ -1052,16 +1054,9 @@ int main(int argc, char *argv[])
             return 0;
         }
         if (strcmp(argv[argi], "--extcap-dlts") == 0) {
-            argi++;
-            if (argi >= argc) {
-                printf("An interface must be provided.\n");
-                return 0;
-            }
-            printf(
-                "dlt {number=%u}{name=BACnet MS/TP}"
-                "{display=BACnet MS/TP}\n",
-                DLT_BACNET_MS_TP);
-            Exit_Requested = true;
+            /* the interface can be before or after this option */
+            extcap_dlts = true;
+            continue;
         }
         if (strcmp(argv[argi], "--extcap-config") == 0) {
             printf("arg {number=0}{call=--baud}{display=Baud Rate}"
@@ -1091,11 +1086,15 @@ int main(int argc, char *argv[])
                 return 0;
             }
             RS485_Set_Interface(argv[argi]);
+            interface_set = true;
+            /* the value is the interface, and not a legacy option */
+            continue;
         }
 #if defined(_WIN32)
         if (bacnet_strnicmp(argv[argi], "com", 3) == 0) {
             /* legacy command line options */
             RS485_Set_Interface(argv[argi]);
+            interface_set = true;
             if ((argi + 1) < argc) {
                 argi++;
                 my_baud = strtol(argv[argi], NULL, 0);
@@ -1106,6 +1105,7 @@ int main(int argc, char *argv[])
         if (bacnet_strnicmp(argv[argi], "/dev/", 5) == 0) {
             /* legacy command line options */
             RS485_Set_Interface(argv[argi]);
+            interface_set = true;
             if ((argi + 1) < argc) {
                 argi++;
                 my_baud = strtol(argv[argi], NULL, 0);
@@ -1121,6 +1121,7 @@ int main(int argc, char *argv[])
             }
             my_baud = strtol(argv[argi], NULL, 0);
             RS485_Set_Baud_Rate(my_baud);
+            continue;
         }
         if (strcmp(argv[argi], "--fifo") == 0) {
             argi++;
@@ -1129,7 +1130,19 @@ int main(int argc, char *argv[])
                 return 0;
             }
             named_pipe_create(argv[argi]);
+            continue;
         }
+    }
+    if (extcap_dlts) {
+        if (interface_set) {
+            printf(
+                "dlt {number=%u}{name=BACnet MS/TP}"
+                "{display=BACnet MS/TP}\n",
+                DLT_BACNET_MS_TP);
+        } else {
+            printf("An interface must be provided.\n");
+        }
+        return 0;
     }
     if (Exit_Requested) {
         return 0;

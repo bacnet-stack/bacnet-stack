@@ -42,6 +42,8 @@ static BACNET_IP_ADDRESS Test_Sent_Message_Dest;
 static BACNET_IP_ADDRESS
     Test_Sent_Message_Dest_List[TEST_SENT_MESSAGE_DEST_MAX];
 static unsigned Test_Sent_Message_Count;
+/* When true, bip_send_mpdu records the destination and returns an error. */
+static bool Test_Bip_Send_Fail;
 
 /* network stub functions */
 /**
@@ -99,8 +101,11 @@ int bip_send_mpdu(
     } else {
         Test_Sent_Message_Buffer_Length = 0;
     }
+    if (Test_Bip_Send_Fail) {
+        return -1;
+    }
 
-    return 0;
+    return (int)mtu_len;
 }
 
 /**
@@ -181,6 +186,7 @@ static void test_setup(void)
     IUT.Device_ID = 54321;
 
     Test_Sent_Message_Count = 0;
+    Test_Bip_Send_Fail = false;
 }
 
 static void test_cleanup(void)
@@ -792,11 +798,37 @@ static int test_encode_complex_ack_npdu(uint8_t *pdu, size_t pdu_size)
 }
 
 /**
+ * @brief Put this BBMD address and distribution mask into the BDT.
+ * @param bdt - BDT storage
+ * @param index - entry index
+ * @param mask0 - first mask octet
+ * @param mask1 - second mask octet
+ * @param mask2 - third mask octet
+ * @param mask3 - fourth mask octet
+ */
+static void test_bdt_set_self(
+    BACNET_IP_BROADCAST_DISTRIBUTION_TABLE_ENTRY *bdt,
+    unsigned index,
+    uint8_t mask0,
+    uint8_t mask1,
+    uint8_t mask2,
+    uint8_t mask3)
+{
+    bdt[index].valid = true;
+    bvlc_address_copy(&bdt[index].dest_address, &IUT.BIP_Addr);
+    bvlc_broadcast_distribution_mask_set(
+        &bdt[index].broadcast_mask, mask0, mask1, mask2, mask3);
+}
+
+/**
  * @brief Forwarded-NPDU redistribution follows 135-2024 J.4.5.
+ *  The mask on this BBMD BDT entry selects the local broadcast.
+ *  The mask on a peer entry does not select it.
  *  Peer and same-subnet senders are sent to remote foreign devices.
  *  The UDP sender and other BBMD addresses are not sent a copy.
  *  A remote non-peer is delivered locally and is not redistributed.
  *  A confirmed-service reply is discarded and is not redistributed.
+ *  A failed local broadcast keeps the local foreign-device copy.
  */
 static void test_BBMD_Forwarded_NPDU_Redistribute(void)
 {
@@ -816,11 +848,13 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     BACNET_IP_ADDRESS peer_B = { 0 };
     BACNET_IP_ADDRESS peer_C = { 0 };
     BACNET_IP_ADDRESS local_peer_other_port = { 0 };
+    BACNET_IP_ADDRESS local_peer_same_port = { 0 };
     BACNET_IP_ADDRESS fd_remote = { 0 };
     BACNET_IP_ADDRESS local_sender = { 0 };
     BACNET_IP_ADDRESS local_fd = { 0 };
     BACNET_IP_ADDRESS local_fd_other_port = { 0 };
     BACNET_IP_ADDRESS remote_stranger = { 0 };
+    BACNET_IP_ADDRESS global_address = { 0 };
     BACNET_IP_BROADCAST_DISTRIBUTION_TABLE_ENTRY *bdt = NULL;
     bool status = false;
 
@@ -833,6 +867,8 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     peer_B.port = 0xBAC0U;
     bvlc_address_set(&local_peer_other_port, 192, 168, 1, 20);
     local_peer_other_port.port = 0xBAC1U;
+    bvlc_address_set(&local_peer_same_port, 192, 168, 1, 21);
+    local_peer_same_port.port = 0xBAC0U;
     bvlc_address_set(&fd_remote, 192, 168, 3, 50);
     fd_remote.port = 0xBAC0U;
     bvlc_address_set(&local_sender, 192, 168, 1, 50);
@@ -869,6 +905,8 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     bvlc_address_copy(&bdt[2].dest_address, &local_peer_other_port);
     bvlc_broadcast_distribution_mask_set(
         &bdt[2].broadcast_mask, 255, 255, 255, 255);
+    /* This BBMD uses two-hop distribution. Peers unicast to it. */
+    test_bdt_set_self(bdt, 4, 255, 255, 255, 255);
 
     bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
     status = bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &peer_A, 60);
@@ -918,6 +956,7 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     bvlc_address_set(&IUT.BIP_Broadcast_Addr, 192, 168, 1, 255);
     IUT.BIP_Broadcast_Addr.port = 0xBAC0U;
     IUT.BIP_Subnet_Prefix = 24;
+    test_bdt_set_self(bdt, 4, 255, 255, 255, 255);
     status =
         bvlc_foreign_device_table_entry_add(bvlc_fdt_list(), &local_fd, 60);
     assert(status);
@@ -956,15 +995,45 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     assert(!test_sent_message_dest_contains(&local_fd));
     assert(test_sent_message_dest_contains(&local_fd_other_port));
 
-    /* A peer with a directed-broadcast mask: this BBMD does not broadcast.
-       The local FD keeps its unicast copy, since this BBMD cannot confirm
-       that the local broadcast reached it. */
+    /* A same-subnet peer on the broadcast port can unicast.
+       135-2024 J.4.5 still broadcasts when this mask is all ones. */
+    bdt[5].valid = true;
+    bvlc_address_copy(&bdt[5].dest_address, &local_peer_same_port);
+    bvlc_broadcast_distribution_mask_set(
+        &bdt[5].broadcast_mask, 255, 255, 255, 255);
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(
+        &local_peer_same_port, &src, &mtu[0], mtu_len);
+    assert(offset > 0);
+    assert(test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
+    assert(test_sent_message_dest_contains(&fd_remote));
+    assert(!test_sent_message_dest_contains(&local_fd));
+    assert(test_sent_message_dest_contains(&local_fd_other_port));
+    assert(!test_sent_message_dest_contains(&local_peer_same_port));
+
+    /* Own mask is all ones. Peer C uses a subnet mask.
+       135-2024 J.4.5 still broadcasts on this subnet. */
     bvlc_address_set(&peer_C, 192, 168, 5, 20);
     peer_C.port = 0xBAC0U;
     bdt[3].valid = true;
     bvlc_address_copy(&bdt[3].dest_address, &peer_C);
     bvlc_broadcast_distribution_mask_set(
         &bdt[3].broadcast_mask, 255, 255, 255, 0);
+    test_bdt_set_self(bdt, 4, 255, 255, 255, 255);
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&peer_C, &src, &mtu[0], mtu_len);
+    assert(offset > 0);
+    assert(test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
+    assert(test_sent_message_dest_contains(&fd_remote));
+    assert(!test_sent_message_dest_contains(&local_fd));
+    assert(test_sent_message_dest_contains(&local_fd_other_port));
+    assert(!test_sent_message_dest_contains(&peer_A));
+    assert(!test_sent_message_dest_contains(&peer_C));
+
+    /* Own mask is the subnet mask. The directed broadcast already
+       reached this subnet. Do not broadcast again. The local foreign
+       device keeps its unicast copy. */
+    test_bdt_set_self(bdt, 4, 255, 255, 255, 0);
     Test_Sent_Message_Count = 0;
     offset = bvlc_bbmd_enabled_handler(&peer_C, &src, &mtu[0], mtu_len);
     assert(offset > 0);
@@ -972,25 +1041,32 @@ static void test_BBMD_Forwarded_NPDU_Redistribute(void)
     assert(test_sent_message_dest_contains(&fd_remote));
     assert(test_sent_message_dest_contains(&local_fd));
     assert(test_sent_message_dest_contains(&local_fd_other_port));
-    assert(!test_sent_message_dest_contains(&peer_A));
     assert(!test_sent_message_dest_contains(&peer_C));
 
-    /* J.4.5: the mask in this BBMD's own BDT entry selects directed
-       broadcast or unicast, not the mask of the sender's entry. */
-    bdt[4].valid = true;
-    bvlc_address_copy(&bdt[4].dest_address, &IUT.BIP_Addr);
-    bvlc_broadcast_distribution_mask_set(
-        &bdt[4].broadcast_mask, 255, 255, 255, 0);
-    Test_Sent_Message_Count = 0;
-    offset = bvlc_bbmd_enabled_handler(&peer_A, &src, &mtu[0], mtu_len);
-    assert(offset > 0);
-    assert(!test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
-    bvlc_broadcast_distribution_mask_set(
-        &bdt[4].broadcast_mask, 255, 255, 255, 255);
+    /* The local broadcast send fails. Keep the local foreign-device copy. */
+    test_bdt_set_self(bdt, 4, 255, 255, 255, 255);
+    Test_Bip_Send_Fail = true;
     Test_Sent_Message_Count = 0;
     offset = bvlc_bbmd_enabled_handler(&peer_C, &src, &mtu[0], mtu_len);
     assert(offset > 0);
     assert(test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
+    assert(test_sent_message_dest_contains(&local_fd));
+    assert(test_sent_message_dest_contains(&fd_remote));
+    assert(test_sent_message_dest_contains(&local_fd_other_port));
+    Test_Bip_Send_Fail = false;
+
+    /* Under NAT the own BDT entry holds the global address. Its subnet
+       mask means a directed broadcast reached this subnet. */
+    bvlc_address_set(&global_address, 203, 0, 113, 9);
+    global_address.port = 0xBAC0U;
+    bvlc_set_global_address_for_nat(&global_address);
+    test_bdt_set_self(bdt, 4, 255, 255, 255, 0);
+    bvlc_address_copy(&bdt[4].dest_address, &global_address);
+    Test_Sent_Message_Count = 0;
+    offset = bvlc_bbmd_enabled_handler(&peer_C, &src, &mtu[0], mtu_len);
+    assert(offset > 0);
+    assert(!test_sent_message_dest_contains(&IUT.BIP_Broadcast_Addr));
+    bvlc_disable_nat();
 
     bvlc_bdt_list_clear();
     bvlc_foreign_device_table_valid_clear(bvlc_fdt_list());
