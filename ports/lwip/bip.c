@@ -15,6 +15,7 @@
 #include "bacnet/basic/services.h"
 #include "bacnet/basic/bbmd/h_bbmd.h"
 #include "bacport.h" /* custom per port */
+#include "lwip/netif.h"
 
 /** @file bip.c  Configuration and Operations for BACnet/IP */
 
@@ -26,6 +27,8 @@ static BACNET_IP_ADDRESS BIP_Address;
 static BACNET_IP_ADDRESS BIP_Broadcast_Address;
 /* broadcast destination port to use */
 static uint16_t BIP_Broadcast_Port;
+/* subnet mask CIDR prefix */
+static uint8_t BIP_Subnet_Prefix;
 /* lwIP socket, of sorts */
 static struct udp_pcb *Server_upcb;
 /* track packets for diagnostics */
@@ -71,7 +74,19 @@ uint32_t bip_stats_drop(void)
  */
 bool bip_set_addr(const BACNET_IP_ADDRESS *addr)
 {
-    return bvlc_address_copy(&BIP_Address, addr);
+    bool status = false;
+    uint16_t port = 0;
+
+    /* The API port is host order. Store it in network order. */
+    if (addr) {
+        port = addr->port;
+    }
+    status = bvlc_address_copy(&BIP_Address, addr);
+    if (status) {
+        BIP_Address.port = htons(port);
+    }
+
+    return status;
 }
 
 /**
@@ -81,7 +96,15 @@ bool bip_set_addr(const BACNET_IP_ADDRESS *addr)
  */
 bool bip_get_addr(BACNET_IP_ADDRESS *addr)
 {
-    return bvlc_address_copy(addr, &BIP_Address);
+    bool status = false;
+
+    status = bvlc_address_copy(addr, &BIP_Address);
+    if (status) {
+        /* Stored port is network order. The API returns host order. */
+        addr->port = ntohs(BIP_Address.port);
+    }
+
+    return status;
 }
 
 /**
@@ -172,6 +195,53 @@ uint16_t bip_get_broadcast_port(void)
 }
 
 /**
+ * @brief Set the BACnet/IP subnet mask CIDR prefix
+ * @return true if the subnet mask CIDR prefix is set
+ */
+bool bip_set_subnet_prefix(uint8_t prefix)
+{
+    if ((prefix == 0) || (prefix > 32)) {
+        return false;
+    }
+
+    BIP_Subnet_Prefix = prefix;
+
+    return true;
+}
+
+/**
+ * @brief Get the BACnet/IP subnet mask CIDR prefix
+ * @return subnet mask CIDR prefix 1..32, or zero when unknown
+ */
+uint8_t bip_get_subnet_prefix(void)
+{
+    return BIP_Subnet_Prefix;
+}
+
+/**
+ * @brief Count the CIDR prefix in a host-order netmask.
+ * @param mask - IPv4 netmask in host order
+ * @return prefix length 1..32, or zero when the mask is empty or not contiguous
+ */
+static uint8_t bip_prefix_from_netmask(uint32_t mask)
+{
+    uint8_t prefix = 0;
+
+    if (mask == 0) {
+        return 0;
+    }
+    while ((mask & 0x80000000UL) != 0) {
+        prefix++;
+        mask <<= 1;
+    }
+    if (mask != 0) {
+        return 0;
+    }
+
+    return prefix;
+}
+
+/**
  * @brief Convert the BACnet IPv4 address
  * @param address - IPv4 address from LwIP
  * @param mac - IP address from BACnet/IP
@@ -179,10 +249,8 @@ uint16_t bip_get_broadcast_port(void)
 static void bip_mac_to_addr(ip4_addr_t *address, const uint8_t *mac)
 {
     if (mac && address) {
-        address->addr = ((u32_t)((((uint32_t)mac[0]) << 24) & 0xff000000));
-        address->addr |= ((u32_t)((((uint32_t)mac[1]) << 16) & 0x00ff0000));
-        address->addr |= ((u32_t)((((uint32_t)mac[2]) << 8) & 0x0000ff00));
-        address->addr |= ((u32_t)(((uint32_t)mac[3]) & 0x000000ff));
+        /* LwIP stores the IPv4 value in network byte order. */
+        IP4_ADDR(address, mac[0], mac[1], mac[2], mac[3]);
     }
 }
 
@@ -215,10 +283,11 @@ static int bip_decode_bip_address(
 static void bip_addr_to_mac(uint8_t *mac, const ip4_addr_t *address)
 {
     if (mac && address) {
-        mac[0] = (uint8_t)(address->addr >> 24);
-        mac[1] = (uint8_t)(address->addr >> 16);
-        mac[2] = (uint8_t)(address->addr >> 8);
-        mac[3] = (uint8_t)(address->addr);
+        /* Read the octets in network order. A host shift reverses them. */
+        mac[0] = ip4_addr1(address);
+        mac[1] = ip4_addr2(address);
+        mac[2] = ip4_addr3(address);
+        mac[3] = ip4_addr4(address);
     }
 }
 
@@ -255,7 +324,7 @@ int bip_send_mpdu(
     const BACNET_IP_ADDRESS *dest, const uint8_t *mtu, uint16_t mtu_len)
 {
     struct pbuf *pkt = NULL;
-    /* addr and port in host format */
+    /* LwIP address is network byte order. The UDP port is host order. */
     ip_addr_t dst_ip;
     uint16_t port = 0;
     err_t status = ERR_OK;
@@ -396,7 +465,24 @@ void bip_get_broadcast_address(BACNET_ADDRESS *dest)
  */
 bool bip_init(const char *ifname)
 {
+    const ip4_addr_t *netmask = NULL;
+    uint32_t mask = 0;
+    uint8_t prefix = 0;
+
     (void)ifname;
+    /* The integration example may set only the IP address. Take the
+       prefix from the default netif when the caller did not set one.
+       A prefix of zero rejects same-subnet Forwarded-NPDU sources. */
+    if ((BIP_Subnet_Prefix == 0) && (netif_default != NULL)) {
+        netmask = netif_ip4_netmask(netif_default);
+        if (netmask != NULL) {
+            mask = lwip_ntohl(ip4_addr_get_u32(netmask));
+            prefix = bip_prefix_from_netmask(mask);
+            if (prefix != 0) {
+                BIP_Subnet_Prefix = prefix;
+            }
+        }
+    }
     /* Create a new UDP control block  */
     Server_upcb = udp_new();
     if (Server_upcb == NULL) {
@@ -404,9 +490,9 @@ bool bip_init(const char *ifname)
             /* fixme: increase MEMP_NUM_UDP_PCB in lwipopts.h */
         };
     }
-    /* Bind the upcb to the UDP_PORT port */
-    /* Using IP_ADDR_ANY allow the upcb to be used by any local interface */
-    udp_bind(Server_upcb, IP_ADDR_ANY, BIP_Address.port);
+    /* Bind the upcb to the UDP_PORT port.
+       lwIP expects the port in host order. */
+    udp_bind(Server_upcb, IP_ADDR_ANY, bip_get_port());
     /* Set a receive callback for the upcb */
     udp_recv(Server_upcb, bip_server_callback, NULL);
 

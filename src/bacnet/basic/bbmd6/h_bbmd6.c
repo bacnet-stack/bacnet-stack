@@ -815,8 +815,9 @@ static void bbmd6_distribute_broadcast(
     if (src) {
         bvlc6_vmac_address_set(src, vmac_src);
     }
-    /* Discard a confirmed request locally. Still forward the BVLL. */
-    if (npdu_confirmed_service(npdu, npdu_len)) {
+    /* Discard a confirmed-service APDU locally. Still forward the BVLL.
+       135-2024 §U.3 carries each directed NPDU in Original-Unicast-NPDU. */
+    if (npdu_confirmed_service_pdu(npdu, npdu_len)) {
         *offset = 0;
     }
 }
@@ -1281,7 +1282,7 @@ int bvlc6_bbmd_disabled_handler(
                            broadcast address, received from the
                            network layer. */
                         npdu = &mtu[offset];
-                        if (npdu_confirmed_service(npdu, npdu_len)) {
+                        if (npdu_confirmed_service_pdu(npdu, npdu_len)) {
                             offset = 0;
                             PRINTF("BIP6: Original-Broadcast-NPDU: "
                                    "Confirmed Service! Discard!");
@@ -1314,11 +1315,12 @@ int bvlc6_bbmd_disabled_handler(
                         bbmd6_add_vmac(vmac_src, &fwd_address);
                         bvlc6_vmac_address_set(src, vmac_src);
                         offset = header_len + (function_len - npdu_len);
-                        /* 135-2024 §5.4: discard a confirmed request whose
-                           destination is a broadcast. A local broadcast has
-                           no DNET, so the NPDU handler does not reject it. */
+                        /* 135-2024 §5.4 discards a confirmed request sent
+                           to a broadcast. §U.3 carries a directed reply in
+                           Original-Unicast-NPDU, so a confirmed-service
+                           reply in this BVLL is discarded too. */
                         npdu = &mtu[offset];
-                        if (npdu_confirmed_service(npdu, npdu_len)) {
+                        if (npdu_confirmed_service_pdu(npdu, npdu_len)) {
                             offset = 0;
                             PRINTF("BIP6: Forwarded-NPDU: "
                                    "Confirmed Service! Discard!");
@@ -1481,7 +1483,7 @@ int bvlc6_bbmd_enabled_handler(
                         PRINTF("BIP6: Original-Broadcast-NPDU from me.\n");
                     } else {
                         /* Discard a confirmed request locally. */
-                        if (npdu_confirmed_service(npdu, npdu_len)) {
+                        if (npdu_confirmed_service_pdu(npdu, npdu_len)) {
                             offset = 0;
                             PRINTF("BIP6: Original-Broadcast-NPDU: "
                                    "Confirmed Service! Discard!");
@@ -1521,7 +1523,7 @@ int bvlc6_bbmd_enabled_handler(
                     } else {
                         offset = 0;
                     }
-                    if (npdu_confirmed_service(npdu, npdu_len)) {
+                    if (npdu_confirmed_service_pdu(npdu, npdu_len)) {
                         offset = 0;
                     }
                     /* 135-2024 §U.5: the original node, not the peer BBMD. */
