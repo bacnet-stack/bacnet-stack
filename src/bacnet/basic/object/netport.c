@@ -4986,6 +4986,7 @@ void Network_Port_Cleanup(void)
 #if defined(BACDL_BSC) && defined(BACNET_SECURE_CONNECT_ROUTING_TABLE)
     unsigned index = 0;
     uint16_t dev_id;
+    BACNET_SC_PARAMS *sc;
 #ifdef BAC_ROUTING
     uint16_t current_dev_id = Routed_Device_Object_Index();
 #endif
@@ -4996,7 +4997,7 @@ void Network_Port_Cleanup(void)
 #endif
         for (index = 0; index < BACNET_NETWORK_PORTS_MAX; index++) {
             Network_Port_Free_ANSI_Strings(&Object_List[index]);
-            BACNET_SC_PARAMS *sc = &Object_List[index].Network.BSC.Parameters;
+            sc = &Object_List[index].Network.BSC.Parameters;
             if (sc->Routing_Table) {
                 Keylist_Data_Free(sc->Routing_Table);
                 Keylist_Delete(sc->Routing_Table);

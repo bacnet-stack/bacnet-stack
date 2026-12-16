@@ -809,7 +809,7 @@ static bool dlenv_bsc_bind_certificate_file(
     if (!bacfile_pathname_set(file_instance, dirty_path)) {
         return false;
     }
-    (void)bacfile_pathname_locked_set(file_instance, true);
+    (void)bacfile_delete_locked_set(file_instance, true);
     dlenv_bsc_allow_cert_parent_dir(active_path);
     if (issuer) {
         (void)Network_Port_Issuer_Certificate_File_Set(

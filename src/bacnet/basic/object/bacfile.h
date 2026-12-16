@@ -129,10 +129,6 @@ const char *bacfile_pathname(uint32_t instance);
 BACNET_STACK_EXPORT
 bool bacfile_pathname_set(uint32_t instance, const char *pathname);
 BACNET_STACK_EXPORT
-bool bacfile_pathname_locked(uint32_t object_instance);
-BACNET_STACK_EXPORT
-bool bacfile_pathname_locked_set(uint32_t object_instance, bool locked);
-BACNET_STACK_EXPORT
 void bacfile_data_changed_callback_set(
     void (*callback)(uint32_t object_instance));
 BACNET_STACK_EXPORT
