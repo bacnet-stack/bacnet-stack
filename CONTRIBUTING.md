@@ -32,6 +32,55 @@ requests avoids merge conflicts and makes it easier to backport fixes to
 release branches. Contributors do not need to edit CHANGELOG.md in their
 pull requests.
 
+## Contribution Workflow
+
+1. Inspect the staged and unstaged changes with `git status` and `git diff`.
+2. Check the changes against the code, platform, and naming guidance in this
+   document. Fix any violations before you commit the change.
+3. Do not edit CHANGELOG.md with a feature or bug fix unless the maintainers
+   request the update.
+4. Run `pre-commit run --files <changed files>`. Keep the changes consistent
+   with `.clang-format`. Review and stage any formatting changes, then run the
+   hooks again until they pass.
+5. Build the project and run the tests that cover the change. Add or update
+   tests under `test/` when practical.
+6. Use a topic branch. If the current branch is `master` or another shared
+   branch, create a branch with `git switch -c <name>`. Use the branch naming
+   rules below.
+7. Stage only the files that belong to the change. Do not stage unrelated or
+   generated files.
+8. Commit the staged files with a subject, body, and sign-off that follow the
+   commit message rules below.
+
+When a hook, build, or test fails, fix the failure within the scope of the
+change. Do not commit the change if the failure remains unresolved.
+
+## Branch Naming
+
+Use the format `<type>/[ticket_number-]short-form-of-what-it-does`.
+
+- Use lowercase, dash-delimited words after the prefix, for example
+  `bugfix/1234-dlenv-range-check` or `feature/time-sync-utc-offset`.
+- Include the issue or PR number only when it is known.
+- Use the whole prefix word. Clarity is more important than short names.
+
+| Prefix | Use for |
+| --- | --- |
+| `build/` | build tools or external dependencies |
+| `chore/` | generic maintenance without a product functionality change |
+| `pipeline/` | Continuous Integration (CI) configurations or scripts |
+| `docs/` | documentation changes |
+| `feature/` | new features for the end user, not build scripts |
+| `bugfix/` | bug fixes for the end user, not build scripts |
+| `hotfix/` | multiple urgent bug fixes |
+| `perform/` | source code changes that improve performance |
+| `refactor/` | product code refactoring without a fix or feature |
+| `revert/` | changes that undo previous commits |
+| `style/` | code formatting or code style without a functionality change |
+| `test/` | new or changed tests |
+
+Choose the prefix that describes the main purpose of the change.
+
 ## Commit Messages and Pull Requests
 
 Every commit message has three parts: a subject line, a body, and a
@@ -45,20 +94,43 @@ sign-off.
 Signed-off-by: <Real Name> <real.email@example.com>
 ```
 
-* **Subject:** `<area>: <summary>` in lowercase. The area is the path or
-  subsystem that changes, with nested areas separated by a colon and a
-  space, for example `bacnet: basic: bbmd:` or `ports: linux:`.
-  Use the imperative mood.
-* **Body:** The body is required. Explain what the change does and why it is
-  needed. Write in the imperative mood and in ASD-STE100 Simplified
-  Technical English.
-* **Sign-off:** Use a real name and a real email address. Pseudonyms and
-  GitHub `no-reply` addresses fail the automated CI checks.
+- Write the subject as `<area>: <summary>` in lowercase. The area is the
+  path or subsystem that changes. Separate nested areas with colons and
+  spaces, for example `apps: writeprop:`, `bacnet: basic:`, or `ports: linux:`.
+  Keep the subject concise and use the imperative mood.
+- Write a required body that explains what the change does and why it is
+  needed. Include the root cause, context, or architectural effect. Use the
+  imperative present tense and ASD-STE100 Simplified Technical English.
+- Write a sign-off with a real name and a real, active email address.
+  Pseudonyms and GitHub `no-reply` addresses fail the automated CI checks.
+- Append a PR number as `(#<PR>)` to the subject only when the number is known.
 
 The PR title and description must match this commit message template. The PR
 title and description are used in the merge commit as the only commit
 message, so the PR title is the subject line and the PR description is the
 body and sign-off.
+
+For example, a driver bug fix can use:
+
+```text
+apps: writeprop: fix property write handling
+
+Fix the handling of property writes to ensure that the correct values are
+applied to the target properties. This prevents inconsistent target values.
+
+Signed-off-by: Jane Doe <jane.doe@example.com>
+```
+
+A subsystem change can use:
+
+```text
+bacnet: basic: object: lo: add optional lighting output property
+
+Add an optional property to the lighting output object to allow the object
+to expose the required application value.
+
+Signed-off-by: John Smith <john.smith@example.com>
+```
 
 ## Pre-commit Hooks
 
