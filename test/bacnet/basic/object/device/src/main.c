@@ -609,6 +609,78 @@ static bool Write_Property_Proprietary(BACNET_WRITE_PROPERTY_DATA *data)
     return status;
 }
 
+#if defined(BAC_ROUTING) && defined(INTRINSIC_REPORTING)
+static unsigned Intrinsic_Reporting_Calls;
+static uint16_t Intrinsic_Reporting_Device_Indexes[MAX_NUM_DEVICES];
+
+static unsigned test_intrinsic_reporting_object_count(void)
+{
+    return 1;
+}
+
+static uint32_t
+test_intrinsic_reporting_object_index_to_instance(unsigned index)
+{
+    return index;
+}
+
+static bool test_intrinsic_reporting_object_valid(uint32_t object_instance)
+{
+    return object_instance == 0;
+}
+
+static void test_intrinsic_reporting_callback(uint32_t object_instance)
+{
+    (void)object_instance;
+    if (Intrinsic_Reporting_Calls < MAX_NUM_DEVICES) {
+        Intrinsic_Reporting_Device_Indexes[Intrinsic_Reporting_Calls] =
+            Routed_Device_Object_Index();
+    }
+    Intrinsic_Reporting_Calls++;
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(device_tests, test_Device_Local_Reporting_Routing)
+#else
+static void test_Device_Local_Reporting_Routing(void)
+#endif
+{
+    object_functions_t object_table[2] = { 0 };
+    BACNET_CHARACTER_STRING object_name = { 0 };
+
+    object_table[0].Object_Type = OBJECT_DEVICE;
+    object_table[0].Object_Count = test_intrinsic_reporting_object_count;
+    object_table[0].Object_Index_To_Instance =
+        test_intrinsic_reporting_object_index_to_instance;
+    object_table[0].Object_Valid_Instance =
+        test_intrinsic_reporting_object_valid;
+    object_table[0].Object_Intrinsic_Reporting =
+        test_intrinsic_reporting_callback;
+    object_table[1].Object_Type = MAX_BACNET_OBJECT_TYPE;
+
+    Device_Init(object_table);
+    Intrinsic_Reporting_Calls = 0;
+    zassert_equal(Get_Num_Managed_Devices(), 0, NULL);
+    Device_local_reporting();
+    zassert_equal(Intrinsic_Reporting_Calls, 1, NULL);
+    zassert_equal(Intrinsic_Reporting_Device_Indexes[0], 0, NULL);
+
+    Routing_Device_Init(1000);
+    zassert_true(characterstring_init_ansi(&object_name, "Routed 1001"), NULL);
+    zassert_equal(Add_Routed_Device(1001, &object_name, "Virtual"), 1, NULL);
+    zassert_true(characterstring_init_ansi(&object_name, "Routed 1002"), NULL);
+    zassert_equal(Add_Routed_Device(1002, &object_name, "Virtual"), 2, NULL);
+    zassert_true(Set_Routed_Device_Object_Index(1), NULL);
+    Intrinsic_Reporting_Calls = 0;
+    Device_local_reporting();
+    zassert_equal(Intrinsic_Reporting_Calls, 3, NULL);
+    zassert_equal(Intrinsic_Reporting_Device_Indexes[0], 0, NULL);
+    zassert_equal(Intrinsic_Reporting_Device_Indexes[1], 1, NULL);
+    zassert_equal(Intrinsic_Reporting_Device_Indexes[2], 2, NULL);
+    zassert_equal(Routed_Device_Object_Index(), 1, NULL);
+}
+#endif
+
 #if defined(BAC_ROUTING)
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST(device_tests, test_Routed_Device_Object_Name_Database_Revision)
@@ -1930,6 +2002,154 @@ static void test_Device_End_Restore_Create_Failure(void)
     bacfile_read_stream_data_callback_set(NULL);
     Device_Delete_Objects();
 }
+
+static size_t Test_Backup_Bytes;
+static bool Test_Backup_Limit_Writes;
+static size_t Test_Backup_Write_Limit;
+static unsigned Test_Backup_Write_Count;
+
+static size_t test_backup_file_write(
+    const char *pathname,
+    int32_t offset,
+    const uint8_t *buffer,
+    size_t buffer_size)
+{
+    size_t written = buffer_size;
+
+    (void)pathname;
+    (void)offset;
+    (void)buffer;
+    Test_Backup_Write_Count++;
+    if (Test_Backup_Limit_Writes && (written > Test_Backup_Write_Limit)) {
+        written = Test_Backup_Write_Limit;
+    }
+    Test_Backup_Bytes += written;
+
+    return written;
+}
+
+/**
+ * @brief Test Device_Start_Backup marks failure when the record of an
+ *  object does not fit in the APDU, instead of leaving the object out
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(device_tests, test_Device_Start_Backup_Record_Overflow)
+#else
+static void test_Device_Start_Backup_Record_Overflow(void)
+#endif
+{
+    const uint32_t config_file = 7;
+    const uint32_t large_file = 8;
+    /* the longest string that a CharacterString can hold */
+    char description[MAX_CHARACTER_STRING_BYTES] = { 0 };
+
+    Device_Init(NULL);
+    Device_Delete_Objects();
+    bacfile_create(config_file);
+    bacfile_pathname_set(config_file, "test-backup.bin");
+    bacfile_write_stream_data_callback_set(test_backup_file_write);
+    Device_Configuration_File_Set(0, config_file);
+    zassert_equal(bacfile_create(large_file), large_file, NULL);
+
+    /* the records of all the objects fit */
+    Test_Backup_Bytes = 0;
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_PERFORMING_A_BACKUP,
+        NULL);
+    zassert_true(Test_Backup_Bytes > 0, NULL);
+
+    /* the Description is too large for the record of the File object */
+    memset(description, 'D', sizeof(description) - 1);
+    zassert_true(bacfile_description_set(large_file, description), NULL);
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_BACKUP_FAILURE, NULL);
+
+    /* the next backup works again when the record fits */
+    zassert_true(bacfile_description_set(large_file, "short"), NULL);
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_PERFORMING_A_BACKUP,
+        NULL);
+
+    /* Cleanup */
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Configuration_File_Set(0, 0);
+    bacfile_write_stream_data_callback_set(NULL);
+    Device_Delete_Objects();
+}
+
+/**
+ * @brief Test Device_Start_Backup marks failure when the backup file
+ *  does not store the whole record
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(device_tests, test_Device_Start_Backup_Short_Write)
+#else
+static void test_Device_Start_Backup_Short_Write(void)
+#endif
+{
+    const uint32_t config_file = 7;
+
+    Device_Init(NULL);
+    Device_Delete_Objects();
+    bacfile_create(config_file);
+    bacfile_write_stream_data_callback_set(NULL);
+    Device_Configuration_File_Set(0, config_file);
+    Test_Backup_Limit_Writes = false;
+    Test_Backup_Bytes = 0;
+    Test_Backup_Write_Count = 0;
+
+    /* a configuration File with no pathname stores nothing */
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_BACKUP_FAILURE, NULL);
+    zassert_equal(Test_Backup_Write_Count, 0, NULL);
+
+    /* a write that stores no bytes fails the backup */
+    bacfile_pathname_set(config_file, "test-backup.bin");
+    bacfile_write_stream_data_callback_set(test_backup_file_write);
+    Test_Backup_Write_Limit = 0;
+    Test_Backup_Limit_Writes = true;
+    Test_Backup_Bytes = 0;
+    Test_Backup_Write_Count = 0;
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_BACKUP_FAILURE, NULL);
+    zassert_equal(Test_Backup_Write_Count, 1, NULL);
+    zassert_equal(Test_Backup_Bytes, 0, NULL);
+
+    /* a write that stores fewer bytes than the record fails the backup */
+    Test_Backup_Write_Limit = 1;
+    Test_Backup_Bytes = 0;
+    Test_Backup_Write_Count = 0;
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_BACKUP_FAILURE, NULL);
+    zassert_equal(Test_Backup_Write_Count, 1, NULL);
+    zassert_equal(Test_Backup_Bytes, 1, NULL);
+
+    /* a complete write lets the next backup succeed */
+    Test_Backup_Limit_Writes = false;
+    Test_Backup_Bytes = 0;
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_PERFORMING_A_BACKUP,
+        NULL);
+    zassert_true(Test_Backup_Bytes > 1, NULL);
+
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Configuration_File_Set(0, 0);
+    bacfile_write_stream_data_callback_set(NULL);
+    Test_Backup_Limit_Writes = false;
+    Device_Delete_Objects();
+}
 #endif
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -1947,6 +2167,12 @@ ZTEST_SUITE(device_tests, NULL, NULL, NULL, NULL, NULL);
 #else
 #define TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT
 #endif
+#if defined(BAC_ROUTING) && defined(INTRINSIC_REPORTING)
+#define TEST_DEVICE_LOCAL_REPORTING_ROUTING \
+    ztest_unit_test(test_Device_Local_Reporting_Routing),
+#else
+#define TEST_DEVICE_LOCAL_REPORTING_ROUTING
+#endif
 void test_main(void)
 {
 #if defined(BAC_ROUTING) && defined(BACNET_BACKUP_RESTORE)
@@ -1957,9 +2183,10 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Device_Backup_Failure_Timeout_Internal_Access),
+        TEST_DEVICE_LOCAL_REPORTING_ROUTING
+            TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
+                TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+                    test_Device_Backup_Failure_Timeout_Internal_Access),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
         ztest_unit_test(test_Routed_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Routed_Device_DCC_Remains_Blocked),
@@ -1970,7 +2197,9 @@ void test_main(void)
         ztest_unit_test(test_Routed_Device_Backup_Restore_Independence),
         ztest_unit_test(test_Routed_Device_Backup_Countdown_Per_Device),
         ztest_unit_test(test_Device_Create_Object_Limits),
-        ztest_unit_test(test_Device_End_Restore_Create_Failure));
+        ztest_unit_test(test_Device_End_Restore_Create_Failure),
+        ztest_unit_test(test_Device_Start_Backup_Record_Overflow),
+        ztest_unit_test(test_Device_Start_Backup_Short_Write));
 #elif defined(BAC_ROUTING)
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),
@@ -1979,9 +2208,10 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Routed_Device_Object_Name_Database_Revision),
+        TEST_DEVICE_LOCAL_REPORTING_ROUTING
+            TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
+                TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+                    test_Routed_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Routed_Device_DCC_Remains_Blocked),
         ztest_unit_test(test_Routed_Device_Reinitialize),
         ztest_unit_test(test_Routed_Device_Read_Property_Instance),
@@ -1996,12 +2226,15 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Device_Backup_Failure_Timeout_Internal_Access),
+        TEST_DEVICE_LOCAL_REPORTING_ROUTING
+            TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
+                TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+                    test_Device_Backup_Failure_Timeout_Internal_Access),
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
         ztest_unit_test(test_Device_Create_Object_Limits),
-        ztest_unit_test(test_Device_End_Restore_Create_Failure));
+        ztest_unit_test(test_Device_End_Restore_Create_Failure),
+        ztest_unit_test(test_Device_Start_Backup_Record_Overflow),
+        ztest_unit_test(test_Device_Start_Backup_Short_Write));
 #elif defined(BACDL_MSTP)
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),
@@ -2011,9 +2244,10 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Max_Info_Frames_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Device_Create_Object_Limits));
+        TEST_DEVICE_LOCAL_REPORTING_ROUTING
+            TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
+                TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+                    test_Device_Create_Object_Limits));
 #else
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),
@@ -2022,9 +2256,10 @@ void test_main(void)
         ztest_unit_test(test_Device_Write_Property_Range),
         ztest_unit_test(test_Device_Object_Name_Database_Revision),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
-        TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
-            TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
-                test_Device_Create_Object_Limits));
+        TEST_DEVICE_LOCAL_REPORTING_ROUTING
+            TEST_DEVICE_NETWORK_PORT_PROPERTY_LIST_INSTANCE
+                TEST_DEVICE_WRITE_PROPERTY_NESTING_LIMIT ztest_unit_test(
+                    test_Device_Create_Object_Limits));
 #endif
 
     ztest_run_test_suite(device_tests);

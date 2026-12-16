@@ -45,6 +45,15 @@ BACNET_STACK_EXPORT
 const char *bacfile_name_ansi(uint32_t object_instance);
 
 BACNET_STACK_EXPORT
+const char *bacfile_description(uint32_t object_instance);
+BACNET_STACK_EXPORT
+bool bacfile_description_set(
+    uint32_t object_instance, const char *new_description);
+BACNET_STACK_EXPORT
+bool bacfile_description_duplicate(
+    uint32_t object_instance, const char *new_description);
+
+BACNET_STACK_EXPORT
 bool bacfile_valid_instance(uint32_t object_instance);
 BACNET_STACK_EXPORT
 unsigned bacfile_count(void);
@@ -111,6 +120,10 @@ int bacfile_read_property(BACNET_READ_PROPERTY_DATA *rpdata);
 BACNET_STACK_EXPORT
 bool bacfile_write_property(BACNET_WRITE_PROPERTY_DATA *wp_data);
 
+/* The pathname is the local file system path of the file data.
+   It is not a BACnet property: only the application can set it using this
+   API, and BACnet services cannot read or change it.
+   The Description property is a separate string with its own API. */
 BACNET_STACK_EXPORT
 const char *bacfile_pathname(uint32_t instance);
 BACNET_STACK_EXPORT
@@ -207,6 +220,10 @@ BACNET_STACK_EXPORT
 uint32_t bacfile_create(uint32_t object_instance);
 BACNET_STACK_EXPORT
 bool bacfile_delete(uint32_t object_instance);
+BACNET_STACK_EXPORT
+bool bacfile_delete_locked(uint32_t object_instance);
+BACNET_STACK_EXPORT
+bool bacfile_delete_locked_set(uint32_t object_instance, bool locked);
 BACNET_STACK_EXPORT
 void bacfile_cleanup(void);
 BACNET_STACK_EXPORT

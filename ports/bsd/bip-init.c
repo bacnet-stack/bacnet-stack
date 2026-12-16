@@ -42,6 +42,8 @@ static uint16_t BIP_Broadcast_Port;
 static struct in_addr BIP_Address;
 /* IP broadcast address - stored here in network byte order */
 static struct in_addr BIP_Broadcast_Addr;
+/* IP subnet mask - stored here in network byte order */
+static struct in_addr BIP_Netmask;
 /* broadcast binding mechanism */
 static bool BIP_Broadcast_Binding_Address_Override;
 static struct in_addr BIP_Broadcast_Binding_Address;
@@ -283,19 +285,22 @@ bool bip_set_subnet_prefix(uint8_t prefix)
  */
 uint8_t bip_get_subnet_prefix(void)
 {
-    uint32_t address = 0;
-    uint32_t broadcast = 0;
-    uint32_t mask = 0xFFFFFFFE;
+    uint32_t mask = 0;
     uint8_t prefix = 0;
 
-    address = BIP_Address.s_addr;
-    broadcast = BIP_Broadcast_Addr.s_addr;
-    /* calculate the subnet prefix from the broadcast address */
-    for (prefix = 1; prefix <= 32; prefix++) {
-        if ((address | mask) == broadcast) {
-            break;
-        }
+    mask = ntohl(BIP_Netmask.s_addr);
+    if (mask == 0) {
+        return 0;
+    }
+
+    while ((mask & 0x80000000) != 0) {
+        prefix++;
         mask = mask << 1;
+    }
+
+    if (mask != 0) {
+        /* non-contiguous netmask */
+        return 0;
     }
 
     return prefix;
@@ -712,10 +717,12 @@ void bip_set_interface(const char *ifname)
 {
     struct in_addr local_address;
     struct in_addr broadcast_address;
+    struct in_addr netmask;
     int rv = 0;
 
     local_address.s_addr = 0;
     broadcast_address.s_addr = 0;
+    netmask.s_addr = 0;
     BIP_Point_To_Point = false;
     /* setup local address */
     rv = bip_get_local_address_ioctl(ifname, &local_address, SIOCGIFADDR);
@@ -723,6 +730,12 @@ void bip_set_interface(const char *ifname)
         local_address.s_addr = 0;
     }
     BIP_Address.s_addr = local_address.s_addr;
+    rv = bip_get_local_address_ioctl(ifname, &netmask, SIOCGIFNETMASK);
+    if (rv < 0) {
+        BIP_Netmask.s_addr = 0;
+    } else {
+        BIP_Netmask.s_addr = netmask.s_addr;
+    }
     if (BIP_Debug) {
         fprintf(stderr, "BIP: Interface: %s\n", ifname);
         fprintf(stderr, "BIP: Address: %s\n", inet_ntoa(local_address));
@@ -943,6 +956,7 @@ void bip_cleanup(void)
     /* these were set non-zero during interface configuration */
     BIP_Address.s_addr = 0;
     BIP_Broadcast_Addr.s_addr = 0;
+    BIP_Netmask.s_addr = 0;
     BIP_Gateway_Addr.s_addr = 0;
     BIP_Broadcast_Port = 0;
 

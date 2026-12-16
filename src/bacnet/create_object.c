@@ -930,6 +930,19 @@ bool create_object_process(
 }
 
 /**
+ * @brief Report a ReadProperty abort during backup encoding.
+ * @param len [in] The length that the ReadProperty handler returned.
+ * @return true when the handler aborted.
+ * @note An abort means that the value does not fit in the property buffer.
+ *  The backup record must fail. A length of zero or an error means that
+ *  the property has no value, and the encoder skips that property.
+ */
+static bool create_object_property_read_aborted(int len)
+{
+    return len == BACNET_STATUS_ABORT;
+}
+
+/**
  * @brief Encode the CreateObject service request with writable properties
  *  encoded in the List of Initial Values.
  * @param apdu [in] The APDU buffer.
@@ -939,7 +952,9 @@ bool create_object_process(
  * @param proprietary_properties - list of proprietary properties
  * @param writable_properties - list of writable properties
  * @param read_property [in] Function pointer to the Read Property handler.
- * @return Number of bytes encoded
+ * @return Number of bytes encoded, or zero if the request does not fit in the
+ *  buffer, if a property value does not fit in the List of Initial Values,
+ *  or if a property read aborts because the value does not fit
  */
 int create_object_writable_properties_encode(
     uint8_t *apdu,
@@ -984,6 +999,9 @@ int create_object_writable_properties_encode(
                 if (read_property) {
                     len = read_property(&rpdata);
                 }
+                if (create_object_property_read_aborted(len)) {
+                    return 0;
+                }
                 if (len <= 0) {
                     continue;
                 }
@@ -999,6 +1017,9 @@ int create_object_writable_properties_encode(
                     if (read_property) {
                         len = read_property(&rpdata);
                     }
+                    if (create_object_property_read_aborted(len)) {
+                        return 0;
+                    }
                     if (len <= 0) {
                         continue;
                     }
@@ -1010,9 +1031,11 @@ int create_object_writable_properties_encode(
                     len = create_object_initial_value_data_encode(
                         data->application_data, sizeof(data->application_data),
                         data->application_data_len, &property_value);
-                    if (len > 0) {
-                        data->application_data_len += len;
+                    if (len <= 0) {
+                        /* the value does not fit: do not leave it out */
+                        return 0;
                     }
+                    data->application_data_len += len;
                 }
             } else if (
                 property_list_commandable_member(
@@ -1030,6 +1053,9 @@ int create_object_writable_properties_encode(
                     if (read_property) {
                         len = read_property(&rpdata);
                     }
+                    if (create_object_property_read_aborted(len)) {
+                        return 0;
+                    }
                     if (len <= 0) {
                         continue;
                     }
@@ -1041,9 +1067,11 @@ int create_object_writable_properties_encode(
                     len = create_object_initial_value_data_encode(
                         data->application_data, sizeof(data->application_data),
                         data->application_data_len, &property_value);
-                    if (len > 0) {
-                        data->application_data_len += len;
+                    if (len <= 0) {
+                        /* the value does not fit: do not leave it out */
+                        return 0;
                     }
+                    data->application_data_len += len;
                 }
             } else {
                 /* non array, non-priority properties */
@@ -1051,6 +1079,9 @@ int create_object_writable_properties_encode(
                 len = 0;
                 if (read_property) {
                     len = read_property(&rpdata);
+                }
+                if (create_object_property_read_aborted(len)) {
+                    return 0;
                 }
                 if (len <= 0) {
                     continue;
@@ -1063,9 +1094,11 @@ int create_object_writable_properties_encode(
                 len = create_object_initial_value_data_encode(
                     data->application_data, sizeof(data->application_data),
                     data->application_data_len, &property_value);
-                if (len > 0) {
-                    data->application_data_len += len;
+                if (len <= 0) {
+                    /* the value does not fit: do not leave it out */
+                    return 0;
                 }
+                data->application_data_len += len;
             }
         }
         /* writable properties - create object with List of Initial Values  */

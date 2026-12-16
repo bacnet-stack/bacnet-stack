@@ -32,6 +32,106 @@ requests avoids merge conflicts and makes it easier to backport fixes to
 release branches. Contributors do not need to edit CHANGELOG.md in their
 pull requests.
 
+## Contribution Workflow
+
+1. Inspect the staged and unstaged changes with `git status` and `git diff`.
+2. Check the changes against the code, platform, and naming guidance in this
+   document. Fix any violations before you commit the change.
+3. Do not edit CHANGELOG.md with a feature or bug fix unless the maintainers
+   request the update.
+4. Run `pre-commit run --files <changed files>`. Keep the changes consistent
+   with `.clang-format`. Review and stage any formatting changes, then run the
+   hooks again until they pass.
+5. Build the project and run the tests that cover the change. Add or update
+   tests under `test/` when practical.
+6. Use a topic branch. If the current branch is `master` or another shared
+   branch, create a branch with `git switch -c <name>`. Use the branch naming
+   rules below.
+7. Stage only the files that belong to the change. Do not stage unrelated or
+   generated files.
+8. Commit the staged files with a subject, body, and sign-off that follow the
+   commit message rules below.
+
+When a hook, build, or test fails, fix the failure within the scope of the
+change. Do not commit the change if the failure remains unresolved.
+
+## Branch Naming
+
+Use the format `<type>/[ticket_number-]short-form-of-what-it-does`.
+
+- Use lowercase, dash-delimited words after the prefix, for example
+  `bugfix/1234-dlenv-range-check` or `feature/time-sync-utc-offset`.
+- Include the issue or PR number only when it is known.
+- Use the whole prefix word. Clarity is more important than short names.
+
+| Prefix | Use for |
+| --- | --- |
+| `build/` | build tools or external dependencies |
+| `chore/` | generic maintenance without a product functionality change |
+| `pipeline/` | Continuous Integration (CI) configurations or scripts |
+| `docs/` | documentation changes |
+| `feature/` | new features for the end user, not build scripts |
+| `bugfix/` | bug fixes for the end user, not build scripts |
+| `hotfix/` | multiple urgent bug fixes |
+| `perform/` | source code changes that improve performance |
+| `refactor/` | product code refactoring without a fix or feature |
+| `revert/` | changes that undo previous commits |
+| `style/` | code formatting or code style without a functionality change |
+| `test/` | new or changed tests |
+
+Choose the prefix that describes the main purpose of the change.
+
+## Commit Messages and Pull Requests
+
+Every commit message has three parts: a subject line, a body, and a
+sign-off.
+
+```text
+<area>: <summary>
+
+<What the change does and why it is needed>
+
+Signed-off-by: <Real Name> <real.email@example.com>
+```
+
+- Write the subject as `<area>: <summary>` in lowercase. The area is the
+  path or subsystem that changes. Separate nested areas with colons and
+  spaces, for example `apps: writeprop:`, `bacnet: basic:`, or `ports: linux:`.
+  Keep the subject concise and use the imperative mood.
+- Write a required body that explains what the change does and why it is
+  needed. Include the root cause, context, or architectural effect. Use the
+  imperative present tense and ASD-STE100 Simplified Technical English.
+- Write a sign-off with a real name and a real, active email address.
+  Pseudonyms and GitHub `no-reply` addresses fail the automated CI checks.
+- Append a PR number as `(#<PR>)` to the subject only when the number is known.
+
+The PR title and description must match this commit message template. The PR
+title and description are used in the merge commit as the only commit
+message, so the PR title is the subject line and the PR description is the
+body and sign-off.
+
+For example, a driver bug fix can use:
+
+```text
+apps: writeprop: fix property write handling
+
+Fix the handling of property writes to ensure that the correct values are
+applied to the target properties. This prevents inconsistent target values.
+
+Signed-off-by: Jane Doe <jane.doe@example.com>
+```
+
+A subsystem change can use:
+
+```text
+bacnet: basic: object: lo: add optional lighting output property
+
+Add an optional property to the lighting output object to allow the object
+to expose the required application value.
+
+Signed-off-by: John Smith <john.smith@example.com>
+```
+
 ## Pre-commit Hooks
 
 This project uses `pre-commit` to ensure code formatting and quality standards.
@@ -69,6 +169,38 @@ merged. Existing unit tests must continue to pass. Add tests under `test/` for
 new functionality when practical. Follow the existing test layout and register
 new test directories with CMake. See the [unit testing README](test/README.md)
 for test conventions, framework details, and instructions for running tests.
+The demo apps also have integration and compliance tests, described in
+[Integration and Compliance Testing](#integration-and-compliance-testing).
+
+Base each pull request on `master`. The CI workflows run for pull requests
+that have a base branch name without a slash. A pull request with a base
+branch such as `bugfix/example` does not start the CI jobs.
+
+## Integration and Compliance Testing
+
+The unit tests check the library modules. Two more kinds of tests in `test/`
+check the built demo apps. `make test` does not run them, so run them locally
+when your change affects the demo apps, the service handlers, the encoding and
+decoding, or the objects that the demo servers use. Both recipes build the demo
+apps first, and both can also run with CTest.
+
+- Integration tests (`make integration`) run the demo client apps against the
+  demo server apps on the loopback interface, to check that the apps work
+  together end to end. They also run every demo app with `--version` and
+  `--help`, so a new demo app needs both options and an entry in `ALL_APPS` in
+  `test/integration/test_apps.py`. They use only the Python 3 standard library,
+  need no root privileges, and send nothing on a real network. Add a test there
+  when you add or change app behavior and it is practical. See the
+  [integration testing README](test/integration/README.md).
+- Compliance tests (`make compliance`) run
+  [BACpicker](https://github.com/bacnet-stack/bacpicker), a tool for the
+  ANSI/ASHRAE 135.1 conformance tests, against the `bacserv` demo server.
+  `bacserv` does not pass every test yet, and the tests that are known to fail
+  are in `test/compliance/known-failures.json`. A new failure is a regression
+  and fails the run. A known failure that now passes also fails the run, so
+  remove it from that file when you fix it. The first run installs BACpicker,
+  which needs network access. See the
+  [compliance testing README](test/compliance/README.md).
 
 ## Local Build Guidance
 
@@ -80,6 +212,11 @@ applications including `router-mstp`; otherwise use the corresponding target
 from `apps/Makefile`. Invoking an application Makefile directly from a deeper
 subdirectory is not self-contained and can fail before compilation with a
 missing header such as `bacnet/bacdef.h`.
+
+The `make gateway` and `make gateway2` targets build the shared source files
+with `-DBAC_ROUTING` in the source folders. If you then run `make apps`, the
+link step fails with undefined `Routed_Device_*` symbols. Run `make clean`
+before you change between these targets.
 
 ## Code and Platform Guidelines
 
@@ -107,6 +244,47 @@ throughout the codebase. Use `bacnet/config.h` as the central location for
 project configuration defines. Product-specific settings can be supplied in a
 local `bacnet-config.h` or through the build configuration, as documented in
 `config.h`.
+
+Prefer the helper functions that the library already provides over the
+standard C library functions that have gotchas, and review the headers in
+`src/bacnet/` and `src/bacnet/basic/sys/` for an existing helper before
+writing new code. The helpers handle NULL pointers, buffer limits, NUL
+termination, number conversion errors, and functions that are missing or
+differ between the supported C standards, compilers, and platforms. The
+`bacstr.h` module has replacements for most of the string functions. For
+example:
+- `bacnet_strncpy()` instead of `strcpy()` and `strncpy()`. It terminates the
+  destination, which `strncpy()` does not when the source is too long.
+- `bacnet_strnlen()` instead of `strnlen()`, which is not in every libc.
+- `bacnet_strcmp()` instead of `strcmp()`, and `bacnet_stricmp()` instead of
+  `stricmp()` and `strcasecmp()`, which are not standard C. Both accept NULL.
+- `bacnet_strdup()` instead of `strdup()`, which is not standard C.
+- `bacnet_snprintf()` instead of `sprintf()` and `strcat()`. It formats at an
+  offset in the buffer, and limits the returned length to the size of the
+  buffer, unlike `snprintf()`, which returns the length that it wanted to write.
+- `bacnet_strtoul()`, `bacnet_strtol()`, `bacnet_strtod()`, and
+  `bacnet_string_to_uint32()` and its siblings instead of `atoi()`, `atof()`,
+  and an unchecked `strtol()`. They return false for text that is not a number,
+  is out of range, or has extra characters.
+
+Other modules follow the same idea. For example, `memcopy()` in `memcopy.h`
+copies only when the data fits in the destination buffer, and the encode and
+decode functions in `bacdcode.h`, `bacint.h`, and `bacreal.h` do not depend on
+byte order or alignment, unlike a cast of a buffer to a wider integer or
+floating-point type.
+
+Some helpers have return values or ownership rules that are easy to miss:
+- `Keylist_Delete()` frees the list nodes and the list storage. It does not
+  free the data in the nodes. Free data that is allocated on the heap with
+  `Keylist_Data_Free()` or with your own cleanup code before you delete the
+  list.
+- `days_since_epoch()` returns 0 for a date that is not valid or is out of
+  range. It also returns 0 for January 1 of the epoch year. Validate the date
+  before you use the result, and do not use 0 as an error value.
+- `bacnet_array_write()` and `bacnet_array_write_resizable()` reject an
+  element index that is larger than the array size. They resize the array on
+  a write of the whole array, or return an INVALID_ARRAY_SIZE error when the
+  array size is fixed.
 
 The application layer uses standard C structures with function pointers and
 callbacks for its object-oriented patterns.

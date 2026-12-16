@@ -91,6 +91,7 @@ CMakeSettings.json
 /twister-out/*
 /test/build/
 /cmake-build-*
+/build-*/
 /.idea
 
 # doxygen artifacts
@@ -119,5 +120,8 @@ apps/piface/libpifacedigital/
 
 *.vcxproj.user
 .venv/
+# BACpicker environment and reports of the compliance test (make compliance)
+.venv-bacpicker/
+bacpicker-reports/
 .github/prompts
 .agents/

@@ -322,38 +322,162 @@ static bool bbmd_address_match_self(const BACNET_IP_ADDRESS *addr)
 }
 
 #if BBMD_ENABLED
-/** Determines if a BDT member has a unicast mask
+/**
+ * @brief True when peers unicast a Forwarded-NPDU to this BBMD.
  *
- * @param addr - BDT member that is sought
+ * 135-2024 J.4.5 reads the mask on this BBMD entry in the BDT.
+ * A mask of all ones means two-hop distribution.
+ * A subnet mask means a directed broadcast already reached this subnet.
+ * Under NAT the own entry holds the global address.
+ * When this BBMD has no BDT entry, two-hop distribution applies.
+ * 135-2024 J.4.3 requires two-hop distribution.
  *
- * @return True if BDT member is found and has a unicast mask
+ * @return true when this BBMD must broadcast the Forwarded-NPDU locally
  */
-static bool bbmd_bdt_member_mask_is_unicast(const BACNET_IP_ADDRESS *addr)
+static bool bbmd_own_bdt_mask_is_unicast(void)
 {
+    bool found = false;
     bool unicast = false;
     BACNET_IP_ADDRESS my_addr = { 0 };
     BACNET_IP_BROADCAST_DISTRIBUTION_MASK unicast_mask = { 0 };
-    BACNET_IP_ADDRESS *dest_address = NULL;
-    BACNET_IP_BROADCAST_DISTRIBUTION_MASK *broadcast_mask = NULL;
     unsigned i = 0; /* loop counter */
 
-    bip_get_addr(&my_addr);
+    if (!bip_get_addr(&my_addr)) {
+        return true;
+    }
     bvlc_broadcast_distribution_mask_from_host(&unicast_mask, 0xFFFFFFFFL);
     for (i = 0; i < MAX_BBMD_ENTRIES; i++) {
-        if (BBMD_Table[i].valid) {
-            dest_address = &BBMD_Table[i].dest_address;
-            broadcast_mask = &BBMD_Table[i].broadcast_mask;
-            if (bvlc_address_different(&my_addr, dest_address) &&
-                !bvlc_address_different(addr, dest_address) &&
-                !bvlc_broadcast_distribution_mask_different(
-                    broadcast_mask, &unicast_mask)) {
-                unicast = true;
-                break;
-            }
+        if (BBMD_Table[i].valid &&
+            (!bvlc_address_different(&my_addr, &BBMD_Table[i].dest_address) ||
+             (BVLC_NAT_Handling &&
+              !bvlc_address_different(
+                  &BVLC_Global_Address, &BBMD_Table[i].dest_address)))) {
+            found = true;
+            unicast = !bvlc_broadcast_distribution_mask_different(
+                &BBMD_Table[i].broadcast_mask, &unicast_mask);
+            break;
         }
+    }
+    if (!found) {
+        return true;
     }
 
     return unicast;
+}
+
+/**
+ * @brief True when addr is a BDT entry, including this BBMD.
+ * @param addr - B/IPv4 address that is sought
+ * @return true if addr is in the BDT
+ */
+static bool bbmd_bdt_member(const BACNET_IP_ADDRESS *addr)
+{
+    unsigned i = 0;
+
+    if (!addr) {
+        return false;
+    }
+    for (i = 0; i < MAX_BBMD_ENTRIES; i++) {
+        if (BBMD_Table[i].valid &&
+            !bvlc_address_different(addr, &BBMD_Table[i].dest_address)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * @brief Read an IPv4 address as a host-order value.
+ * @param addr - B/IPv4 address
+ * @return host-order IPv4 address, or 0 when addr is NULL
+ */
+static uint32_t bbmd_ipv4_host(const BACNET_IP_ADDRESS *addr)
+{
+    uint32_t value = 0;
+
+    if (addr) {
+        decode_unsigned32(addr->address, &value);
+    }
+
+    return value;
+}
+
+/**
+ * @brief True when addr is on this BBMD's IP subnet.
+ *
+ * The subnet comes from the local address and the configured subnet
+ * prefix. A prefix of zero means the subnet is unknown, and then this
+ * function returns false.
+ *
+ * @param addr - B/IPv4 address that is sought
+ * @return true when addr shares the local subnet
+ */
+static bool bbmd_address_on_local_subnet(const BACNET_IP_ADDRESS *addr)
+{
+    BACNET_IP_ADDRESS my_addr = { 0 };
+    uint32_t mask = 0;
+    uint8_t prefix = 0;
+
+    if (!addr || !bip_get_addr(&my_addr)) {
+        return false;
+    }
+    prefix = bip_get_subnet_prefix();
+    if ((prefix == 0) || (prefix > 32)) {
+        return false;
+    }
+    if (prefix == 32) {
+        mask = 0xFFFFFFFFU;
+    } else {
+        mask = 0xFFFFFFFFU << (32 - prefix);
+    }
+
+    return (bbmd_ipv4_host(&my_addr) & mask) == (bbmd_ipv4_host(addr) & mask);
+}
+
+/**
+ * @brief True when addr receives this BBMD's local broadcast.
+ *
+ * The device must be on the local subnet and use the UDP port of the
+ * local broadcast address.
+ *
+ * @param addr - B/IPv4 address that is sought
+ * @return true when addr receives a broadcast sent to the local subnet
+ */
+static bool bbmd_address_receives_local_broadcast(const BACNET_IP_ADDRESS *addr)
+{
+    BACNET_IP_ADDRESS broadcast = { 0 };
+
+    if (!addr || !bip_get_broadcast_addr(&broadcast)) {
+        return false;
+    }
+    if (addr->port != broadcast.port) {
+        return false;
+    }
+
+    return bbmd_address_on_local_subnet(addr);
+}
+
+/**
+ * @brief True when a received Forwarded-NPDU is redistributed.
+ *
+ * 135-2024 J.4.5 redistributes a Forwarded-NPDU received from a peer BBMD,
+ * or from a device on this IP subnet. A remote sender that is neither is
+ * not redistributed.
+ *
+ * @param addr - UDP source of the Forwarded-NPDU
+ * @return true when the message is redistributed
+ */
+static bool bbmd_forwarded_npdu_redistribute(const BACNET_IP_ADDRESS *addr)
+{
+    if (bbmd_bdt_member(addr)) {
+        return true;
+    }
+    if (bbmd_address_on_local_subnet(addr)) {
+        return true;
+    }
+
+    return false;
 }
 
 /**
@@ -475,18 +599,24 @@ static uint16_t bbmd_bdt_forward_npdu(
 
 /** Sends all Foreign Devices a Forwarded NPDU
  *
- * @param bip_src - source IP address and UDP port
- * @param npdu - returns the NPDU
- * @param max_npdu - amount of space available in the NPDU
+ * @param bip_src - originator IP address placed in the Forwarded-NPDU
+ * @param npdu - the NPDU
  * @param npdu_length - reported length of the NPDU
  * @param original - was the message an original (not forwarded)
+ * @param skip - extra B/IPv4 address to skip, or NULL
+ * @param skip_peers - when true, skip BDT members
+ * @param local_reached - when true, the local broadcast already reached
+ *  this subnet, so skip devices that receive that broadcast
  * @return number of bytes encoded in the Forwarded NPDU
  */
 static uint16_t bbmd_fdt_forward_npdu(
     const BACNET_IP_ADDRESS *bip_src,
     const uint8_t *npdu,
     uint16_t npdu_length,
-    bool original)
+    bool original,
+    const BACNET_IP_ADDRESS *skip,
+    bool skip_peers,
+    bool local_reached)
 {
     uint8_t mtu[BIP_MPDU_MAX] = { 0 };
     uint16_t mtu_len = 0;
@@ -522,6 +652,22 @@ static uint16_t bbmd_fdt_forward_npdu(
             }
             if (!bvlc_address_different(&bip_dest, bip_src)) {
                 /* don't forward back to origin */
+                continue;
+            }
+            if (skip && !bvlc_address_different(&bip_dest, skip)) {
+                /* don't forward back to the node that sent this message */
+                continue;
+            }
+            if (skip_peers && bbmd_bdt_member(&bip_dest)) {
+                /* Peer BBMDs have their own copy by the BDT path. */
+                continue;
+            }
+            if (local_reached &&
+                bbmd_address_receives_local_broadcast(&bip_dest)) {
+                /* This device already received the local broadcast.
+                   A unicast copy would duplicate the message. Without a
+                   known local broadcast the copy is kept, because 135-2024
+                   J.4.5 sends it to each foreign device in the FDT. */
                 continue;
             }
             if (BVLC_NAT_Handling) {
@@ -684,7 +830,8 @@ int bvlc_send_pdu(
 #if BBMD_ENABLED
             if (mtu_len > 0) {
                 bip_get_addr(&bip_src);
-                (void)bbmd_fdt_forward_npdu(&bip_src, pdu, pdu_len, true);
+                (void)bbmd_fdt_forward_npdu(
+                    &bip_src, pdu, pdu_len, true, NULL, false, false);
                 (void)bbmd_bdt_forward_npdu(&bip_src, pdu, pdu_len, true);
             }
 #endif
@@ -815,7 +962,7 @@ int bvlc_bbmd_disabled_handler(
                        multicast or broadcast address, received from the
                        network layer. */
                     npdu = &mtu[offset];
-                    if (npdu_confirmed_service(npdu, npdu_len)) {
+                    if (npdu_confirmed_service_pdu(npdu, npdu_len)) {
                         offset = 0;
                         debug_print_string(
                             "Dropped Forwarded-NPDU: Confirmed Service!");
@@ -885,7 +1032,7 @@ int bvlc_bbmd_disabled_handler(
                        multicast or broadcast address, received from the
                        network layer. */
                     npdu = &mtu[offset];
-                    if (npdu_confirmed_service(npdu, npdu_len)) {
+                    if (npdu_confirmed_service_pdu(npdu, npdu_len)) {
                         offset = 0;
                         debug_print_string("Dropped Original-Broadcast-NPDU: "
                                            "Confirmed Service!");
@@ -940,6 +1087,7 @@ int bvlc_bbmd_enabled_handler(
     uint8_t *npdu = NULL;
     uint16_t npdu_len = 0;
     bool send_result = false;
+    bool local_reached = false;
     uint16_t offset = 0;
     uint16_t ttl_seconds = 0;
     BACNET_IP_ADDRESS fwd_address = { 0 };
@@ -1029,7 +1177,7 @@ int bvlc_bbmd_enabled_handler(
                transmission. A BBMD may ascertain the method by which
                Forwarded-NPDU messages will arrive by inspecting the
                broadcast distribution mask field in its own BDT entry
-               since all BDTs are required to be identical.
+               since masks for the same B/IP address match in every BDT.
                If the message arrived via directed broadcast,
                it was also received by the other devices on the
                BBMD's subnet. In this case the BBMD merely retransmits
@@ -1054,30 +1202,53 @@ int bvlc_bbmd_enabled_handler(
                 }
                 offset = header_len + function_len - npdu_len;
                 npdu = &mtu[offset];
-                /* BTL test: verifies that the IUT will quietly discard any
-                   Confirmed-Request-PDU, whose destination address is a
-                   multicast or broadcast address, received from the
-                   network layer. */
-                if (npdu_confirmed_service(npdu, npdu_len)) {
+                /* 135-2024 §5.4 ConfirmedBroadcastReceived discards a
+                   confirmed request sent to a broadcast. 135-2024 J.3
+                   carries every directed NPDU in Original-Unicast-NPDU,
+                   so a confirmed-service reply in this BVLL is discarded
+                   too. Neither is redistributed. */
+                if (npdu_confirmed_service_pdu(npdu, npdu_len)) {
                     offset = 0;
                     debug_print_string(
                         "Dropped Forwarded-NPDU: Confirmed Service!");
                     break;
                 }
-                if (bbmd_bdt_member_mask_is_unicast(addr)) {
-                    /*  Upon receipt of a BVLL Forwarded-NPDU message
-                        from a BBMD which is in the receiving BBMD's BDT,
-                        a BBMD shall construct a BVLL Forwarded-NPDU and
-                        transmit it via broadcast to B/IPv4 devices in the
-                        local broadcast domain. */
-                    bip_get_broadcast_addr(&broadcast_address);
-                    bip_send_mpdu(&broadcast_address, mtu, mtu_len);
+                /* 135-2024 J.4.5: redistribute when the sender is a peer
+                   BBMD or a device on this subnet. Do not redistribute a
+                   Forwarded-NPDU from any other sender. Still deliver an
+                   unconfirmed NPDU locally (J.2.5). */
+                if (bbmd_forwarded_npdu_redistribute(addr)) {
+                    /* 135-2024 J.4.5 reads this BBMD mask.
+                       All ones means a peer unicasts to this BBMD.
+                       That peer can share this subnet. The source port
+                       does not show that the subnet heard a broadcast.
+                       Broadcast locally in that case.
+                       A source that is not a peer and that uses this
+                       broadcast address has already reached the subnet.
+                       Omit the local FDT copy only when that broadcast
+                       reached the device. */
+                    if (bbmd_own_bdt_mask_is_unicast() &&
+                        bbmd_bdt_member(addr)) {
+                        local_reached = false;
+                    } else {
+                        local_reached =
+                            bbmd_address_receives_local_broadcast(addr);
+                    }
+                    if (!local_reached && bbmd_own_bdt_mask_is_unicast()) {
+                        if (bip_get_broadcast_addr(&broadcast_address) &&
+                            (bip_send_mpdu(&broadcast_address, mtu, mtu_len) >
+                             0)) {
+                            local_reached = true;
+                        }
+                    }
+                    /* Unicast to foreign devices. Skip the UDP sender and
+                       peer BBMDs so the copy is not reflected back into
+                       another BBMD. Skip local devices only when they
+                       received the local broadcast. */
+                    (void)bbmd_fdt_forward_npdu(
+                        &fwd_address, npdu, npdu_len, false, addr, true,
+                        local_reached);
                 }
-                /*  In addition, the constructed BVLL Forwarded-NPDU
-                    message shall be unicast to each foreign device in
-                    the BBMD's FDT. */
-                (void)bbmd_fdt_forward_npdu(
-                    &fwd_address, npdu, npdu_len, false);
                 /* prepare the message for me! */
                 bvlc_ip_address_to_bacnet_local(src, &fwd_address);
                 debug_print_npdu("Forwarded-NPDU", offset, npdu_len);
@@ -1203,7 +1374,7 @@ int bvlc_bbmd_enabled_handler(
                    Confirmed-Request-PDU, whose destination address is a
                    multicast or broadcast address, received from the
                    network layer. */
-                if (npdu_confirmed_service(npdu, npdu_len)) {
+                if (npdu_confirmed_service_pdu(npdu, npdu_len)) {
                     offset = 0;
                     debug_print_string(
                         "Dropped Distribute-Broadcast-To-Network: "
@@ -1211,7 +1382,7 @@ int bvlc_bbmd_enabled_handler(
                 } else {
                     if (bbmd_forward_npdu(addr, npdu, npdu_len) > 0) {
                         (void)bbmd_fdt_forward_npdu(
-                            addr, npdu, npdu_len, false);
+                            addr, npdu, npdu_len, false, NULL, false, false);
                         (void)bbmd_bdt_forward_npdu(
                             addr, npdu, npdu_len, false);
                         /* prepare the message for me! */
@@ -1284,12 +1455,13 @@ int bvlc_bbmd_enabled_handler(
                    Confirmed-Request-PDU, whose destination address is a
                    multicast or broadcast address, received from the
                    network layer. */
-                if (npdu_confirmed_service(npdu, npdu_len)) {
+                if (npdu_confirmed_service_pdu(npdu, npdu_len)) {
                     offset = 0;
                     debug_print_string("Dropped Original-Broadcast-NPDU: "
                                        "Confirmed Service!");
                 } else {
-                    (void)bbmd_fdt_forward_npdu(addr, npdu, npdu_len, true);
+                    (void)bbmd_fdt_forward_npdu(
+                        addr, npdu, npdu_len, true, NULL, false, false);
                     (void)bbmd_bdt_forward_npdu(addr, npdu, npdu_len, true);
                     debug_print_npdu(
                         "Original-Broadcast-NPDU", offset, npdu_len);

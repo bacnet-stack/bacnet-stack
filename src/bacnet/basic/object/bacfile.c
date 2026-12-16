@@ -36,6 +36,9 @@
 
 struct object_data {
     BACNET_CHARACTER_CSTRING Object_Name;
+    BACNET_CHARACTER_CSTRING Description;
+    /* Local file system path of the file data. It is not a BACnet property
+       and is only set by the application using bacfile_pathname_set() */
     BACNET_CHARACTER_CSTRING Pathname;
     BACNET_CHARACTER_CSTRING File_Type;
     void *Context;
@@ -43,7 +46,7 @@ struct object_data {
     bool File_Access_Stream : 1;
     bool Read_Only : 1;
     bool Archive : 1;
-    bool Pathname_Locked : 1;
+    bool Delete_Locked : 1;
 };
 /* Key List for storing the object data sorted by instance number  */
 static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
@@ -82,9 +85,9 @@ static const int32_t Properties_Proprietary[] = { -1 };
    that is always writable.  */
 static const int32_t Writable_Properties[] = {
     /* writable when read-only = false */
-    PROP_DESCRIPTION, PROP_FILE_TYPE,
+    PROP_FILE_TYPE,
     /* unordered list of always writable properties */
-    PROP_ARCHIVE, PROP_FILE_SIZE, PROP_OBJECT_NAME, -1
+    PROP_DESCRIPTION, PROP_ARCHIVE, PROP_FILE_SIZE, PROP_OBJECT_NAME, -1
 };
 
 /**
@@ -116,7 +119,7 @@ void BACfile_Property_Lists(
 }
 
 /**
- * @brief Get the list of writable properties for an Analog Input object
+ * @brief Get the list of writable properties for a File object
  * @param  object_instance - object-instance number of the object
  * @param  properties - Pointer to the pointer of writable properties.
  */
@@ -128,18 +131,16 @@ void BACfile_Writable_Property_List(
     if (properties) {
         *properties = Writable_Properties;
         pObject = Keylist_Data(Object_List, object_instance);
-        if (pObject) {
-            if (pObject->Read_Only) {
-                *properties = &Writable_Properties[2];
-            } else if (pObject->Pathname_Locked) {
-                *properties = &Writable_Properties[1];
-            }
+        if (pObject && pObject->Read_Only) {
+            *properties = &Writable_Properties[1];
         }
     }
 }
 
 /**
  * @brief For a given object instance-number, returns the pathname
+ * @note The pathname is the local file system path of the file data.
+ *  It is not a BACnet property: BACnet services cannot read or change it.
  * @param  object_instance - object-instance number of the object
  * @return  internal file system path and name, or NULL if not set
  */
@@ -157,8 +158,14 @@ const char *bacfile_pathname(uint32_t object_instance)
 }
 
 /**
- * @brief For a given object instance-number, sets a BACnet character string
+ * @brief For a given object instance-number, sets the pathname
  *  by referencing an ANSI C string.
+ * @note The pathname is the local file system path of the file data.
+ *  It is not a BACnet property, so this function is the only way to set it.
+ *  BACnet services, such as WriteProperty and CreateObject, cannot change it.
+ *  A File object without a pathname has no file data to access.
+ *  The Description property is a separate string, see
+ *  bacfile_description_set().
  * @param object_instance object-instance number of the object
  * @param pathname Holds a pointer to a static constant ANSI C string for
  *  zero copy, or NULL to clear it.
@@ -172,48 +179,6 @@ bool bacfile_pathname_set(uint32_t object_instance, const char *pathname)
     pObject = Keylist_Data(Object_List, object_instance);
     if (pObject) {
         status = bacnet_character_cstring_set(&pObject->Pathname, pathname);
-    }
-
-    return status;
-}
-
-/**
- * @brief Return whether the File object's pathname (Description) is locked
- *  against remote WriteProperty modifications.
- * @param object_instance - object-instance number of the object
- * @return true if pathname is locked, false otherwise
- */
-bool bacfile_pathname_locked(uint32_t object_instance)
-{
-    struct object_data *pObject;
-    bool status = false;
-
-    pObject = Keylist_Data(Object_List, object_instance);
-    if (pObject) {
-        status = pObject->Pathname_Locked;
-    }
-
-    return status;
-}
-
-/**
- * @brief Lock or unlock the File object's pathname (Description) against
- *  remote WriteProperty modifications and DeleteObject removal while
- *  keeping file data writable via AtomicWriteFile when Read_Only is false.
- * @param object_instance - object-instance number of the object
- * @param locked - true to reject remote WriteProperty to PROP_DESCRIPTION
- *  and bacfile_delete()
- * @return true if object was found and updated
- */
-bool bacfile_pathname_locked_set(uint32_t object_instance, bool locked)
-{
-    struct object_data *pObject;
-    bool status = false;
-
-    pObject = Keylist_Data(Object_List, object_instance);
-    if (pObject) {
-        pObject->Pathname_Locked = locked;
-        status = true;
     }
 
     return status;
@@ -346,6 +311,167 @@ const char *bacfile_name_ansi(uint32_t object_instance)
     }
 
     return name;
+}
+
+/**
+ * @brief For a given object instance-number, returns the description
+ * @note The Description property is free text. It is independent of the
+ *  pathname, which is not a BACnet property.
+ * @param  object_instance - object-instance number of the object
+ * @return description text, an empty string if not set,
+ *  or NULL if the object is not found
+ */
+const char *bacfile_description(uint32_t object_instance)
+{
+    const char *description = NULL;
+    struct object_data *pObject;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        description =
+            bacnet_character_cstring_value_default(&pObject->Description, "");
+    }
+
+    return description;
+}
+
+/**
+ * @brief Check that UTF-8 text is valid for the Description.
+ * @note The Description is a string of printable characters
+ *  (ANSI/ASHRAE 135-2024 12.13.4). Each character is one Unicode scalar
+ *  value. A surrogate (U+D800 to U+DFFF), a value above U+10FFFF, and a
+ *  5-byte or 6-byte sequence are not scalar values. A control character
+ *  is not printable: C0 (U+0000 to U+001F), DEL (U+007F), or C1
+ *  (U+0080 to U+009F). characterstring_printable() is not used, because
+ *  it accepts only ASCII.
+ * @param value [in] UTF-8 string bytes.
+ * @param length [in] Number of bytes in the string.
+ * @return true when every character is a printable scalar value.
+ */
+static bool bacfile_description_text_valid(const char *value, size_t length)
+{
+    const unsigned char *bytes = (const unsigned char *)value;
+    size_t i = 0;
+
+    if (!utf8_isvalid(value, length)) {
+        return false;
+    }
+    while (i < length) {
+        unsigned char lead = bytes[i];
+        uint32_t code_point = 0;
+        size_t width = 1;
+
+        if (lead < 0x80U) {
+            width = 1;
+        } else if ((lead & 0xE0U) == 0xC0U) {
+            width = 2;
+        } else if ((lead & 0xF0U) == 0xE0U) {
+            width = 3;
+        } else if ((lead & 0xF8U) == 0xF0U) {
+            width = 4;
+        } else {
+            /* a 5-byte or 6-byte sequence is not a Unicode scalar value */
+            return false;
+        }
+        if ((i + width) > length) {
+            return false;
+        }
+        if (width == 1) {
+            code_point = lead;
+        } else if (width == 2) {
+            code_point = ((uint32_t)(lead & 0x1FU) << 6) |
+                (uint32_t)(bytes[i + 1] & 0x3FU);
+        } else if (width == 3) {
+            code_point = ((uint32_t)(lead & 0x0FU) << 12) |
+                ((uint32_t)(bytes[i + 1] & 0x3FU) << 6) |
+                (uint32_t)(bytes[i + 2] & 0x3FU);
+        } else {
+            code_point = ((uint32_t)(lead & 0x07U) << 18) |
+                ((uint32_t)(bytes[i + 1] & 0x3FU) << 12) |
+                ((uint32_t)(bytes[i + 2] & 0x3FU) << 6) |
+                (uint32_t)(bytes[i + 3] & 0x3FU);
+        }
+        if ((code_point > 0x10FFFFU) ||
+            ((code_point >= 0xD800U) && (code_point <= 0xDFFFU))) {
+            return false;
+        }
+        /* C0, DEL, and C1 are not printable */
+        if ((code_point < 0x20U) || (code_point == 0x7FU) ||
+            ((code_point >= 0x80U) && (code_point <= 0x9FU))) {
+            return false;
+        }
+        i += width;
+    }
+
+    return true;
+}
+
+/**
+ * @brief Validate an ANSI C string for the Description property.
+ * @param value [in] ANSI C string, or NULL to clear the Description.
+ * @return true if the string fits and is printable UTF-8.
+ */
+static bool bacfile_description_valid(const char *value)
+{
+    size_t length;
+
+    if (!value) {
+        return true;
+    }
+    length = bacnet_strnlen(value, MAX_CHARACTER_STRING_BYTES);
+    if (length >= MAX_CHARACTER_STRING_BYTES) {
+        return false;
+    }
+
+    return bacfile_description_text_valid(value, length);
+}
+
+/**
+ * @brief For a given object instance-number, sets the description
+ *  by referencing an ANSI C string.
+ * @param object_instance object-instance number of the object
+ * @param new_description Holds a pointer to a static constant ANSI C string
+ *  for zero copy, or NULL to clear it.
+ * @return true if the description was set. The description is unchanged on
+ *  failure (object not found, string too long, or invalid text).
+ */
+bool bacfile_description_set(
+    uint32_t object_instance, const char *new_description)
+{
+    bool status = false; /* return value */
+    struct object_data *pObject;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject && bacfile_description_valid(new_description)) {
+        status = bacnet_character_cstring_set(
+            &pObject->Description, new_description);
+    }
+
+    return status;
+}
+
+/**
+ * @brief For a given object instance-number, sets the description
+ *  by duplicating (copying) an ANSI C string.
+ * @param object_instance object-instance number of the object
+ * @param new_description ANSI C string to copy, or NULL to clear it.
+ * @return true if description was set. The description is unchanged on
+ *  failure (object not found, string too long, invalid text, or out of
+ *  memory).
+ */
+bool bacfile_description_duplicate(
+    uint32_t object_instance, const char *new_description)
+{
+    bool status = false;
+    struct object_data *pObject;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject && bacfile_description_valid(new_description)) {
+        status = bacnet_character_cstring_strndup(
+            &pObject->Description, new_description, SIZE_MAX);
+    }
+
+    return status;
 }
 
 /**
@@ -991,6 +1117,10 @@ static bool bacfile_object_name_write(
 
 /**
  * @brief Set the Description property value using write-property context.
+ * @note The Description is free text and never changes the pathname.
+ *  It is always writable, including when Read_Only is TRUE, because
+ *  Read_Only only covers the file data (ANSI/ASHRAE 135-2024 12.13.9).
+ *  It must be printable UTF-8. Each character is a Unicode scalar value.
  * @param wp_data [in,out] Write property request/response context.
  * @param cstring [in] New description value.
  * @return true if description was set.
@@ -1000,29 +1130,18 @@ static bool bacfile_description_write(
 {
     bool status = false;
     struct object_data *pObject;
-    char *pathname = NULL;
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
-        if (pObject->Read_Only || pObject->Pathname_Locked) {
-            wp_data->error_class = ERROR_CLASS_PROPERTY;
-            wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
-        } else if (characterstring_utf8_valid(cstring)) {
-            pathname = characterstring_utf8_strdup(cstring);
-            if (!pathname) {
+        if (cstring && (cstring->encoding == CHARACTER_UTF8) &&
+            bacfile_description_text_valid(
+                characterstring_value_const(cstring),
+                characterstring_length(cstring))) {
+            status = bacnet_character_cstring_from_characterstring_strdup(
+                &pObject->Description, cstring);
+            if (!status) {
                 wp_data->error_class = ERROR_CLASS_PROPERTY;
                 wp_data->error_code = ERROR_CODE_NO_SPACE_TO_WRITE_PROPERTY;
-            } else if (
-                !filename_path_valid(pathname) ||
-                filename_path_denied(pathname)) {
-                free(pathname);
-                wp_data->error_class = ERROR_CLASS_PROPERTY;
-                wp_data->error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
-            } else {
-                bacnet_character_cstring_free(&pObject->Pathname);
-                pObject->Pathname.buffer = pathname;
-                pObject->Pathname.buffer_allocated = true;
-                status = true;
             }
         } else {
             wp_data->error_class = ERROR_CLASS_PROPERTY;
@@ -1322,9 +1441,14 @@ int bacfile_read_property(BACNET_READ_PROPERTY_DATA *rpdata)
             break;
         case PROP_DESCRIPTION:
             characterstring_init_ansi(
-                &char_string, bacfile_pathname(rpdata->object_instance));
-            apdu_len =
-                encode_application_character_string(&apdu[0], &char_string);
+                &char_string, bacfile_description(rpdata->object_instance));
+            apdu_len = bacnet_character_string_application_encode(
+                apdu, (uint32_t)rpdata->application_data_len, &char_string);
+            if (apdu_len == 0) {
+                rpdata->error_code =
+                    ERROR_CODE_ABORT_SEGMENTATION_NOT_SUPPORTED;
+                apdu_len = BACNET_STATUS_ABORT;
+            }
             break;
         case PROP_FILE_TYPE:
             characterstring_init_ansi(
@@ -1846,7 +1970,51 @@ uint32_t bacfile_create(uint32_t object_instance)
 }
 
 /**
- * @brief Deletes an object unless its pathname is locked
+ * @brief Return whether the File object is locked against deletion
+ * @note A locked object cannot be removed by the DeleteObject service or by
+ *  the Device object restore procedure, because bacfile_delete() fails.
+ * @param object_instance - object-instance number of the object
+ * @return true if the object is locked, false otherwise
+ */
+bool bacfile_delete_locked(uint32_t object_instance)
+{
+    struct object_data *pObject;
+    bool status = false;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        status = pObject->Delete_Locked;
+    }
+
+    return status;
+}
+
+/**
+ * @brief Lock or unlock the File object against deletion
+ * @note Lock a File object that the application bound to a local file
+ *  with bacfile_pathname_set(). Only the application can set the pathname,
+ *  so a deleted File object loses it. A lock does not change the properties
+ *  or the file data of the object.
+ * @param object_instance - object-instance number of the object
+ * @param locked - true to make bacfile_delete() fail
+ * @return true if object was found and updated
+ */
+bool bacfile_delete_locked_set(uint32_t object_instance, bool locked)
+{
+    struct object_data *pObject;
+    bool status = false;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        pObject->Delete_Locked = locked;
+        status = true;
+    }
+
+    return status;
+}
+
+/**
+ * @brief Deletes an object unless it is locked
  * @param object_instance - object-instance number of the object
  * @return true if the object-instance was deleted
  */
@@ -1856,13 +2024,14 @@ bool bacfile_delete(uint32_t object_instance)
     struct object_data *pObject = NULL;
 
     pObject = Keylist_Data(Object_List, object_instance);
-    if (pObject && pObject->Pathname_Locked) {
+    if (pObject && pObject->Delete_Locked) {
         return false;
     }
     pObject = Keylist_Data_Delete(Object_List, object_instance);
     if (pObject) {
         bacnet_character_cstring_free(&pObject->Pathname);
         bacnet_character_cstring_free(&pObject->File_Type);
+        bacnet_character_cstring_free(&pObject->Description);
         bacnet_character_cstring_free(&pObject->Object_Name);
         free(pObject);
         status = true;
@@ -1892,6 +2061,7 @@ void bacfile_cleanup(void)
                 if (pObject) {
                     bacnet_character_cstring_free(&pObject->Pathname);
                     bacnet_character_cstring_free(&pObject->File_Type);
+                    bacnet_character_cstring_free(&pObject->Description);
                     bacnet_character_cstring_free(&pObject->Object_Name);
                     free(pObject);
                 }

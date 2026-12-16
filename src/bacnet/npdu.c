@@ -650,6 +650,48 @@ bool npdu_confirmed_service(const uint8_t *pdu, uint16_t pdu_len)
 }
 
 /**
+ * @brief True when the NPDU carries a confirmed-service APDU.
+ * @param pdu [in] Buffer containing the NPDU and APDU.
+ * @param pdu_len [in] The size of the received message in the pdu[] buffer.
+ * @return true for Confirmed-Request, SimpleACK, ComplexACK, SegmentACK,
+ *  Error, Reject, or Abort. False for an Unconfirmed-Request, a
+ *  network-layer message, or a PDU this stack cannot decode.
+ */
+bool npdu_confirmed_service_pdu(const uint8_t *pdu, uint16_t pdu_len)
+{
+    bool status = false;
+    int apdu_offset = 0;
+    uint8_t pdu_type = 0;
+    BACNET_NPDU_DATA npdu_data = { 0 };
+
+    if (pdu_len > 0) {
+        if (pdu[0] == BACNET_PROTOCOL_VERSION) {
+            apdu_offset =
+                bacnet_npdu_decode(&pdu[0], pdu_len, NULL, NULL, &npdu_data);
+            if ((!npdu_data.network_layer_message) && (apdu_offset > 0) &&
+                (apdu_offset < pdu_len)) {
+                pdu_type = pdu[apdu_offset] & 0xF0;
+                switch (pdu_type) {
+                    case PDU_TYPE_CONFIRMED_SERVICE_REQUEST:
+                    case PDU_TYPE_SIMPLE_ACK:
+                    case PDU_TYPE_COMPLEX_ACK:
+                    case PDU_TYPE_SEGMENT_ACK:
+                    case PDU_TYPE_ERROR:
+                    case PDU_TYPE_REJECT:
+                    case PDU_TYPE_ABORT:
+                        status = true;
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
+    }
+
+    return status;
+}
+
+/**
  * @brief Helper for datalink detecting an segmented complex ack reply
  * @param pdu [in]  Buffer containing the NPDU and APDU of the received packet.
  * @param pdu_len [in] The size of the received message in the pdu[] buffer.

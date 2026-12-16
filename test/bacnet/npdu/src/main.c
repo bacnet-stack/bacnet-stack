@@ -286,12 +286,25 @@ static void test_NPDU_Confirmed_Service(void)
     pdu_len = npdu_len + apdu_len;
     status = npdu_confirmed_service(pdu, pdu_len);
     zassert_true(status, NULL);
+    status = npdu_confirmed_service_pdu(pdu, pdu_len);
+    zassert_true(status, NULL);
     /* unconfirmed service */
     apdu_len = whois_encode_apdu(&pdu[npdu_len], -1, -1);
     zassert_true(apdu_len > 0, NULL);
     pdu_len = npdu_len + apdu_len;
     status = npdu_confirmed_service(pdu, pdu_len);
     zassert_false(status, NULL);
+    status = npdu_confirmed_service_pdu(pdu, pdu_len);
+    zassert_false(status, NULL);
+    /* confirmed-service reply */
+    pdu[npdu_len] = PDU_TYPE_COMPLEX_ACK;
+    pdu[npdu_len + 1] = invoke_id;
+    pdu[npdu_len + 2] = SERVICE_CONFIRMED_READ_PROPERTY;
+    pdu_len = npdu_len + 3;
+    status = npdu_confirmed_service(pdu, pdu_len);
+    zassert_false(status, NULL);
+    status = npdu_confirmed_service_pdu(pdu, pdu_len);
+    zassert_true(status, NULL);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
