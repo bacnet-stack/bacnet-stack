@@ -135,6 +135,9 @@ typedef enum BVLC_SC_Option_Type {
     BVLC_SC_OPTION_TYPE_PROPRIETARY = 31
 } BVLC_SC_OPTION_TYPE;
 
+/* AB.2.3.1.2 Hello capabilities. Bits 1 through 7 are reserved. */
+#define BVLC_SC_HELLO_IDENTITY_RELAY (1U << 0)
+
 typedef enum BVLC_SC_Direct_Connection_Support {
     BVLC_SC_DIRECT_CONNECTION_ACCEPT_UNSUPPORTED = 0,
     BVLC_SC_DIRECT_CONNECTION_ACCEPT_SUPPORTED = 1,
@@ -154,6 +157,8 @@ typedef struct BVLC_SC_Decoded_Hdr {
     size_t data_options_num; /* number of filled items in data_options */
     uint8_t *payload; /* packed payload, points to data in message */
     size_t payload_len;
+    bool hello_received;
+    uint8_t hello_capabilities;
 } BVLC_SC_DECODED_HDR;
 
 typedef struct BVLC_SC_Decoded_Result {
@@ -244,6 +249,9 @@ typedef struct BVLC_SC_Decoded_Message {
 #ifdef __cplusplus
 extern "C" {
 #endif /* __cplusplus */
+
+BACNET_STACK_EXPORT
+size_t bvlc_sc_add_hello(uint8_t *pdu, size_t capacity, size_t length);
 
 BACNET_STACK_EXPORT
 size_t bvlc_sc_add_option_to_destination_options(

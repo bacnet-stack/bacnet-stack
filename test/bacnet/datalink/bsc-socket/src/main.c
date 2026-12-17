@@ -1723,6 +1723,11 @@ static void test_simple(void)
         cli_socks[0].state == BSC_SOCK_STATE_CONNECTED &&
             srv_socks[0].state == BSC_SOCK_STATE_CONNECTED,
         true, 0);
+    /* Both the Connect-Request and the Connect-Accept carry Hello. */
+    zassert_true(srv_socks[0].peer_hello_received, NULL);
+    zassert_true(cli_socks[0].peer_hello_received, NULL);
+    zassert_equal(srv_socks[0].peer_hello_capabilities, 0, NULL);
+    zassert_equal(cli_socks[0].peer_hello_capabilities, 0, NULL);
     bws_dispatch_unlock();
     // simple test for data flow
 

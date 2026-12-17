@@ -96,6 +96,8 @@ static void bsc_reset_socket(BSC_SOCKET *c)
 {
     memset(&c->vmac, 0, sizeof(c->vmac));
     memset(&c->uuid, 0, sizeof(c->uuid));
+    c->peer_hello_received = false;
+    c->peer_hello_capabilities = 0;
     c->tx_buf_size = 0;
 }
 
@@ -367,13 +369,15 @@ static bool bsc_prepare_protocol_error(
 }
 
 /**
- * @brief Clear the VMAC and UUID for BACnet Secure Connect socket
+ * @brief Clear the peer identity and capabilities for the socket
  * @param c - pointer to the socket
  */
 static void bsc_clear_vmac_and_uuid(BSC_SOCKET *c)
 {
     memset(&c->vmac, 0, sizeof(c->vmac));
     memset(&c->uuid, 0, sizeof(c->uuid));
+    c->peer_hello_received = false;
+    c->peer_hello_capabilities = 0;
 }
 
 /**
@@ -449,8 +453,8 @@ static void bsc_process_socket_disconnecting(
  *  message the socket processes itself, with a destination option whose
  *  'Must Understand' flag is set, is not processed, and a unicast request
  *  is answered with a BVLC-Result NAK of HEADER_NOT_UNDERSTOOD. The socket
- *  supports no destination option; one whose flag is cleared, such as
- *  Hello, is ignored.
+ *  processes Hello during connection setup. Hello always has its
+ *  'Must Understand' flag cleared.
  * @param c - pointer to the socket
  * @param dm - pointer to the decoded message
  * @param need_send - set to true if a BVLC-Result NAK was prepared
@@ -930,6 +934,8 @@ static void bsc_process_srv_awaiting_request(
                 existing, bsc_socket_state_to_string(existing->state), c);
             bsc_copy_vmac(&c->vmac, dm->payload.connect_request.vmac);
             bsc_copy_uuid(&c->uuid, dm->payload.connect_request.uuid);
+            c->peer_hello_received = dm->hdr.hello_received;
+            c->peer_hello_capabilities = dm->hdr.hello_capabilities;
             c->max_npdu_len = dm->payload.connect_request.max_npdu_len;
             c->max_bvlc_len = dm->payload.connect_request.max_bvlc_len;
             message_id = dm->hdr.message_id;
@@ -938,6 +944,7 @@ static void bsc_process_srv_awaiting_request(
                 TX_BUF_PTR(c), TX_BUF_BYTES_AVAIL(c), message_id,
                 &c->ctx->cfg->local_vmac, &c->ctx->cfg->local_uuid,
                 c->ctx->cfg->max_bvlc_len, c->ctx->cfg->max_ndpu_len);
+            len = bvlc_sc_add_hello(TX_BUF_PTR(c), TX_BUF_BYTES_AVAIL(c), len);
 
             if (!len) {
                 if (c->ctx->funcs->failed_request) {
@@ -1038,6 +1045,8 @@ static void bsc_process_srv_awaiting_request(
 
         bsc_copy_vmac(&c->vmac, dm->payload.connect_request.vmac);
         bsc_copy_uuid(&c->uuid, dm->payload.connect_request.uuid);
+        c->peer_hello_received = dm->hdr.hello_received;
+        c->peer_hello_capabilities = dm->hdr.hello_capabilities;
 
         DEBUG_PRINTF(
             "bsc_process_srv_awaiting_request() local vmac = %s, "
@@ -1098,6 +1107,7 @@ static void bsc_process_srv_awaiting_request(
             TX_BUF_PTR(c), TX_BUF_BYTES_AVAIL(c), message_id,
             &c->ctx->cfg->local_vmac, &c->ctx->cfg->local_uuid,
             c->ctx->cfg->max_bvlc_len, c->ctx->cfg->max_ndpu_len);
+        len = bvlc_sc_add_hello(TX_BUF_PTR(c), TX_BUF_BYTES_AVAIL(c), len);
 
         if (len) {
             TX_BUF_UPDATE(c, len);
@@ -1335,6 +1345,8 @@ static void bsc_process_cli_awaiting_accept(
                 c);
             bsc_copy_vmac(&c->vmac, dm->payload.connect_accept.vmac);
             bsc_copy_uuid(&c->uuid, dm->payload.connect_accept.uuid);
+            c->peer_hello_received = dm->hdr.hello_received;
+            c->peer_hello_capabilities = dm->hdr.hello_capabilities;
             c->max_bvlc_len = dm->payload.connect_accept.max_bvlc_len;
             c->max_npdu_len = dm->payload.connect_accept.max_npdu_len;
             mstimer_set(&c->heartbeat, c->ctx->cfg->heartbeat_timeout_s * 1000);
@@ -1515,6 +1527,7 @@ static void bsc_dispatch_cli_func(
                 c->expected_connect_accept_message_id, &ctx->cfg->local_vmac,
                 &ctx->cfg->local_uuid, ctx->cfg->max_bvlc_len,
                 ctx->cfg->max_ndpu_len);
+            len = bvlc_sc_add_hello(TX_BUF_PTR(c), TX_BUF_BYTES_AVAIL(c), len);
 
             if (!len) {
                 bsc_cli_process_error(c, ERROR_CODE_ABORT_OUT_OF_RESOURCES);
