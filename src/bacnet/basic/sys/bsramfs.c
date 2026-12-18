@@ -126,6 +126,10 @@ size_t bacfile_sramfs_read_stream_data(
         /* invalid file start position */
         return 0;
     }
+    if ((uintmax_t)fileStartPosition > (uintmax_t)SIZE_MAX) {
+        /* start position does not fit in size_t (16-bit targets) */
+        return 0;
+    }
     start = (size_t)fileStartPosition;
     pFile = bacfile_sramfs_open(pathname);
     if (pFile && pFile->data) {
@@ -218,6 +222,9 @@ bool bacfile_sramfs_read_record_data(
 
     if (fileStartRecord < 0) {
         return false; /* invalid file start record */
+    }
+    if ((uintmax_t)fileStartRecord > (uintmax_t)SIZE_MAX) {
+        return false;
     }
     if (fileIndexRecord > SIZE_MAX - (size_t)fileStartRecord) {
         return false;
