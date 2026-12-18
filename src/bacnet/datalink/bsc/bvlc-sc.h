@@ -159,6 +159,7 @@ typedef struct BVLC_SC_Decoded_Hdr {
     size_t payload_len;
     bool hello_received;
     uint8_t hello_capabilities;
+    uint8_t error_header_marker; /* Offending option on decode failure. */
 } BVLC_SC_DECODED_HDR;
 
 typedef struct BVLC_SC_Decoded_Result {

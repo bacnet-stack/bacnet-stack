@@ -872,8 +872,8 @@ void bsc_socket_maintenance_timer(uint16_t seconds)
 static void bsc_process_srv_awaiting_request(
     BSC_SOCKET *c, BVLC_SC_DECODED_MESSAGE *dm, uint8_t *buf, size_t bufsize)
 {
-    uint16_t error_class;
-    uint16_t error_code;
+    uint16_t error_class = ERROR_CLASS_COMMUNICATION;
+    uint16_t error_code = ERROR_CODE_DISCARD;
     BSC_SOCKET *existing = NULL;
     uint16_t message_id;
     size_t len;
@@ -896,6 +896,22 @@ static void bsc_process_srv_awaiting_request(
         if (c->ctx->funcs->failed_request) {
             c->ctx->funcs->failed_request(
                 c->ctx, c, NULL, NULL, error_code, err_desc);
+        }
+        /* AB.3.1.5: answer a malformed unicast Connect-Request with the
+           original Message ID. A short header has no ID and is discarded. */
+        if ((error_code != ERROR_CODE_DISCARD) &&
+            (dm->hdr.bvlc_function == BVLC_SC_CONNECT_REQUEST) &&
+            bvlc_sc_need_send_bvlc_result(dm)) {
+            len = bvlc_sc_encode_result(
+                TX_BUF_PTR(c), TX_BUF_BYTES_AVAIL(c), dm->hdr.message_id, NULL,
+                NULL, BVLC_SC_CONNECT_REQUEST, 1, &dm->hdr.error_header_marker,
+                &error_class, &error_code, NULL);
+            if (len) {
+                TX_BUF_UPDATE(c, len);
+                bws_srv_send(c->ctx->sh, c->wh);
+            } else {
+                bsc_srv_process_error(c, error_code);
+            }
         }
     } else if (
         dm->hdr.bvlc_function == BVLC_SC_CONNECT_REQUEST &&
@@ -1645,6 +1661,7 @@ BSC_SC_RET bsc_init_ctx(
     ctx->sock_num = sockets_num;
 
     for (i = 0; i < sockets_num; i++) {
+        bsc_reset_socket(&ctx->sock[i]);
         bsc_set_socket_idle(&ctx->sock[i]);
     }
 

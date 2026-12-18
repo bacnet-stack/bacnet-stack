@@ -2003,6 +2003,18 @@ static void test_BVLC_RESULT(void)
     memset(dest.address, 0x44, BVLC_SC_VMAC_SIZE);
     memset(new_origin.address, 0x93, BVLC_SC_VMAC_SIZE);
 
+    /* A NAK without addresses needs 11 octets, including the header marker. */
+    buf[10] = 0;
+    len = bvlc_sc_encode_result(
+        buf, 10, message_id, NULL, NULL, BVLC_SC_CONNECT_REQUEST, 1,
+        &error_header_marker, &test_error_class, &test_error_code, NULL);
+    zassert_equal(len, 0, NULL);
+    zassert_equal(buf[10], 0, NULL);
+    len = bvlc_sc_encode_result(
+        buf, 11, message_id, NULL, NULL, BVLC_SC_CONNECT_REQUEST, 1,
+        &error_header_marker, &test_error_class, &test_error_code, NULL);
+    zassert_equal(len, 11, NULL);
+
     /* origin and dest presented */
     len = bvlc_sc_encode_result(
         buf, buf_len, message_id, &origin, &dest, result_bvlc_function, 0, NULL,
@@ -4372,6 +4384,7 @@ static void test_HELLO_CONNECT(void)
     zassert_true(ret, NULL);
     zassert_true(message.hdr.hello_received, NULL);
     zassert_equal(message.hdr.hello_capabilities, 0, NULL);
+    zassert_equal(message.hdr.error_header_marker, 0, NULL);
     zassert_equal(message.payload.connect_accept.max_bvlc_len, 1600, NULL);
     zassert_equal(message.payload.connect_accept.max_npdu_len, 1497, NULL);
 
@@ -4400,6 +4413,7 @@ static void test_HELLO_CONNECT(void)
         buf, len, &message, &error_code, &error_class, &err_desc);
     zassert_equal(ret, false, NULL);
     zassert_equal(error_code, ERROR_CODE_HEADER_ENCODING_ERROR, NULL);
+    zassert_equal(message.hdr.error_header_marker, buf[4], NULL);
     buf[4] = hello[0];
     buf[6] = 0;
     ret = bvlc_sc_decode_message(

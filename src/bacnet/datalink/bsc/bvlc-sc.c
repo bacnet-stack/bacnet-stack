@@ -147,6 +147,10 @@ static bool bvlc_sc_validate_options_headers(
 
     while (options_len < option_headers_max_len) {
         flags = option_headers[options_len];
+        /* Retain the offending marker for a BVLC-Result NAK (AB.2.4.1). */
+        if (received) {
+            received->error_header_marker = flags;
+        }
 
         option = flags & BVLC_SC_HEADER_OPTION_TYPE_MASK;
 
@@ -270,6 +274,9 @@ static bool bvlc_sc_validate_options_headers(
         return false;
     }
 
+    if (received) {
+        received->error_header_marker = 0;
+    }
     *out_option_headers_real_length = options_len;
     return true;
 }
@@ -879,7 +886,8 @@ size_t bvlc_sc_encode_result(
         return offs;
     }
 
-    if (pdu_len < offs + 4) {
+    /* Error Header Marker, Error Class and Error Code. */
+    if (pdu_len < offs + 5) {
         return 0;
     }
 
