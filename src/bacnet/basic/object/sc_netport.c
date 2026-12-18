@@ -2226,8 +2226,9 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
                 object_instance, index - 1);
         }
         dirty = bacfile_pathname(file_instance);
-        if ((file_instance == 0) || !active || (active[0] == '\0') || !dirty ||
-            (dirty[0] == '\0')) {
+        /* 4194303 is unset (135-2024 Clause 12). Instance 0 is valid. */
+        if ((file_instance == BACNET_MAX_INSTANCE) || !active ||
+            (active[0] == '\0') || !dirty || (dirty[0] == '\0')) {
             continue;
         }
         copy[count].src = to_active ? dirty : active;

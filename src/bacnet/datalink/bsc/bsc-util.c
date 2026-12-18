@@ -114,6 +114,10 @@ static const char *bsc_node_cert_active_pathname(uint32_t file_instance)
     const char *pathname = NULL;
     uint8_t index = 0;
 
+    /* 4194303 is not a File object (135-2024 Clause 12). */
+    if (file_instance == BACNET_MAX_INSTANCE) {
+        return NULL;
+    }
     port_count = Network_Port_Count();
     for (port_index = 0; port_index < port_count; port_index++) {
         port = Network_Port_Index_To_Instance(port_index);
@@ -206,7 +210,25 @@ static bool bsc_node_load_cert_bacfile(
 }
 
 /**
+ * @brief Return the PEM length of one certificate buffer.
+ *  Issuer certificate files hold PEM text (135-2024
+ *  Issuer_Certificate_Files). A trailing NUL is not part of that text.
+ * @param buf Certificate bytes.
+ * @param size Number of certificate bytes, without the TLS terminator.
+ * @return Number of PEM bytes.
+ */
+static size_t bsc_pem_payload_len(const uint8_t *buf, size_t size)
+{
+    while ((size > 0) && (buf[size - 1] == 0)) {
+        size--;
+    }
+
+    return size;
+}
+
+/**
  * @brief Load the issuer certificates of a port into one PEM chain.
+ *  An issuer reference of 4194303 is unset (135-2024 Clause 12).
  *  An issuer slot with a File_Size of 0 holds no certificate and is
  *  skipped (135-2024 Clause 12.56.101). At least one slot must hold one.
  * @param netport_instance - Network Port instance
@@ -224,20 +246,29 @@ static bool bsc_node_load_issuer_chain(
     size_t total = 0;
     size_t len;
     unsigned index;
+    uint32_t file_instance = 0;
     bool status = true;
 
     *pbuf = NULL;
     *psize = 0;
     for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
+        file_instance =
+            Network_Port_Issuer_Certificate_File(netport_instance, index);
+        if (file_instance == BACNET_MAX_INSTANCE) {
+            continue;
+        }
         status = bsc_node_load_cert_bacfile(
-            Network_Port_Issuer_Certificate_File(netport_instance, index),
-            &slot_buf[index], &slot_size[index], true);
+            file_instance, &slot_buf[index], &slot_size[index], true);
         if (!status) {
             break;
         }
         if (slot_buf[index]) {
-            /* payload plus room for a separating newline */
-            total += slot_size[index] - ZERO_BYTE + 1;
+            len = bsc_pem_payload_len(
+                slot_buf[index], slot_size[index] - ZERO_BYTE);
+            if (len > 0) {
+                /* payload plus room for a separating newline */
+                total += len + 1;
+            }
         }
     }
     if (status && (total > 0)) {
@@ -248,7 +279,11 @@ static bool bsc_node_load_issuer_chain(
                 if (!slot_buf[index]) {
                     continue;
                 }
-                len = slot_size[index] - ZERO_BYTE;
+                len = bsc_pem_payload_len(
+                    slot_buf[index], slot_size[index] - ZERO_BYTE);
+                if (len == 0) {
+                    continue;
+                }
                 memcpy(&chain[total], slot_buf[index], len);
                 total += len;
                 if (chain[total - 1] != '\n') {
@@ -458,11 +493,15 @@ bool bsc_cert_files_check(uint32_t netport_instance)
     unsigned issuer_count = 0;
     unsigned index;
 
-    /* an issuer slot with a File_Size of 0 holds no certificate, but at
+    /* an issuer reference of 4194303 is unset (135-2024 Clause 12).
+       A slot with a File_Size of 0 holds no certificate, but at
        least one slot shall hold one (135-2024 Clause 12.56.101) */
     for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
         file_instance =
             Network_Port_Issuer_Certificate_File(netport_instance, index);
+        if (file_instance == BACNET_MAX_INSTANCE) {
+            continue;
+        }
         active_path = bsc_node_cert_active_pathname(file_instance);
         if (active_path) {
             if (!bacfile_pathname_file_size(active_path, &file_size)) {

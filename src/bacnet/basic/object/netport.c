@@ -5056,6 +5056,7 @@ void Network_Port_Init(void)
 #endif
 
 #ifdef BACDL_BSC
+    uint8_t issuer_index = 0;
     BACNET_SC_PARAMS *sc;
 #endif /* BACDL_BSC */
 
@@ -5084,7 +5085,15 @@ void Network_Port_Init(void)
 #if BSC_CONF_HUB_CONNECTORS_NUM != 0
             sc->SC_Direct_Connect_Connection_Status_Count = 0;
 #endif
-            (void)sc;
+            /* 135-2024 Clause 12: instance 4194303 means the object
+               identifier is unset. Instance 0 is a valid File object. */
+            sc->Operational_Certificate_File = BACNET_MAX_INSTANCE;
+            sc->Certificate_Signing_Request_File = BACNET_MAX_INSTANCE;
+            for (issuer_index = 0; issuer_index < BACNET_ISSUER_CERT_FILE_MAX;
+                 issuer_index++) {
+                sc->Issuer_Certificate_Files[issuer_index] =
+                    BACNET_MAX_INSTANCE;
+            }
 #endif /* BACDL_BSC */
         }
     }

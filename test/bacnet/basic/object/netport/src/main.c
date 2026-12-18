@@ -1090,6 +1090,19 @@ static void test_network_port_sc_certificates(void)
     zassert_true(status, NULL);
     count = Network_Port_Count();
     zassert_true(count > 0, NULL);
+    /* 135-2024 Clause 12: 4194303 is unset. Instance 0 is valid. */
+    zassert_equal(
+        Network_Port_Operational_Certificate_File(instance),
+        BACNET_MAX_INSTANCE, NULL);
+    zassert_equal(
+        Network_Port_Issuer_Certificate_File(instance, 0), BACNET_MAX_INSTANCE,
+        NULL);
+    zassert_equal(
+        Network_Port_Issuer_Certificate_File(instance, 1), BACNET_MAX_INSTANCE,
+        NULL);
+    zassert_equal(
+        Network_Port_Certificate_Signing_Request_File(instance),
+        BACNET_MAX_INSTANCE, NULL);
 
     bacfile_init();
     bacfile_posix_init();
@@ -1485,6 +1498,27 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[0].len, sizeof(old_cert) - 1, NULL);
     zassert_equal(Test_Cert_Mem[2].len, 0, NULL);
+
+    /* File instance 0 is a valid operational certificate.
+       135-2024 Clause 12. An unset issuer slot stays 4194303. */
+    zassert_equal(
+        Network_Port_Issuer_Certificate_File(instance, 1), BACNET_MAX_INSTANCE,
+        NULL);
+    file_instance = bacfile_create(0);
+    zassert_equal(file_instance, 0, NULL);
+    zassert_true(bacfile_pathname_set(0, dirty), NULL);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Set(instance, 0), NULL);
+    n = bacfile_write(0, new_cert, sizeof(new_cert) - 1);
+    zassert_equal(n, sizeof(new_cert) - 1, NULL);
+    zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[0].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
 
     bacfile_posix_init();
     bacfile_cleanup();
