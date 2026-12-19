@@ -99,42 +99,207 @@ char *bsc_uuid_to_string(const BACNET_SC_UUID *uuid)
 #endif
 
 /**
- * @brief Load certificate from BACnet file object
+ * @brief Active PEM path for a certificate File object, if configured.
+ *  When an active path is configured, that file is the live PEM and the
+ *  File object pathname is the dirty temp file. When NULL is returned,
+ *  the caller falls back to the BACnet File object callbacks directly.
  * @param file_instance - file instance
- * @param pbuf - pointer to the buffer
+ * @return active pathname, or NULL when no active path is configured
+ */
+static const char *bsc_node_cert_active_pathname(uint32_t file_instance)
+{
+    unsigned port_index = 0;
+    unsigned port_count = 0;
+    uint32_t port = 0;
+    const char *pathname = NULL;
+    uint8_t index = 0;
+
+    /* 4194303 is not a File object (135-2024 Clause 12). */
+    if (file_instance == BACNET_MAX_INSTANCE) {
+        return NULL;
+    }
+    port_count = Network_Port_Count();
+    for (port_index = 0; port_index < port_count; port_index++) {
+        port = Network_Port_Index_To_Instance(port_index);
+        if (Network_Port_Type(port) != PORT_TYPE_BSC) {
+            continue;
+        }
+        if (file_instance == Network_Port_Operational_Certificate_File(port)) {
+            pathname = Network_Port_Operational_Certificate_File_Path(port);
+            if (pathname && (pathname[0] != '\0')) {
+                return pathname;
+            }
+        }
+        for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
+            if (file_instance ==
+                Network_Port_Issuer_Certificate_File(port, index)) {
+                pathname =
+                    Network_Port_Issuer_Certificate_File_Path(port, index);
+                if (pathname && (pathname[0] != '\0')) {
+                    return pathname;
+                }
+            }
+        }
+    }
+
+    return NULL;
+}
+
+/**
+ * @brief Load certificate from the active PEM, or from the File object
+ *  when no active path is configured.
+ * @param file_instance - file instance
+ * @param pbuf - pointer to the buffer. NULL when the file is empty and
+ *  allow_empty is true.
  * @param psize - pointer to the size
+ * @param allow_empty - true when a File_Size of 0 means no certificate
+ *  and is not a failure
  * @return true if successful, else false
  */
 static bool bsc_node_load_cert_bacfile(
-    uint32_t file_instance, uint8_t **pbuf, size_t *psize)
+    uint32_t file_instance, uint8_t **pbuf, size_t *psize, bool allow_empty)
 {
+    const char *pathname;
+    const char *log_path;
+    BACNET_UNSIGNED_INTEGER file_size = 0;
     uint32_t file_length;
     uint8_t *buf;
 
-    *psize = bacfile_file_size(file_instance) + ZERO_BYTE;
-    if (*psize == 0) {
-        return false;
+    *pbuf = NULL;
+    *psize = 0;
+    pathname = bsc_node_cert_active_pathname(file_instance);
+    if (pathname) {
+        if (!bacfile_pathname_file_size(pathname, &file_size)) {
+            return false;
+        }
+    } else {
+        file_size = bacfile_file_size(file_instance);
     }
+    if (file_size == 0) {
+        return allow_empty;
+    }
+    *psize = (size_t)file_size + ZERO_BYTE;
 
     buf = calloc(1, *psize);
     if (buf == NULL) {
+        *psize = 0;
         return false;
     }
 
-    file_length =
-        bacfile_read(file_instance, buf, (uint32_t)(*psize - ZERO_BYTE));
+    if (pathname) {
+        file_length = bacfile_pathname_read(
+            pathname, buf, (uint32_t)(*psize - ZERO_BYTE));
+    } else {
+        file_length =
+            bacfile_read(file_instance, buf, (uint32_t)(*psize - ZERO_BYTE));
+    }
 #ifdef CONFIG_MBEDTLS
     buf[*psize - 1] = 0;
 #endif
     if (file_length == 0) {
+        log_path = pathname ? pathname : bacfile_pathname(file_instance);
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr, "BSC: Can't read %s file\n",
-            bacfile_pathname(file_instance));
+            log_path ? log_path : "(null)");
         free(buf);
+        *psize = 0;
         return false;
     }
     *pbuf = buf;
     return true;
+}
+
+/**
+ * @brief Return the PEM length of one certificate buffer.
+ *  Issuer certificate files hold PEM text (135-2024
+ *  Issuer_Certificate_Files). A trailing NUL is not part of that text.
+ * @param buf Certificate bytes.
+ * @param size Number of certificate bytes, without the TLS terminator.
+ * @return Number of PEM bytes.
+ */
+static size_t bsc_pem_payload_len(const uint8_t *buf, size_t size)
+{
+    while ((size > 0) && (buf[size - 1] == 0)) {
+        size--;
+    }
+
+    return size;
+}
+
+/**
+ * @brief Load the issuer certificates of a port into one PEM chain.
+ *  An issuer reference of 4194303 is unset (135-2024 Clause 12).
+ *  An issuer slot with a File_Size of 0 holds no certificate and is
+ *  skipped (135-2024 Clause 12.56.101). At least one slot must hold one.
+ * @param netport_instance - Network Port instance
+ * @param pbuf - receives the allocated chain
+ * @param psize - receives the chain size, including the terminating
+ *  zero byte when the TLS library needs one
+ * @return true if at least one issuer certificate was loaded, else false
+ */
+static bool bsc_node_load_issuer_chain(
+    uint32_t netport_instance, uint8_t **pbuf, size_t *psize)
+{
+    uint8_t *slot_buf[BACNET_ISSUER_CERT_FILE_MAX] = { NULL };
+    size_t slot_size[BACNET_ISSUER_CERT_FILE_MAX] = { 0 };
+    uint8_t *chain;
+    size_t total = 0;
+    size_t len;
+    unsigned index;
+    uint32_t file_instance = 0;
+    bool status = true;
+
+    *pbuf = NULL;
+    *psize = 0;
+    for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
+        file_instance =
+            Network_Port_Issuer_Certificate_File(netport_instance, index);
+        if (file_instance == BACNET_MAX_INSTANCE) {
+            continue;
+        }
+        status = bsc_node_load_cert_bacfile(
+            file_instance, &slot_buf[index], &slot_size[index], true);
+        if (!status) {
+            break;
+        }
+        if (slot_buf[index]) {
+            len = bsc_pem_payload_len(
+                slot_buf[index], slot_size[index] - ZERO_BYTE);
+            if (len > 0) {
+                /* payload plus room for a separating newline */
+                total += len + 1;
+            }
+        }
+    }
+    if (status && (total > 0)) {
+        chain = calloc(1, total + ZERO_BYTE);
+        if (chain) {
+            total = 0;
+            for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
+                if (!slot_buf[index]) {
+                    continue;
+                }
+                len = bsc_pem_payload_len(
+                    slot_buf[index], slot_size[index] - ZERO_BYTE);
+                if (len == 0) {
+                    continue;
+                }
+                memcpy(&chain[total], slot_buf[index], len);
+                total += len;
+                if (chain[total - 1] != '\n') {
+                    /* keep each PEM block on its own line */
+                    chain[total++] = '\n';
+                }
+            }
+            *pbuf = chain;
+            *psize = total + ZERO_BYTE;
+        }
+    }
+    for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
+        free(slot_buf[index]);
+    }
+
+    return *pbuf != NULL;
 }
 
 /**
@@ -152,8 +317,7 @@ bsc_node_load_key_file(const char *pathname, uint8_t **pbuf, size_t *psize)
     uint8_t *buf;
     BACNET_UNSIGNED_INTEGER file_size;
 
-    file_size = bacfile_pathname_file_size(pathname);
-    if (file_size == 0) {
+    if (!bacfile_pathname_file_size(pathname, &file_size) || (file_size == 0)) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr, "BSC: Can't read key file %s\n",
             pathname ? pathname : "(null)");
@@ -200,9 +364,8 @@ bool bsc_node_conf_fill_from_netport(
     bsc_conf->cert_chain = NULL;
     bsc_conf->key = NULL;
 
-    file_instance = Network_Port_Issuer_Certificate_File(instance, 0);
-    if (!bsc_node_load_cert_bacfile(
-            file_instance, &bsc_conf->ca_cert_chain,
+    if (!bsc_node_load_issuer_chain(
+            instance, &bsc_conf->ca_cert_chain,
             &bsc_conf->ca_cert_chain_size)) {
         bsc_node_conf_cleanup(bsc_conf);
         return false;
@@ -210,7 +373,8 @@ bool bsc_node_conf_fill_from_netport(
 
     file_instance = Network_Port_Operational_Certificate_File(instance);
     if (!bsc_node_load_cert_bacfile(
-            file_instance, &bsc_conf->cert_chain, &bsc_conf->cert_chain_size)) {
+            file_instance, &bsc_conf->cert_chain, &bsc_conf->cert_chain_size,
+            false)) {
         bsc_node_conf_cleanup(bsc_conf);
         return false;
     }
@@ -323,19 +487,66 @@ void bsc_set_timestamp(BACNET_DATE_TIME *timestamp)
 bool bsc_cert_files_check(uint32_t netport_instance)
 {
     uint32_t file_instance;
+    const char *active_path;
     const char *key_path;
+    BACNET_UNSIGNED_INTEGER file_size = 0;
+    unsigned issuer_count = 0;
+    unsigned index;
 
-    file_instance = Network_Port_Issuer_Certificate_File(netport_instance, 0);
-    if (bacfile_file_size(file_instance) == 0) {
+    /* an issuer reference of 4194303 is unset (135-2024 Clause 12).
+       A slot with a File_Size of 0 holds no certificate, but at
+       least one slot shall hold one (135-2024 Clause 12.56.101) */
+    for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
+        file_instance =
+            Network_Port_Issuer_Certificate_File(netport_instance, index);
+        if (file_instance == BACNET_MAX_INSTANCE) {
+            continue;
+        }
+        active_path = bsc_node_cert_active_pathname(file_instance);
+        if (active_path) {
+            if (!bacfile_pathname_file_size(active_path, &file_size)) {
+                debug_log_fprintf(
+                    DEBUG_LOG_ERROR, stderr,
+                    "BSC: Issuer Certificate file %u unreadable. Path=%s\n",
+                    file_instance, active_path);
+                return false;
+            }
+        } else {
+            file_size = bacfile_file_size(file_instance);
+        }
+        if (file_size > 0) {
+            issuer_count++;
+        }
+    }
+    if (issuer_count == 0) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
-            "BSC: Issuer Certificate file %u size=0. Path=%s\n", file_instance,
-            bacfile_pathname(file_instance));
+            "BSC: No Issuer Certificate file has data.\n");
         return false;
     }
 
     file_instance = Network_Port_Operational_Certificate_File(netport_instance);
-    if (bacfile_file_size(file_instance) == 0) {
+    active_path = bsc_node_cert_active_pathname(file_instance);
+    if (active_path) {
+        if (!bacfile_pathname_file_size(active_path, &file_size) ||
+            (file_size == 0)) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "BSC: Operational Certificate file %u size=0. Path=%s\n",
+                file_instance, active_path);
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "BSC: Operational Certificate file not exist\n");
+            return false;
+        }
+        if (bacfile_file_size(file_instance) == 0) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "BSC: Operational Certificate dirty file %u size=0. Path=%s\n",
+                file_instance, bacfile_pathname(file_instance));
+            return false;
+        }
+    } else if (bacfile_file_size(file_instance) == 0) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
             "BSC: Operational Certificate file %u size=0. Path=%s\n",
@@ -347,7 +558,7 @@ bool bsc_cert_files_check(uint32_t netport_instance)
     }
 
     key_path = Network_Port_Certificate_Key_File_Path(netport_instance);
-    if (bacfile_pathname_file_size(key_path) == 0) {
+    if (!bacfile_pathname_file_size(key_path, &file_size) || (file_size == 0)) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
             "BSC: Certificate Key file size=0. Path=%s\n",

@@ -87,6 +87,14 @@ BACNET_UNSIGNED_INTEGER bacfile_file_size(uint32_t instance);
 BACNET_STACK_EXPORT
 bool bacfile_file_size_set(
     uint32_t object_instance, BACNET_UNSIGNED_INTEGER file_size);
+BACNET_STACK_EXPORT
+bool bacfile_capacity_set(
+    uint32_t object_instance, BACNET_UNSIGNED_INTEGER capacity);
+BACNET_STACK_EXPORT
+BACNET_UNSIGNED_INTEGER bacfile_capacity(uint32_t object_instance);
+BACNET_STACK_EXPORT
+bool bacfile_stream_capacity_exceeded(
+    uint32_t object_instance, int32_t position, size_t octet_count);
 
 /* this is one way to match up the invoke ID with */
 /* the file ID from the AtomicReadFile request. */
@@ -129,6 +137,9 @@ const char *bacfile_pathname(uint32_t instance);
 BACNET_STACK_EXPORT
 bool bacfile_pathname_set(uint32_t instance, const char *pathname);
 BACNET_STACK_EXPORT
+void bacfile_data_changed_callback_set(
+    void (*callback)(uint32_t object_instance));
+BACNET_STACK_EXPORT
 uint32_t bacfile_pathname_instance(const char *pathname);
 
 BACNET_STACK_EXPORT
@@ -152,7 +163,11 @@ uint32_t bacfile_write_offset(
 
 /* device-local file backend helpers for non-BACnet files (e.g. private keys) */
 BACNET_STACK_EXPORT
-BACNET_UNSIGNED_INTEGER bacfile_pathname_file_size(const char *pathname);
+bool bacfile_pathname_file_size(
+    const char *pathname, BACNET_UNSIGNED_INTEGER *file_size);
+BACNET_STACK_EXPORT
+bool bacfile_pathname_file_size_set(
+    const char *pathname, BACNET_UNSIGNED_INTEGER file_size);
 BACNET_STACK_EXPORT
 uint32_t bacfile_pathname_read(
     const char *pathname, uint8_t *buffer, uint32_t buffer_size);
@@ -160,7 +175,11 @@ BACNET_STACK_EXPORT
 uint32_t bacfile_pathname_write(
     const char *pathname, const uint8_t *buffer, uint32_t buffer_size);
 BACNET_STACK_EXPORT
-void bacfile_local_file_size_callback_set(size_t (*callback)(const char *));
+void bacfile_local_file_size_callback_set(
+    bool (*callback)(const char *, size_t *));
+BACNET_STACK_EXPORT
+void bacfile_local_file_size_set_callback_set(
+    bool (*callback)(const char *, size_t));
 BACNET_STACK_EXPORT
 void bacfile_local_read_stream_data_callback_set(
     size_t (*callback)(const char *, int32_t, uint8_t *, size_t));
