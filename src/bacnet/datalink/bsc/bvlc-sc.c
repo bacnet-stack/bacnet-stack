@@ -147,8 +147,10 @@ static bool bvlc_sc_validate_options_headers(
 
     while (options_len < option_headers_max_len) {
         flags = option_headers[options_len];
-        /* Retain the offending marker for a BVLC-Result NAK (AB.2.4.1). */
-        if (received) {
+        /* Only a failing destination option identifies a marker in a NAK
+           (AB.2.4.1). Data options do not set it. */
+        if (received &&
+            (validation_type == BACNET_PDU_DEST_OPTION_VALIDATION)) {
             received->error_header_marker = flags;
         }
 

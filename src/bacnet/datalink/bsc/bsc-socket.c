@@ -236,7 +236,7 @@ static void bsc_cli_process_error(BSC_SOCKET *c, BACNET_ERROR_CODE reason)
  * @param c - pointer to the socket
  * @param origin - pointer to the origin VMAC address
  * @param dest - pointer to the destination VMAC address
- * @param bvlc_function - BVLC function
+ * @param hdr - header of the message that caused the error
  * @param error_header_marker - pointer to the error header marker
  * @param error_class - error class
  * @param error_code - error code
@@ -247,7 +247,7 @@ static bool bsc_prepare_error_extended(
     BSC_SOCKET *c,
     BACNET_SC_VMAC_ADDRESS *origin,
     BACNET_SC_VMAC_ADDRESS *dest,
-    uint8_t bvlc_function,
+    const BVLC_SC_DECODED_HDR *hdr,
     uint8_t *error_header_marker,
     BACNET_ERROR_CLASS error_class,
     BACNET_ERROR_CODE error_code,
@@ -256,10 +256,10 @@ static bool bsc_prepare_error_extended(
     uint16_t eclass = (uint16_t)error_class;
     uint16_t ecode = (uint16_t)error_code;
     size_t len;
-    uint16_t message_id;
 
     DEBUG_PRINTF(
-        "bsc_prepare_error_extended() >>> bvlc_function = %d\n", bvlc_function);
+        "bsc_prepare_error_extended() >>> bvlc_function = %d\n",
+        hdr->bvlc_function);
 
 #if DEBUG_BSC_SOCKET == 1
     if (error_header_marker) {
@@ -292,13 +292,10 @@ static bool bsc_prepare_error_extended(
     }
 #endif
 
-    message_id = bsc_get_next_message_id();
-    DEBUG_PRINTF(
-        "                              message_id = %04x\n", message_id);
-
+    /* AB.2.4.1: identify the original request in the BVLC-Result. */
     len = bvlc_sc_encode_result(
-        TX_BUF_PTR(c), TX_BUF_BYTES_AVAIL(c), message_id, origin, dest,
-        bvlc_function, 1, error_header_marker, &eclass, &ecode,
+        TX_BUF_PTR(c), TX_BUF_BYTES_AVAIL(c), hdr->message_id, origin, dest,
+        hdr->bvlc_function, 1, error_header_marker, &eclass, &ecode,
         utf8_details_string);
     if (len) {
         TX_BUF_UPDATE(c, len);
@@ -334,7 +331,7 @@ static bool bsc_prepare_protocol_error_extended(
 {
     if (bvlc_sc_need_send_bvlc_result(dm)) {
         return bsc_prepare_error_extended(
-            c, origin, dest, BVLC_SC_RESULT, error_header_marker, error_class,
+            c, origin, dest, &dm->hdr, error_header_marker, error_class,
             error_code, utf8_details_string);
     }
     return false;
@@ -464,9 +461,6 @@ static bool bsc_option_not_understood(
     BSC_SOCKET *c, BVLC_SC_DECODED_MESSAGE *dm, bool *need_send)
 {
     int i;
-    size_t len;
-    uint16_t eclass = ERROR_CLASS_COMMUNICATION;
-    uint16_t ecode = ERROR_CODE_HEADER_NOT_UNDERSTOOD;
 
     for (i = 0; i < dm->hdr.dest_options_num; i++) {
         if (!dm->dest_options[i].must_understand) {
@@ -476,17 +470,9 @@ static bool bsc_option_not_understood(
             "bsc_option_not_understood() message with bvlc function %d "
             "and a 'must understand' option is dropped\n",
             dm->hdr.bvlc_function);
-        if (bvlc_sc_need_send_bvlc_result(dm)) {
-            len = bvlc_sc_encode_result(
-                TX_BUF_PTR(c), TX_BUF_BYTES_AVAIL(c), dm->hdr.message_id, NULL,
-                NULL, dm->hdr.bvlc_function, 1,
-                &dm->dest_options[i].packed_header_marker, &eclass, &ecode,
-                NULL);
-            if (len) {
-                TX_BUF_UPDATE(c, len);
-                *need_send = true;
-            }
-        }
+        *need_send = bsc_prepare_protocol_error_extended(
+            c, dm, NULL, NULL, &dm->dest_options[i].packed_header_marker,
+            ERROR_CLASS_COMMUNICATION, ERROR_CODE_HEADER_NOT_UNDERSTOOD, NULL);
         return true;
     }
     return false;
@@ -626,8 +612,8 @@ static void bsc_process_socket_state(
     bool *need_send)
 {
     bool expired;
-    uint16_t error_class;
-    uint16_t error_code;
+    uint16_t error_class = ERROR_CLASS_COMMUNICATION;
+    uint16_t error_code = ERROR_CODE_DISCARD;
     const char *err_desc = NULL;
     bool valid = true;
     size_t len;
@@ -641,21 +627,12 @@ static void bsc_process_socket_state(
         if (!bvlc_sc_decode_message(
                 rx_buf, rx_buf_size, dm, &error_code, &error_class,
                 &err_desc)) {
-            /* we use this error code+class to indicate that the received bvlc
-               message has length less than 4 octets.
-               According EA-001-4 'Clarifying BVLC-Result in BACnet/SC
-               'If a BVLC message is received that has fewer than four octets,
-               a BVLC-Result NAK shall not be returned. The message shall be
-               discarded and not be processed.' */
-            if ((error_code != ERROR_CODE_DISCARD) &&
-                (error_class != ERROR_CLASS_COMMUNICATION)) {
-                *need_send = bsc_prepare_protocol_error(
-                    c, dm, dm->hdr.origin, dm->hdr.dest, error_class,
-                    error_code, err_desc);
-            } else {
-                DEBUG_PRINTF(
-                    "bsc_process_socket_state() decoding failed, message "
-                    "is silently dropped cause it's length < 4 bytes\n");
+            /* AB.3.1.5: discard a message without a Message ID. For
+               eligible unicast requests, return the decoding error. */
+            if (error_code != ERROR_CODE_DISCARD) {
+                *need_send = bsc_prepare_protocol_error_extended(
+                    c, dm, NULL, dm->hdr.origin, &dm->hdr.error_header_marker,
+                    error_class, error_code, err_desc);
             }
         } else {
             DEBUG_PRINTF_VERBOSE(
@@ -902,12 +879,9 @@ static void bsc_process_srv_awaiting_request(
         if ((error_code != ERROR_CODE_DISCARD) &&
             (dm->hdr.bvlc_function == BVLC_SC_CONNECT_REQUEST) &&
             bvlc_sc_need_send_bvlc_result(dm)) {
-            len = bvlc_sc_encode_result(
-                TX_BUF_PTR(c), TX_BUF_BYTES_AVAIL(c), dm->hdr.message_id, NULL,
-                NULL, BVLC_SC_CONNECT_REQUEST, 1, &dm->hdr.error_header_marker,
-                &error_class, &error_code, NULL);
-            if (len) {
-                TX_BUF_UPDATE(c, len);
+            if (bsc_prepare_error_extended(
+                    c, NULL, NULL, &dm->hdr, &dm->hdr.error_header_marker,
+                    error_class, error_code, NULL)) {
                 bws_srv_send(c->ctx->sh, c->wh);
             } else {
                 bsc_srv_process_error(c, error_code);
