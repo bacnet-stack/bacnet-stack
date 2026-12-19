@@ -1307,6 +1307,8 @@ typedef struct {
     BSC_SOCKET_EVENT ev_code;
     BSC_EVENT *ev;
     BACNET_ERROR_CODE err;
+    bool peer_hello_received;
+    uint8_t peer_hello_capabilities;
 } sock_ev_t;
 
 typedef struct {
@@ -1558,13 +1560,16 @@ static void cli_simple_socket_event(
     BVLC_SC_DECODED_MESSAGE *decoded_pdu)
 {
     debug_printf("cli ev = %d, reason = %d, ev = %p\n", ev, reason, &cli_ev);
-    (void)c;
     (void)reason_desc;
     (void)decoded_pdu;
 
     if (ev == BSC_SOCKET_EVENT_RECEIVED) {
         memcpy(recv_buf, pdu, pdu_len);
         recv_buf_len = pdu_len;
+    } else if (ev == BSC_SOCKET_EVENT_DISCONNECTED) {
+        /* The socket clears the peer fields after the callback returns. */
+        cli_ev.peer_hello_received = c->peer_hello_received;
+        cli_ev.peer_hello_capabilities = c->peer_hello_capabilities;
     }
     signal_sock_ev(&cli_ev, ev, reason);
 }
@@ -1723,6 +1728,11 @@ static void test_simple(void)
         cli_socks[0].state == BSC_SOCK_STATE_CONNECTED &&
             srv_socks[0].state == BSC_SOCK_STATE_CONNECTED,
         true, 0);
+    /* Both the Connect-Request and the Connect-Accept carry Hello. */
+    zassert_true(srv_socks[0].peer_hello_received, NULL);
+    zassert_true(cli_socks[0].peer_hello_received, NULL);
+    zassert_equal(srv_socks[0].peer_hello_capabilities, 0, NULL);
+    zassert_equal(cli_socks[0].peer_hello_capabilities, 0, NULL);
     bws_dispatch_unlock();
     // simple test for data flow
 
@@ -2198,7 +2208,9 @@ static void test_bad_params(void)
     bsc_deinit_ctx(&srv_ctx);
     zassert_equal(wait_ctx_ev(&srv_ctx_ev, BSC_CTX_DEINITIALIZED), true, 0);
 
-    // connect client to non existent server
+    /* Fail before Connect-Accept with caller-supplied, nonzero state. */
+    cli_socks[0].peer_hello_received = true;
+    cli_socks[0].peer_hello_capabilities = BVLC_SC_HELLO_IDENTITY_RELAY;
     ret = bsc_init_ctx(
         &cli_ctx, &client_cfg, &cli_funcs, cli_socks, MAX_CLIENT_SOCKETS, NULL);
     zassert_equal(ret, BSC_SC_SUCCESS, 0);
@@ -2210,6 +2222,8 @@ static void test_bad_params(void)
     zassert_equal(cli_ev.err, ERROR_CODE_WEBSOCKET_ERROR, NULL);
     bsc_deinit_ctx(&cli_ctx);
     zassert_equal(wait_ctx_ev(&cli_ctx_ev, BSC_CTX_DEINITIALIZED), true, 0);
+    zassert_false(cli_ev.peer_hello_received, NULL);
+    zassert_equal(cli_ev.peer_hello_capabilities, 0, NULL);
 
     deinit_sock_ev(&srv_ev);
     deinit_ctx_ev(&srv_ctx_ev);

@@ -2003,6 +2003,18 @@ static void test_BVLC_RESULT(void)
     memset(dest.address, 0x44, BVLC_SC_VMAC_SIZE);
     memset(new_origin.address, 0x93, BVLC_SC_VMAC_SIZE);
 
+    /* A NAK without addresses needs 11 octets, including the header marker. */
+    buf[10] = 0;
+    len = bvlc_sc_encode_result(
+        buf, 10, message_id, NULL, NULL, BVLC_SC_CONNECT_REQUEST, 1,
+        &error_header_marker, &test_error_class, &test_error_code, NULL);
+    zassert_equal(len, 0, NULL);
+    zassert_equal(buf[10], 0, NULL);
+    len = bvlc_sc_encode_result(
+        buf, 11, message_id, NULL, NULL, BVLC_SC_CONNECT_REQUEST, 1,
+        &error_header_marker, &test_error_class, &test_error_code, NULL);
+    zassert_equal(len, 11, NULL);
+
     /* origin and dest presented */
     len = bvlc_sc_encode_result(
         buf, buf_len, message_id, &origin, &dest, result_bvlc_function, 0, NULL,
@@ -4292,6 +4304,9 @@ static void test_HELLO_OPTION(void)
         buf, len, &message, &error_code, &error_class, &err_desc);
     zassert_equal(ret, true, "%s", err_desc ? err_desc : "");
     zassert_equal(message.hdr.dest_options_num, 1, NULL);
+    zassert_true(message.hdr.hello_received, NULL);
+    zassert_equal(
+        message.hdr.hello_capabilities, BVLC_SC_HELLO_IDENTITY_RELAY, NULL);
     zassert_equal(message.dest_options[0].type, 2, NULL);
     zassert_equal(message.dest_options[0].must_understand, false, NULL);
     zassert_equal(message.hdr.payload_len, 26, NULL);
@@ -4308,6 +4323,9 @@ static void test_HELLO_OPTION(void)
         buf, len, &message, &error_code, &error_class, &err_desc);
     zassert_equal(ret, true, "%s", err_desc ? err_desc : "");
     zassert_equal(message.hdr.dest_options_num, 2, NULL);
+    zassert_true(message.hdr.hello_received, NULL);
+    zassert_equal(
+        message.hdr.hello_capabilities, BVLC_SC_HELLO_IDENTITY_RELAY, NULL);
     zassert_equal(message.dest_options[0].type, 30, NULL);
     zassert_equal(message.dest_options[0].must_understand, true, NULL);
     zassert_equal(message.dest_options[1].type, 2, NULL);
@@ -4334,6 +4352,87 @@ static void test_HELLO_OPTION(void)
         buf, len, &message, &error_code, &error_class, &err_desc);
     zassert_equal(ret, false, NULL);
     zassert_equal(error_code, ERROR_CODE_MESSAGE_INCOMPLETE, NULL);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bvlc_sc_tests, test_HELLO_CONNECT)
+#else
+static void test_HELLO_CONNECT(void)
+#endif
+{
+    uint8_t buf[34];
+    const uint8_t hello[] = { 0x22, 0x00, 0x01, 0x00 };
+    BACNET_SC_VMAC_ADDRESS vmac = { { 2, 1, 2, 3, 4, 5 } };
+    BACNET_SC_UUID uuid = { { 1, 2, 3 } };
+    BVLC_SC_DECODED_MESSAGE message;
+    uint16_t error_code = 0;
+    uint16_t error_class = 0;
+    const char *err_desc = NULL;
+    size_t len;
+    bool ret;
+
+    len = bvlc_sc_encode_connect_accept(
+        buf, sizeof(buf), 1, &vmac, &uuid, 1600, 1497);
+    zassert_equal(len, 30, NULL);
+    zassert_equal(bvlc_sc_add_hello(buf, sizeof(buf) - 1, len), 0, NULL);
+    len = bvlc_sc_add_hello(buf, sizeof(buf), len);
+    zassert_equal(len, sizeof(buf), NULL);
+    zassert_equal(buf[1], BVLC_SC_CONTROL_DEST_OPTIONS, NULL);
+    zassert_equal(memcmp(&buf[4], hello, sizeof(hello)), 0, NULL);
+    ret = bvlc_sc_decode_message(
+        buf, len, &message, &error_code, &error_class, &err_desc);
+    zassert_true(ret, NULL);
+    zassert_true(message.hdr.hello_received, NULL);
+    zassert_equal(message.hdr.hello_capabilities, 0, NULL);
+    zassert_equal(message.hdr.error_header_marker, 0, NULL);
+    zassert_equal(message.payload.connect_accept.max_bvlc_len, 1600, NULL);
+    zassert_equal(message.payload.connect_accept.max_npdu_len, 1497, NULL);
+
+    /* Ignore reserved bits. Retain the identity relay capability. */
+    buf[7] = 0xff;
+    ret = bvlc_sc_decode_message(
+        buf, len, &message, &error_code, &error_class, &err_desc);
+    zassert_true(ret, NULL);
+    zassert_equal(
+        message.hdr.hello_capabilities, BVLC_SC_HELLO_IDENTITY_RELAY, NULL);
+
+    /* A peer that omits Hello must not inherit the previous capabilities. */
+    len = bvlc_sc_encode_connect_request(
+        buf, sizeof(buf), 2, &vmac, &uuid, 1600, 1497);
+    ret = bvlc_sc_decode_message(
+        buf, len, &message, &error_code, &error_class, &err_desc);
+    zassert_true(ret, NULL);
+    zassert_equal(message.hdr.hello_received, false, NULL);
+    zassert_equal(message.hdr.hello_capabilities, 0, NULL);
+
+    /* Reject invalid Hello markers, lengths and locations. */
+    len = bvlc_sc_add_hello(buf, sizeof(buf), len);
+    zassert_equal(len, sizeof(buf), NULL);
+    buf[4] |= BVLC_SC_HEADER_MUST_UNDERSTAND;
+    ret = bvlc_sc_decode_message(
+        buf, len, &message, &error_code, &error_class, &err_desc);
+    zassert_equal(ret, false, NULL);
+    zassert_equal(error_code, ERROR_CODE_HEADER_ENCODING_ERROR, NULL);
+    zassert_equal(message.hdr.error_header_marker, buf[4], NULL);
+    buf[4] = hello[0];
+    buf[6] = 0;
+    ret = bvlc_sc_decode_message(
+        buf, len, &message, &error_code, &error_class, &err_desc);
+    zassert_equal(ret, false, NULL);
+    zassert_equal(error_code, ERROR_CODE_HEADER_ENCODING_ERROR, NULL);
+    buf[6] = 1;
+    buf[1] = BVLC_SC_CONTROL_DATA_OPTIONS;
+    ret = bvlc_sc_decode_message(
+        buf, len, &message, &error_code, &error_class, &err_desc);
+    zassert_equal(ret, false, NULL);
+    zassert_equal(error_code, ERROR_CODE_HEADER_ENCODING_ERROR, NULL);
+    buf[1] = BVLC_SC_CONTROL_DEST_OPTIONS;
+    buf[0] = BVLC_SC_HEARTBEAT_REQUEST;
+    ret = bvlc_sc_decode_message(
+        buf, 8, &message, &error_code, &error_class, &err_desc);
+    zassert_equal(ret, false, NULL);
+    zassert_equal(error_code, ERROR_CODE_HEADER_ENCODING_ERROR, NULL);
+    zassert_equal(bvlc_sc_add_hello(buf, sizeof(buf), 8), 0, NULL);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -4837,7 +4936,8 @@ void test_main(void)
         ztest_unit_test(test_HEARTBEAT_ACK),
         ztest_unit_test(test_PROPRIETARY_MESSAGE),
         ztest_unit_test(test_BAD_HEADER_OPTIONS),
-        ztest_unit_test(test_HELLO_OPTION), ztest_unit_test(test_BYTE_ORDER),
+        ztest_unit_test(test_HELLO_OPTION), ztest_unit_test(test_HELLO_CONNECT),
+        ztest_unit_test(test_BYTE_ORDER),
         ztest_unit_test(test_TRAILING_MORE_OPTION),
         ztest_unit_test(test_BAD_ENCODE_PARAMS),
         ztest_unit_test(test_BAD_DECODE_PARAMS),

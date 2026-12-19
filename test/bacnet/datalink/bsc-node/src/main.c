@@ -4019,6 +4019,216 @@ static void test_node_address_resolution_ack_no_switch(void)
     zassert_equal(ret, BSC_SC_SUCCESS, NULL);
 }
 
+/* Use a raw WebSocket client to exercise the hub's BVLC error responses.
+   A valid Connect-Request with Hello, Message ID 0x1234. */
+static const uint8_t hello_connect[] = { 0x06, 0x02, 0x12, 0x34, 0x22, 0,   1,
+                                         0,    2,    1,    2,    3,    4,   5,
+                                         0,    1,    2,    3,    4,    5,   6,
+                                         7,    8,    9,    10,   11,   12,  13,
+                                         14,   15,   0x05, 0xDC, 0x05, 0xD9 };
+
+typedef struct {
+    const uint8_t *request;
+    size_t request_len;
+    uint8_t reply[128];
+    size_t reply_len;
+} hello_exchange_t;
+
+typedef struct {
+    hello_exchange_t *exchange;
+    size_t remaining;
+    BSC_EVENT *done;
+} hello_peer_t;
+
+static void invalid_hello_event(
+    BSC_WEBSOCKET_HANDLE h,
+    BSC_WEBSOCKET_EVENT ev,
+    BACNET_ERROR_CODE reason,
+    char *reason_desc,
+    uint8_t *buf,
+    size_t bufsize,
+    void *user_arg)
+{
+    hello_peer_t *peer = user_arg;
+    hello_exchange_t *exchange = peer->exchange;
+    (void)reason;
+    (void)reason_desc;
+
+    if (ev == BSC_WEBSOCKET_CONNECTED) {
+        bws_cli_send(h);
+    } else if (ev == BSC_WEBSOCKET_SENDABLE) {
+        uint8_t tx[BSC_CONF_TX_PRE + sizeof(hello_connect)];
+        if (exchange->request_len > sizeof(hello_connect)) {
+            bws_cli_disconnect(h);
+            return;
+        }
+        memcpy(&tx[BSC_CONF_TX_PRE], exchange->request, exchange->request_len);
+        if (bws_cli_dispatch_send(
+                h, &tx[BSC_CONF_TX_PRE], exchange->request_len) !=
+            BSC_WEBSOCKET_SUCCESS) {
+            bws_cli_disconnect(h);
+        }
+    } else if (ev == BSC_WEBSOCKET_RECEIVED) {
+        if (bufsize <= sizeof(exchange->reply)) {
+            memcpy(exchange->reply, buf, bufsize);
+            exchange->reply_len = bufsize;
+        }
+        if (peer->remaining > 1) {
+            peer->exchange++;
+            peer->remaining--;
+            bws_cli_send(h);
+        } else {
+            bws_cli_disconnect(h);
+        }
+    } else if (ev == BSC_WEBSOCKET_DISCONNECTED) {
+        bsc_event_signal(peer->done);
+    }
+}
+
+static void run_hello_exchanges(hello_exchange_t *exchanges, size_t count)
+{
+    hello_peer_t peer = { exchanges, count, NULL };
+    BSC_NODE_CONF conf = { 0 };
+    BACNET_SC_UUID uuid = { 0 };
+    BSC_NODE *node = NULL;
+    BSC_WEBSOCKET_HANDLE client;
+    BSC_WEBSOCKET_RET ret;
+    char url[128];
+
+    conf.ca_cert_chain = ca_cert;
+    conf.ca_cert_chain_size = sizeof(ca_cert);
+    conf.cert_chain = node_cert;
+    conf.cert_chain_size = sizeof(node_cert);
+    conf.key = node_key;
+    conf.key_size = sizeof(node_key);
+    conf.local_uuid = &uuid;
+    conf.local_vmac.address[0] = 2;
+    conf.max_local_bvlc_len = MAX_BVLC_LEN;
+    conf.max_local_npdu_len = MAX_NDPU_LEN;
+    conf.connect_timeout_s = BACNET_TIMEOUT;
+    conf.heartbeat_timeout_s = BACNET_TIMEOUT;
+    conf.disconnect_timeout_s = BACNET_TIMEOUT;
+    conf.reconnnect_timeout_s = BACNET_TIMEOUT;
+    conf.address_resolution_timeout_s = BACNET_TIMEOUT;
+    conf.address_resolution_freshness_timeout_s = BACNET_TIMEOUT;
+    conf.hub_server_port = BACNET_NODE_LOCAL_HUB_PORT;
+    conf.hub_iface = BSC_NETWORK_IFACE;
+    conf.hub_function_enabled = true;
+    conf.event_func = node_event;
+
+    init_node_ev(&node_ev);
+    peer.done = bsc_event_init();
+    zassert_not_equal(peer.done, NULL, NULL);
+    zassert_equal(bsc_node_init(&conf, &node), BSC_SC_SUCCESS, NULL);
+    zassert_equal(bsc_node_start(node), BSC_SC_SUCCESS, NULL);
+    zassert_true(wait_node_ev(&node_ev, BSC_NODE_EVENT_STARTED, node), NULL);
+    snprintf(
+        url, sizeof(url), "wss://%s:%d", BACNET_LOCALHOST,
+        conf.hub_server_port);
+    ret = bws_cli_connect(
+        BSC_WEBSOCKET_HUB_PROTOCOL, url, ca_cert, sizeof(ca_cert), node_cert,
+        sizeof(node_cert), NODE_KEY, sizeof(NODE_KEY), BACNET_TIMEOUT,
+        invalid_hello_event, &peer, &client);
+    zassert_equal(ret, BSC_WEBSOCKET_SUCCESS, NULL);
+    if (!bsc_event_timedwait(peer.done, BACNET_TIMEOUT * 1000)) {
+        bws_cli_disconnect(client);
+        zassert_true(
+            bsc_event_timedwait(peer.done, BACNET_TIMEOUT * 1000), NULL);
+    }
+
+    bsc_node_stop(node);
+    zassert_true(wait_node_ev(&node_ev, BSC_NODE_EVENT_STOPPED, node), NULL);
+    zassert_equal(bsc_node_deinit(node), BSC_SC_SUCCESS, NULL);
+    deinit_node_ev(&node_ev);
+    bsc_event_deinit(peer.done);
+}
+
+static void check_hello_nak(
+    hello_exchange_t *exchange,
+    uint16_t message_id,
+    uint8_t function,
+    uint8_t marker)
+{
+    BVLC_SC_DECODED_MESSAGE reply;
+    uint16_t error_code, error_class;
+    const char *err_desc;
+
+    zassert_true(exchange->reply_len > 0, "No reply to invalid Hello");
+    zassert_true(
+        bvlc_sc_decode_message(
+            exchange->reply, exchange->reply_len, &reply, &error_code,
+            &error_class, &err_desc),
+        NULL);
+    zassert_equal(reply.hdr.bvlc_function, BVLC_SC_RESULT, NULL);
+    zassert_equal(reply.hdr.message_id, message_id, NULL);
+    zassert_equal(reply.payload.result.bvlc_function, function, NULL);
+    zassert_equal(reply.payload.result.result, 1, NULL);
+    zassert_equal(reply.payload.result.error_header_marker, marker, NULL);
+    zassert_equal(
+        reply.payload.result.error_class, ERROR_CLASS_COMMUNICATION, NULL);
+    zassert_equal(
+        reply.payload.result.error_code, ERROR_CODE_HEADER_ENCODING_ERROR,
+        NULL);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(node_test_10, test_node_invalid_hello_nak)
+#else
+static void test_node_invalid_hello_nak(void)
+#endif
+{
+    uint8_t request[sizeof(hello_connect)];
+    hello_exchange_t exchange = { request, sizeof(request), { 0 }, 0 };
+
+    /* Skip an unknown optional header, then reject a zero-length Hello. */
+    memcpy(request, hello_connect, sizeof(request));
+    request[4] = 0x9E;
+    request[5] = 0x22;
+    request[6] = 0;
+    run_hello_exchanges(&exchange, 1);
+    check_hello_nak(&exchange, 0x1234, BVLC_SC_CONNECT_REQUEST, 0x22);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(node_test_10, test_node_hello_data_option_nak)
+#else
+static void test_node_hello_data_option_nak(void)
+#endif
+{
+    uint8_t request[sizeof(hello_connect)];
+    hello_exchange_t exchange = { request, sizeof(request), { 0 }, 0 };
+
+    /* Hello in Data Options cannot identify a failing destination option. */
+    memcpy(request, hello_connect, sizeof(request));
+    request[1] = BVLC_SC_CONTROL_DATA_OPTIONS;
+    run_hello_exchanges(&exchange, 1);
+    check_hello_nak(&exchange, 0x1234, BVLC_SC_CONNECT_REQUEST, 0);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(node_test_10, test_node_heartbeat_hello_nak)
+#else
+static void test_node_heartbeat_hello_nak(void)
+#endif
+{
+    static const uint8_t invalid[] = { 0x0A, 0x02, 0x45, 0x67, 0x22, 0, 1, 0 };
+    static const uint8_t valid[] = { 0x0A, 0, 0x89, 0xAB };
+    static const uint8_t ack[] = { 0x0B, 0, 0x89, 0xAB };
+    hello_exchange_t exchanges[] = {
+        { hello_connect, sizeof(hello_connect), { 0 }, 0 },
+        { invalid, sizeof(invalid), { 0 }, 0 },
+        { valid, sizeof(valid), { 0 }, 0 }
+    };
+
+    /* The peer must reject Hello but still answer the next heartbeat. */
+    run_hello_exchanges(exchanges, 3);
+    zassert_true(exchanges[0].reply_len >= 4, "Missing Connect-Accept");
+    zassert_equal(exchanges[0].reply[0], BVLC_SC_CONNECT_ACCEPT, NULL);
+    check_hello_nak(&exchanges[1], 0x4567, BVLC_SC_HEARTBEAT_REQUEST, 0x22);
+    zassert_equal(exchanges[2].reply_len, sizeof(ack), NULL);
+    zassert_equal(memcmp(exchanges[2].reply, ack, sizeof(ack)), 0, NULL);
+}
+
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST(node_test_10, test_node_failed_request_null_vmac_uuid)
 #else
@@ -4209,6 +4419,9 @@ void test_main(void)
         node_test_10,
         ztest_unit_test(test_node_address_resolution_ack_no_switch),
         ztest_unit_test(test_node_failed_request_null_vmac_uuid),
+        ztest_unit_test(test_node_invalid_hello_nak),
+        ztest_unit_test(test_node_hello_data_option_nak),
+        ztest_unit_test(test_node_heartbeat_hello_nak),
         ztest_unit_test(test_node_switch_connect_accept_vmac),
         ztest_unit_test(test_node_switch_initiator_handshake_vmac));
     ztest_run_test_suite(node_test_1);
