@@ -160,7 +160,11 @@ bool characterstring_valid(const BACNET_CHARACTER_STRING *char_string);
 BACNET_STACK_EXPORT
 bool utf8_isvalid(const char *str, size_t length);
 BACNET_STACK_EXPORT
+bool utf8_isprintable(const char *str, size_t length);
+BACNET_STACK_EXPORT
 bool characterstring_utf8_valid(const BACNET_CHARACTER_STRING *char_string);
+BACNET_STACK_EXPORT
+bool characterstring_utf8_printable(const BACNET_CHARACTER_STRING *char_string);
 BACNET_STACK_EXPORT
 char *characterstring_utf8_strdup(const BACNET_CHARACTER_STRING *char_string);
 BACNET_STACK_EXPORT

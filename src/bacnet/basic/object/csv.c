@@ -791,7 +791,7 @@ static bool CharacterString_Value_Object_Name_Write(
 
     pObject = CharacterString_Value_Object(wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Object_Name, cstring);
             if (!status) {
@@ -824,7 +824,7 @@ static bool CharacterString_Value_Description_Write(
 
     pObject = CharacterString_Value_Object(wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Description, cstring);
             if (!status) {

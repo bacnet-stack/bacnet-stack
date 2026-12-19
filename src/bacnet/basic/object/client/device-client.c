@@ -1322,7 +1322,7 @@ static bool Device_Write_Property_Object_Name(
     if (len > 0) {
         if ((characterstring_encoding(&value) != CHARACTER_UTF8) ||
             (characterstring_length(&value) == 0) ||
-            (!characterstring_printable(&value))) {
+            (!characterstring_utf8_printable(&value))) {
             wp_data->error_class = ERROR_CLASS_PROPERTY;
             wp_data->error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
         } else {

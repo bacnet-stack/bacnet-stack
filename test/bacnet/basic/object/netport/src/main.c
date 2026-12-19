@@ -91,6 +91,28 @@ static void test_network_port_name_description_write(void)
         strcmp(Network_Port_Description(object_instance), test_description), 0,
         NULL);
 
+    status = characterstring_init_ansi(&cstring, "bad\nname");
+    zassert_true(status, NULL);
+    wp_data.object_property = PROP_OBJECT_NAME;
+    wp_data.application_data_len =
+        encode_application_character_string(wp_data.application_data, &cstring);
+    zassert_false(Network_Port_Write_Property(&wp_data), NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+
+    status = characterstring_init_ansi(
+        &cstring,
+        "bad\xC2\x80"
+        "desc");
+    zassert_true(status, NULL);
+    wp_data.object_property = PROP_DESCRIPTION;
+    wp_data.application_data_len =
+        encode_application_character_string(wp_data.application_data, &cstring);
+    zassert_false(Network_Port_Write_Property(&wp_data), NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+    zassert_equal(
+        strcmp(Network_Port_Description(object_instance), test_description), 0,
+        NULL);
+
     status = Network_Port_Description_Set(object_instance, NULL);
     zassert_true(status, NULL);
     zassert_equal(

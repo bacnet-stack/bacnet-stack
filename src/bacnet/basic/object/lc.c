@@ -1838,7 +1838,7 @@ static BACNET_ERROR_CODE Load_Control_Shed_Level_Descriptions_Element_Write(
                 application_data, (uint32_t)application_data_len, &char_string);
             if (len <= 0) {
                 error_code = ERROR_CODE_INVALID_DATA_TYPE;
-            } else if (!characterstring_utf8_valid(&char_string)) {
+            } else if (!characterstring_utf8_printable(&char_string)) {
                 error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
             } else if (bacnet_character_cstring_from_characterstring_strdup(
                            &entry->Description, &char_string)) {
@@ -1897,7 +1897,7 @@ static bool Load_Control_Object_Name_Write(
 
     pObject = Object_Instance_Data(wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Object_Name, cstring);
             if (!status) {
@@ -1931,7 +1931,7 @@ static bool Load_Control_Description_Write(
 
     pObject = Object_Instance_Data(wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Description, cstring);
             if (!status) {

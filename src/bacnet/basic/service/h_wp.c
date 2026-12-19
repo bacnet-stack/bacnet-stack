@@ -217,7 +217,8 @@ bool WPValidateString(
                 *pErrorCode = ERROR_CODE_VALUE_OUT_OF_RANGE;
             } else if (
                 (bEmptyAllowed == false) &&
-                (!characterstring_printable(&pValue->type.Character_String))) {
+                (!characterstring_utf8_printable(
+                    &pValue->type.Character_String))) {
                 /* assumption: non-empty also means must be "printable" */
                 *pErrorCode = ERROR_CODE_VALUE_OUT_OF_RANGE;
             } else if (
