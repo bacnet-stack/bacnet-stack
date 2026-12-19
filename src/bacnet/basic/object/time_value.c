@@ -527,7 +527,7 @@ static bool Time_Value_Object_Name_Write(
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Object_Name, cstring);
             if (!status) {
@@ -560,7 +560,7 @@ static bool Time_Value_Description_Write(
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Description, cstring);
             if (!status) {

@@ -429,7 +429,7 @@ static bool Trend_Log_Object_Name_Write(
         wp_data->error_code = ERROR_CODE_UNKNOWN_OBJECT;
         return false;
     }
-    if (characterstring_utf8_valid(cstring)) {
+    if (characterstring_utf8_printable(cstring)) {
         CurrentLog = &LogInfo[wp_data->object_instance];
         status = bacnet_character_cstring_from_characterstring_strdup(
             &CurrentLog->Object_Name, cstring);
@@ -530,7 +530,7 @@ static bool Trend_Log_Description_Write(
         wp_data->error_code = ERROR_CODE_UNKNOWN_OBJECT;
         return false;
     }
-    if (characterstring_utf8_valid(cstring)) {
+    if (characterstring_utf8_printable(cstring)) {
         CurrentLog = &LogInfo[wp_data->object_instance];
         status = bacnet_character_cstring_from_characterstring_strdup(
             &CurrentLog->Description, cstring);
