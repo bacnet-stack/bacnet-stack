@@ -87,6 +87,14 @@ BACNET_UNSIGNED_INTEGER bacfile_file_size(uint32_t instance);
 BACNET_STACK_EXPORT
 bool bacfile_file_size_set(
     uint32_t object_instance, BACNET_UNSIGNED_INTEGER file_size);
+BACNET_STACK_EXPORT
+bool bacfile_capacity_set(
+    uint32_t object_instance, BACNET_UNSIGNED_INTEGER capacity);
+BACNET_STACK_EXPORT
+BACNET_UNSIGNED_INTEGER bacfile_capacity(uint32_t object_instance);
+BACNET_STACK_EXPORT
+bool bacfile_stream_capacity_exceeded(
+    uint32_t object_instance, int32_t position, size_t octet_count);
 
 /* this is one way to match up the invoke ID with */
 /* the file ID from the AtomicReadFile request. */

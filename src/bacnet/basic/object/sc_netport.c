@@ -41,7 +41,9 @@
 #define SC_WAIT_CONNECT_MIN 5
 #define SC_WAIT_CONNECT_MAX 300
 
-/* Active certificate files copied on apply or discard stay within this size. */
+/* Designed maximum for one certificate File object. Apply and discard
+   copy at most this many octets. A larger AtomicWriteFile is FILE_FULL
+   (135-2024 Clause 14.2). */
 #define SC_CERT_FILE_COPY_MAX 65536U
 
 static void sc_binding_parse(char *str, uint16_t *port, char **ifname)
@@ -543,6 +545,7 @@ bool Network_Port_Operational_Certificate_File_Set(
     }
 
     params->Operational_Certificate_File = value;
+    (void)bacfile_capacity_set(value, SC_CERT_FILE_COPY_MAX);
 
     return true;
 }
@@ -569,6 +572,7 @@ bool Network_Port_Issuer_Certificate_File_Set(
     }
 
     params->Issuer_Certificate_Files[index] = value;
+    (void)bacfile_capacity_set(value, SC_CERT_FILE_COPY_MAX);
 
     return true;
 }
@@ -2138,6 +2142,7 @@ static bool sc_local_files_copy(
     bool dst_exists = false;
     bool same_bytes = false;
     bool ok = true;
+    BACNET_UNSIGNED_INTEGER dst_size = 0;
 
     *changed = false;
     for (i = 0; ok && (i < count); i++) {
@@ -2147,9 +2152,17 @@ static bool sc_local_files_copy(
         ok = sc_local_file_load(
             copy[i].src, &copy[i].new_buf, &copy[i].new_len, NULL, false);
         if (ok) {
-            ok = sc_local_file_load(
-                copy[i].dst, &copy[i].old_buf, &copy[i].old_len, &dst_exists,
-                allow_missing_dst);
+            if (allow_missing_dst &&
+                bacfile_pathname_file_size(copy[i].dst, &dst_size) &&
+                (dst_size > SC_CERT_FILE_COPY_MAX)) {
+                /* Discard replaces a dirty file past the designed limit.
+                   Do not load those bytes into the copy buffer. */
+                dst_exists = false;
+            } else {
+                ok = sc_local_file_load(
+                    copy[i].dst, &copy[i].old_buf, &copy[i].old_len,
+                    &dst_exists, allow_missing_dst);
+            }
         }
         if (ok) {
             same_bytes = (copy[i].new_len == copy[i].old_len) &&

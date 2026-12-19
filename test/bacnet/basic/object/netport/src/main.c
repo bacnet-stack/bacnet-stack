@@ -1247,6 +1247,11 @@ test_cert_read(const char *pathname, int32_t pos, uint8_t *buffer, size_t len)
     if (len < avail) {
         avail = len;
     }
+    /* A test may report a length past the stored bytes. Refuse that read. */
+    if (((size_t)pos >= sizeof(file->data)) ||
+        (avail > (sizeof(file->data) - (size_t)pos))) {
+        return 0;
+    }
     memcpy(buffer, &file->data[pos], avail);
 
     return avail;
@@ -1519,6 +1524,34 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
     zassert_equal(
         memcmp(Test_Cert_Mem[0].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
+
+    /* A write past the designed limit fails and leaves the file. */
+    zassert_equal(bacfile_capacity(0), 65536U, NULL);
+    {
+        BACNET_ATOMIC_WRITE_FILE_DATA awf_data = { 0 };
+        uint8_t one = 0x61;
+
+        awf_data.object_instance = 0;
+        awf_data.type.stream.fileStartPosition = 65536;
+        octetstring_init(&awf_data.fileData[0], &one, 1);
+        zassert_false(bacfile_write_stream_data(&awf_data), NULL);
+        zassert_equal(Test_Cert_Mem[1].len, sizeof(new_cert) - 1, NULL);
+    }
+    /* An already oversized dirty file cannot be activated.
+       Discard replaces it with the active PEM. */
+    Test_Cert_Mem[1].len = 70000;
+    Test_Cert_Mem[1].exists = true;
+    zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[1].len, sizeof(new_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[1].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
 
     bacfile_posix_init();
     bacfile_cleanup();

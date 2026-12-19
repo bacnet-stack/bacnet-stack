@@ -300,6 +300,39 @@ static size_t test_backend_read_stream(
     return buffer_size;
 }
 
+static size_t Capacity_Size = 4;
+static unsigned Capacity_Writes = 0;
+
+static size_t test_capacity_file_size(const char *pathname)
+{
+    (void)pathname;
+
+    return Capacity_Size;
+}
+
+static size_t test_capacity_write_stream(
+    const char *pathname,
+    int32_t fileStartPosition,
+    const uint8_t *buffer,
+    size_t buffer_size)
+{
+    (void)pathname;
+    (void)fileStartPosition;
+    (void)buffer;
+    Capacity_Writes++;
+
+    return buffer_size;
+}
+
+static bool test_capacity_size_set(const char *pathname, size_t file_size)
+{
+    (void)pathname;
+    Capacity_Size = file_size;
+    Capacity_Writes++;
+
+    return true;
+}
+
 static size_t test_backend_write_stream(
     const char *pathname,
     int32_t fileStartPosition,
@@ -1130,6 +1163,76 @@ static void test_BACnet_File_Data_Changed(void)
 }
 
 /**
+ * @brief A designed file limit rejects the write that would pass it.
+ *  135-2024 Clause 14.2, File_Size may restrict allowed values.
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacfile_tests, test_BACnet_File_Capacity)
+#else
+static void test_BACnet_File_Capacity(void)
+#endif
+{
+    const char *pathname = "files/cert.pem";
+    const uint8_t small[] = { 1, 2, 3, 4 };
+    const uint8_t extra[5] = { 1, 2, 3, 4, 5 };
+    BACNET_ATOMIC_WRITE_FILE_DATA awf_data = { 0 };
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    uint32_t object_instance = 1;
+    int len = 0;
+
+    Capacity_Size = 4;
+    Capacity_Writes = 0;
+    bacfile_init();
+    bacfile_file_size_callback_set(test_capacity_file_size);
+    bacfile_write_stream_data_callback_set(test_capacity_write_stream);
+    bacfile_file_size_set_callback_set(test_capacity_size_set);
+    filename_allowed_dir_clear();
+    zassert_true(filename_allowed_dir_add("files"), NULL);
+    filename_denied_path_clear();
+    object_instance = bacfile_create(object_instance);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    zassert_true(bacfile_pathname_set(object_instance, pathname), NULL);
+    zassert_true(bacfile_capacity_set(object_instance, 8), NULL);
+    zassert_equal(bacfile_capacity(object_instance), 8, NULL);
+
+    awf_data.object_instance = object_instance;
+    awf_data.type.stream.fileStartPosition = 0;
+    octetstring_init(&awf_data.fileData[0], small, sizeof(small));
+    zassert_true(bacfile_write_stream_data(&awf_data), NULL);
+    zassert_equal(Capacity_Writes, 1, NULL);
+
+    Capacity_Writes = 0;
+    awf_data.type.stream.fileStartPosition = -1;
+    /* current size 4 plus 4 octets equals the limit of 8 */
+    zassert_true(bacfile_write_stream_data(&awf_data), NULL);
+    Capacity_Writes = 0;
+    octetstring_init(&awf_data.fileData[0], extra, sizeof(extra));
+    zassert_false(bacfile_write_stream_data(&awf_data), NULL);
+    zassert_equal(Capacity_Writes, 0, NULL);
+
+    wp_data.object_type = OBJECT_FILE;
+    wp_data.object_instance = object_instance;
+    wp_data.object_property = PROP_FILE_SIZE;
+    len = encode_application_unsigned(wp_data.application_data, 9);
+    zassert_true(len > 0, NULL);
+    wp_data.application_data_len = len;
+    zassert_false(bacfile_write_property(&wp_data), NULL);
+    zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+    zassert_equal(Capacity_Writes, 0, NULL);
+
+    len = encode_application_unsigned(wp_data.application_data, 0);
+    wp_data.application_data_len = len;
+    zassert_true(bacfile_write_property(&wp_data), NULL);
+    zassert_equal(Capacity_Size, 0, NULL);
+
+    bacfile_file_size_callback_set(NULL);
+    bacfile_write_stream_data_callback_set(NULL);
+    bacfile_file_size_set_callback_set(NULL);
+    bacfile_cleanup();
+}
+
+/**
  * @}
  */
 
@@ -1151,7 +1254,8 @@ void test_main(void)
         ztest_unit_test(test_BACnet_File_Read_Record_Data_end_of_file),
         ztest_unit_test(test_BACnet_File_Write_Record_Data_failure),
         ztest_unit_test(test_BACnet_File_Pathname_Local_and_Denied),
-        ztest_unit_test(test_BACnet_File_Data_Changed));
+        ztest_unit_test(test_BACnet_File_Data_Changed),
+        ztest_unit_test(test_BACnet_File_Capacity));
 
     ztest_run_test_suite(bacfile_tests);
 }

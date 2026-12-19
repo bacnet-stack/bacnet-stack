@@ -47,6 +47,8 @@ struct object_data {
     bool Read_Only : 1;
     bool Archive : 1;
     bool Delete_Locked : 1;
+    /* 0 means the file has no designed size limit. */
+    BACNET_UNSIGNED_INTEGER Capacity;
 };
 /* Key List for storing the object data sorted by instance number  */
 static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
@@ -861,6 +863,9 @@ uint32_t bacfile_write(
 
     pathname = bacfile_pathname(object_instance);
     if (pathname) {
+        if (bacfile_stream_capacity_exceeded(object_instance, 0, buffer_size)) {
+            return 0;
+        }
         file_size = bacfile_write_stream_data_callback(
             pathname, 0, buffer, buffer_size);
         if (file_size > 0) {
@@ -890,6 +895,10 @@ uint32_t bacfile_write_offset(
 
     pathname = bacfile_pathname(object_instance);
     if (pathname) {
+        if (bacfile_stream_capacity_exceeded(
+                object_instance, offset, buffer_size)) {
+            return 0;
+        }
         file_size = bacfile_write_stream_data_callback(
             pathname, offset, buffer, buffer_size);
         if (file_size > 0) {
@@ -1211,6 +1220,10 @@ bool bacfile_file_size_set(
                 pathname =
                     bacnet_character_cstring_value_const(&pObject->Pathname);
                 if (pathname && !filename_path_denied(pathname)) {
+                    if ((pObject->Capacity != 0) &&
+                        (file_size > pObject->Capacity)) {
+                        return false;
+                    }
                     status = bacfile_file_size_set_callback(
                         pathname, (size_t)file_size);
                     if (status) {
@@ -1539,7 +1552,16 @@ bool bacfile_write_property(BACNET_WRITE_PROPERTY_DATA *wp_data)
                     wp_data->object_instance, value.type.Unsigned_Int);
                 if (!status) {
                     wp_data->error_class = ERROR_CLASS_PROPERTY;
-                    wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
+                    if (bacfile_read_only(wp_data->object_instance)) {
+                        wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
+                    } else if (
+                        (bacfile_capacity(wp_data->object_instance) != 0) &&
+                        (value.type.Unsigned_Int >
+                         bacfile_capacity(wp_data->object_instance))) {
+                        wp_data->error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
+                    } else {
+                        wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
+                    }
                 }
             }
             break;
@@ -1743,6 +1765,94 @@ bool bacfile_read_record_data(BACNET_ATOMIC_READ_FILE_DATA *data)
 }
 
 /**
+ * @brief Set the designed maximum size of a File object.
+ *  A value of 0 clears the limit.
+ * @param object_instance Object instance number.
+ * @param capacity Maximum size in octets, or 0 for no limit.
+ * @return true when the File object exists and the limit is stored.
+ */
+bool bacfile_capacity_set(
+    uint32_t object_instance, BACNET_UNSIGNED_INTEGER capacity)
+{
+    struct object_data *pObject = NULL;
+    bool status = false;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        pObject->Capacity = capacity;
+        status = true;
+    }
+
+    return status;
+}
+
+/**
+ * @brief Return the designed maximum size of a File object.
+ * @param object_instance Object instance number.
+ * @return The limit in octets, or 0 when the object has no limit.
+ */
+BACNET_UNSIGNED_INTEGER bacfile_capacity(uint32_t object_instance)
+{
+    struct object_data *pObject = NULL;
+    BACNET_UNSIGNED_INTEGER capacity = 0;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        capacity = pObject->Capacity;
+    }
+
+    return capacity;
+}
+
+/**
+ * @brief Report whether a stream write would pass the designed file limit.
+ *  A position of 0 replaces the file. A negative position appends.
+ *  135-2024 Clause 14.2 returns FILE_FULL for that limit.
+ * @param object_instance Object instance number.
+ * @param position File start position, or -1 to append.
+ * @param octet_count Number of octets to write.
+ * @return true when the resulting file would exceed its capacity.
+ */
+bool bacfile_stream_capacity_exceeded(
+    uint32_t object_instance, int32_t position, size_t octet_count)
+{
+    struct object_data *pObject = NULL;
+    const char *pathname = NULL;
+    BACNET_UNSIGNED_INTEGER current = 0;
+    BACNET_UNSIGNED_INTEGER end = 0;
+    BACNET_UNSIGNED_INTEGER count = 0;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (!pObject || (pObject->Capacity == 0)) {
+        return false;
+    }
+    count = (BACNET_UNSIGNED_INTEGER)octet_count;
+    pathname = bacnet_character_cstring_value_const(&pObject->Pathname);
+    if (pathname && !filename_path_denied(pathname)) {
+        current = (BACNET_UNSIGNED_INTEGER)bacfile_file_size_callback(pathname);
+    }
+    if (position == 0) {
+        end = count;
+    } else if (position < 0) {
+        if (count > (BACNET_UNSIGNED_INTEGER_MAX - current)) {
+            return true;
+        }
+        end = current + count;
+    } else {
+        if ((BACNET_UNSIGNED_INTEGER)position >
+            (BACNET_UNSIGNED_INTEGER_MAX - count)) {
+            return true;
+        }
+        end = (BACNET_UNSIGNED_INTEGER)position + count;
+        if (end < current) {
+            end = current;
+        }
+    }
+
+    return end > pObject->Capacity;
+}
+
+/**
  * @brief Write the data received to the file specified
  * @param data - pointer to the data to write
  * @return true - if successful
@@ -1763,6 +1873,11 @@ bool bacfile_write_stream_data(BACNET_ATOMIC_WRITE_FILE_DATA *data)
     }
     pathname = bacfile_pathname(data->object_instance);
     if (pathname && !filename_path_denied(pathname)) {
+        if (bacfile_stream_capacity_exceeded(
+                data->object_instance, data->type.stream.fileStartPosition,
+                octetstring_length(&data->fileData[0]))) {
+            return false;
+        }
         status = true;
         /* note: If 'File Start Position' parameter has the special
            value -1, then the write operation shall be treated
