@@ -1047,9 +1047,22 @@ static size_t test_local_write_stream(
     if ((fileStartPosition != 0) || (buffer_size > sizeof(Local_File_Buf))) {
         return 0;
     }
-    memcpy(Local_File_Buf, buffer, buffer_size);
+    if (buffer_size > 0) {
+        memcpy(Local_File_Buf, buffer, buffer_size);
+    }
     Local_File_Len = buffer_size;
     return buffer_size;
+}
+
+static bool test_local_file_size_set(const char *pathname, size_t file_size)
+{
+    (void)pathname;
+    if (file_size != 0) {
+        return false;
+    }
+    Local_File_Len = 0;
+
+    return true;
 }
 
 /**
@@ -1154,6 +1167,22 @@ static void test_BACnet_File_Data_Changed(void)
     zassert_true(bacfile_write_stream_data(&awf), NULL);
     zassert_equal(Data_Changed_Count, 1, NULL);
     zassert_equal(Local_File_Len, sizeof(cert) - 1, NULL);
+
+    /* A zero-length write at position 0 erases the file. */
+    octetstring_init(&awf.fileData[0], cert, 0);
+    zassert_true(bacfile_write_stream_data(&awf), NULL);
+    zassert_equal(Data_Changed_Count, 2, NULL);
+    zassert_equal(Local_File_Len, 0, NULL);
+
+    /* File_Size 0 deletes the file data and notifies the change. */
+    octetstring_init(&awf.fileData[0], cert, sizeof(cert) - 1);
+    zassert_true(bacfile_write_stream_data(&awf), NULL);
+    zassert_equal(Data_Changed_Count, 3, NULL);
+    bacfile_file_size_set_callback_set(test_local_file_size_set);
+    zassert_true(bacfile_file_size_set(object_instance, 0), NULL);
+    zassert_equal(Data_Changed_Count, 4, NULL);
+    zassert_equal(Local_File_Len, 0, NULL);
+    bacfile_file_size_set_callback_set(NULL);
 
     bacfile_data_changed_callback_set(NULL);
     bacfile_file_size_callback_set(NULL);

@@ -849,6 +849,27 @@ uint32_t bacfile_read_offset(
 }
 
 /**
+ * @brief Report whether a stream write completed.
+ *  A zero-length write at position 0 erases the file. The backend
+ *  returns 0 for that write, which is also the failure value.
+ *  The erase succeeded when the file size is then 0.
+ * @param pathname File path.
+ * @param position File start position.
+ * @param requested Number of octets requested.
+ * @param written Number of octets the backend reported.
+ * @return true when the write completed.
+ */
+static bool bacfile_stream_write_done(
+    const char *pathname, int32_t position, size_t requested, size_t written)
+{
+    if ((requested == 0) && (position == 0)) {
+        return bacfile_file_size_callback(pathname) == 0;
+    }
+
+    return written > 0;
+}
+
+/**
  * @brief Write the entire file from a buffer
  * @param  object_instance - object-instance number of the object
  * @param  buffer - data store for the file
@@ -868,7 +889,8 @@ uint32_t bacfile_write(
         }
         file_size = bacfile_write_stream_data_callback(
             pathname, 0, buffer, buffer_size);
-        if (file_size > 0) {
+        if (bacfile_stream_write_done(
+                pathname, 0, buffer_size, (size_t)file_size)) {
             bacfile_data_changed(object_instance);
         }
     }
@@ -901,7 +923,8 @@ uint32_t bacfile_write_offset(
         }
         file_size = bacfile_write_stream_data_callback(
             pathname, offset, buffer, buffer_size);
-        if (file_size > 0) {
+        if (bacfile_stream_write_done(
+                pathname, offset, buffer_size, (size_t)file_size)) {
             bacfile_data_changed(object_instance);
         }
     }
@@ -1888,10 +1911,12 @@ bool bacfile_write_stream_data(BACNET_ATOMIC_WRITE_FILE_DATA *data)
             pathname, data->type.stream.fileStartPosition,
             octetstring_value(&data->fileData[0]),
             octetstring_length(&data->fileData[0]));
-        if (bytes_written == 0) {
-            status = false; /* no data written */
-        } else {
+        if (bacfile_stream_write_done(
+                pathname, data->type.stream.fileStartPosition,
+                octetstring_length(&data->fileData[0]), bytes_written)) {
             bacfile_data_changed(data->object_instance);
+        } else {
+            status = false;
         }
     }
 
