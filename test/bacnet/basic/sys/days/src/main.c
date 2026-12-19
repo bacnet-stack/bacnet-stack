@@ -116,14 +116,18 @@ static void test_days_epoch_conversion(void)
  * Unit Test for the days and year to month date year
  */
 static void test_days_of_year_to_month_day_date(
-    uint16_t year, uint16_t days, uint8_t month, uint8_t day)
+    uint16_t year, uint32_t days, uint8_t month, uint8_t day)
 {
     uint8_t test_month = 0;
     uint8_t test_day = 0;
     /* conversions of days and year */
     days_of_year_to_month_day(days, year, &test_month, &test_day);
-    zassert_equal(month, test_month, NULL);
-    zassert_equal(day, test_day, NULL);
+    zassert_equal(
+        month, test_month, "year=%u days=%lu month=%u test_month=%u", year,
+        (unsigned long)days, month, test_month);
+    zassert_equal(
+        day, test_day, "year=%u days=%lu day=%u test_day=%u", year,
+        (unsigned long)days, day, test_day);
 }
 
 /**
@@ -140,6 +144,20 @@ static void test_days_of_year_to_md(void)
     test_days_of_year_to_month_day_date(1995, 67, 3, 8);
     test_days_of_year_to_month_day_date(2092, 366, 12, 31);
     test_days_of_year_to_month_day_date(2070, 105, 4, 15);
+    /* boundary and out-of-range days */
+    test_days_of_year_to_month_day_date(2023, 0, 0, 0);
+    test_days_of_year_to_month_day_date(2023, 1, 1, 1);
+    test_days_of_year_to_month_day_date(2023, 365, 12, 31);
+    test_days_of_year_to_month_day_date(2023, 366, 0, 0);
+    test_days_of_year_to_month_day_date(2023, 400, 0, 0);
+    test_days_of_year_to_month_day_date(2023, UINT32_MAX, 0, 0);
+    test_days_of_year_to_month_day_date(2024, 0, 0, 0);
+    test_days_of_year_to_month_day_date(2024, 366, 12, 31);
+    test_days_of_year_to_month_day_date(2024, 367, 0, 0);
+    test_days_of_year_to_month_day_date(1900, 365, 12, 31);
+    test_days_of_year_to_month_day_date(1900, 366, 0, 0);
+    test_days_of_year_to_month_day_date(2000, 366, 12, 31);
+    test_days_of_year_to_month_day_date(2000, 367, 0, 0);
 }
 
 /**
