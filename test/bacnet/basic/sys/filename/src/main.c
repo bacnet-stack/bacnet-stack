@@ -8,6 +8,15 @@
 #include <zephyr/ztest.h>
 #include <bacnet/basic/sys/filename.h>
 
+static bool test_same_file_cb(const char *path1, const char *path2)
+{
+    if (!path1 || !path2) {
+        return false;
+    }
+    return (strcmp(path1, "certs/server_key.pem") == 0) &&
+        (strcmp(path2, "/abs/path/certs/server_key.pem") == 0);
+}
+
 /**
  * @addtogroup bacnet_tests
  * @{
@@ -186,8 +195,45 @@ static void testFilenameAllowedDirs(void)
     zassert_false(filename_path_denied("certs/server_cert.pem"), NULL);
     zassert_true(filename_path_denied("certs/server_key.pem"), NULL);
     zassert_true(filename_path_valid("certs/server_key.pem"), NULL);
+    /* lexical variants match the normalized denied path */
+    zassert_true(filename_path_denied("./certs/server_key.pem"), NULL);
+    zassert_true(filename_path_denied("certs//server_key.pem"), NULL);
+    zassert_true(filename_path_denied("certs/./server_key.pem"), NULL);
+    zassert_true(filename_path_denied("certs/sub/../server_key.pem"), NULL);
     filename_denied_path_clear();
     zassert_false(filename_path_denied("certs/server_key.pem"), NULL);
+
+    /* denied paths registered with leading "./" or redundant segments still
+       match canonical relative spellings and deduplicate cleanly */
+    zassert_true(filename_denied_path_add("./certs/server_key.pem"), NULL);
+    zassert_true(filename_denied_path_add("certs//server_key.pem"), NULL);
+    zassert_true(filename_denied_path_add("certs/sub/../server_key.pem"), NULL);
+    zassert_true(filename_path_denied("certs/server_key.pem"), NULL);
+    zassert_true(filename_path_denied("./certs/server_key.pem"), NULL);
+    zassert_false(filename_path_denied("certs/server_cert.pem"), NULL);
+
+    /* invalid denied paths are rejected */
+    zassert_false(filename_denied_path_add(NULL), NULL);
+    zassert_false(filename_denied_path_add(""), NULL);
+    zassert_false(filename_denied_path_add("."), NULL);
+    zassert_false(filename_denied_path_add(".."), NULL);
+    zassert_false(filename_denied_path_add("/"), NULL);
+    zassert_false(filename_denied_path_add("certs/.."), NULL);
+    zassert_false(filename_denied_path_add("certs/"), NULL);
+    zassert_false(filename_denied_path_add("certs/bad\nkey.pem"), NULL);
+    filename_denied_path_clear();
+
+    /* platform same-file callback catches resolved aliases (e.g. abs vs rel) */
+    zassert_true(
+        filename_denied_path_add("/abs/path/certs/server_key.pem"), NULL);
+    zassert_false(filename_path_denied("certs/server_key.pem"), NULL);
+    filename_path_same_file_callback_set(test_same_file_cb);
+    zassert_true(filename_path_denied("certs/server_key.pem"), NULL);
+    zassert_true(filename_path_denied("./certs/server_key.pem"), NULL);
+    zassert_false(filename_path_denied("certs/server_cert.pem"), NULL);
+    filename_path_same_file_callback_set(NULL);
+    zassert_false(filename_path_denied("certs/server_key.pem"), NULL);
+    filename_denied_path_clear();
 
     filename_allowed_dir_clear();
     zassert_equal(filename_allowed_dir_count(), 0U, NULL);

@@ -43,6 +43,11 @@ void filename_denied_path_clear(void);
 BACNET_STACK_EXPORT
 bool filename_path_denied(const char *pathname);
 
+typedef bool (*filename_path_same_file_cb)(
+    const char *path1, const char *path2);
+BACNET_STACK_EXPORT
+void filename_path_same_file_callback_set(filename_path_same_file_cb cb);
+
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */

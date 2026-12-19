@@ -165,7 +165,10 @@
     <ClCompile Include="..\..\..\..\src\bacnet\basic\bbmd\h_bbmd.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="..\..\..\..\ports\posix\bacfile-posix.c">
+    <ClCompile Include="..\..\..\..\src\bacnet\basic\sys\bstdiofs.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\..\..\ports\win32\bacfile-init.c">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>

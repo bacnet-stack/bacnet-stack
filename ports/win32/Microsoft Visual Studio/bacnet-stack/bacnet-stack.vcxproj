@@ -225,7 +225,8 @@
     <ClCompile Include="..\..\..\..\src\bacnet\wpm.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\write_group.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\youare.c" />
-    <ClCompile Include="..\..\..\..\ports\posix\bacfile-posix.c" />
+    <ClCompile Include="..\..\..\..\src\bacnet\basic\sys\bstdiofs.c" />
+    <ClCompile Include="..\..\bacfile-init.c" />
     <ClCompile Include="..\..\bip-init.c" />
     <ClCompile Include="..\..\datetime-init.c" />
     <ClCompile Include="..\..\mstimer-init.c" />
@@ -448,7 +449,8 @@
     <ClInclude Include="..\..\..\..\src\bacnet\wpm.h" />
     <ClInclude Include="..\..\..\..\src\bacnet\write_group.h" />
     <ClInclude Include="..\..\..\..\src\bacnet\youare.h" />
-    <ClInclude Include="..\..\..\..\ports\posix\bacfile-posix.h" />
+    <ClInclude Include="..\..\..\..\src\bacnet\basic\sys\bstdiofs.h" />
+    <ClInclude Include="..\..\bacfile-init.h" />
     <ClInclude Include="..\..\bacport.h" />
     <ClInclude Include="..\..\rs485.h" />
   </ItemGroup>
