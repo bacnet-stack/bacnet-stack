@@ -186,6 +186,22 @@ static void test_color_rgb_zero_y(void)
     zassert_equal(red, 0, "red=%u", red);
     zassert_equal(green, 0, "green=%u", green);
     zassert_equal(blue, 0, "blue=%u", blue);
+
+    red = 1;
+    green = 2;
+    blue = 3;
+    color_rgb_from_xy(&red, &green, &blue, 0.3f, 0.3f, 0);
+    zassert_equal(red, 0, "red=%u", red);
+    zassert_equal(green, 0, "green=%u", green);
+    zassert_equal(blue, 0, "blue=%u", blue);
+
+    red = 1;
+    green = 2;
+    blue = 3;
+    color_rgb_from_xy_gamma(&red, &green, &blue, 0.3f, 0.3f, 0);
+    zassert_equal(red, 0, "red=%u", red);
+    zassert_equal(green, 0, "green=%u", green);
+    zassert_equal(blue, 0, "blue=%u", blue);
 }
 
 /**
