@@ -8,8 +8,10 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <string.h>
 #include "bacnet/abort.h"
 #include "bacnet/apdu.h"
+#include "bacnet/bacdcode.h"
 #include "bacnet/iam.h"
 #include "bacnet/reject.h"
 #include "bacnet/rp.h"
@@ -31,10 +33,23 @@ static struct mstimer Cache_Timer;
 static struct mstimer Read_Write_Timer;
 /* where the write success callback is stored */
 static bacnet_read_write_success_callback_t bacnet_read_write_success_callback;
+/* where the local write callback is stored (e.g. Device_Write_Property) */
+static write_property_function Local_Write_Callback;
+/* where local write completion notifications are stored */
+static bacnet_read_write_result_callback_t bacnet_read_write_result_callback;
 /* where the data from the read is stored */
 static bacnet_read_write_value_callback_t bacnet_read_write_value_callback;
 /* where the data from the I-Am is called */
 static bacnet_read_write_device_callback_t bacnet_read_write_device_callback;
+
+/* maximum inline encoded bytes copied per queued write request */
+#ifndef BACNET_READ_WRITE_DATA_SIZE
+#define BACNET_READ_WRITE_DATA_SIZE 64
+#endif
+/* maximum local writes drained per call to prevent cyclic write loops */
+#ifndef BACNET_READ_WRITE_DRAIN_LIMIT
+#define BACNET_READ_WRITE_DRAIN_LIMIT 32
+#endif
 
 /* states for client task */
 typedef enum {
@@ -48,6 +63,7 @@ typedef enum {
 /* data queue */
 typedef struct target_data_t {
     bool write_property;
+    bool encoded_data;
     uint32_t device_id;
     uint32_t object_instance;
     BACNET_OBJECT_TYPE object_type;
@@ -60,6 +76,7 @@ typedef struct target_data_t {
         /* only supporting limited values for writing */
         bool Boolean;
         float Real;
+        double Double;
         uint32_t Enumerated;
         uint32_t Unsigned_Int;
         int32_t Signed_Int;
@@ -67,6 +84,10 @@ typedef struct target_data_t {
             const uint8_t *value;
             uint16_t length;
         } Abstract_Syntax;
+        struct {
+            uint8_t value[BACNET_READ_WRITE_DATA_SIZE];
+            uint16_t length;
+        } Encoded;
     } type;
 } TARGET_DATA;
 #define TARGET_DATA_QUEUE_SIZE (sizeof(struct target_data_t))
@@ -78,6 +99,7 @@ static TARGET_DATA Target_Data_Buffer[NEXT_POWER_OF_2(TARGET_DATA_QUEUE_COUNT)];
 static RING_BUFFER Target_Data_Queue;
 /* local storage - keeps it off the c-stack */
 static BACNET_APPLICATION_DATA_VALUE Target_Decoded_Property_Value;
+static BACNET_WRITE_PROPERTY_DATA Local_Write_Data;
 /* the invoke id is needed to filter incoming messages */
 static uint8_t Request_Invoke_ID;
 static BACNET_ADDRESS Target_Address;
@@ -391,6 +413,130 @@ static uint8_t Send_RPM_All_Request(
 }
 
 /**
+ * @brief Encode a queued TARGET_DATA write payload into Local_Write_Data
+ * @param target [in] queued write request
+ * @return encoded byte length, or 0 if unsupported/invalid
+ */
+static int bacnet_read_write_encode_local(volatile const TARGET_DATA *target)
+{
+    int len = 0;
+    uint16_t i;
+
+    if (!target) {
+        return 0;
+    }
+    if (target->encoded_data) {
+        if ((target->type.Encoded.length > 0) &&
+            (target->type.Encoded.length <=
+             sizeof(Local_Write_Data.application_data))) {
+            for (i = 0; i < target->type.Encoded.length; i++) {
+                Local_Write_Data.application_data[i] =
+                    target->type.Encoded.value[i];
+            }
+            len = (int)target->type.Encoded.length;
+        }
+        return len;
+    }
+    switch (target->tag) {
+        case BACNET_APPLICATION_TAG_NULL:
+            len = encode_application_null(Local_Write_Data.application_data);
+            break;
+        case BACNET_APPLICATION_TAG_BOOLEAN:
+            len = encode_application_boolean(
+                Local_Write_Data.application_data, target->type.Boolean);
+            break;
+        case BACNET_APPLICATION_TAG_REAL:
+            len = encode_application_real(
+                Local_Write_Data.application_data, target->type.Real);
+            break;
+        case BACNET_APPLICATION_TAG_DOUBLE:
+            len = encode_application_double(
+                Local_Write_Data.application_data, target->type.Double);
+            break;
+        case BACNET_APPLICATION_TAG_UNSIGNED_INT:
+            len = encode_application_unsigned(
+                Local_Write_Data.application_data, target->type.Unsigned_Int);
+            break;
+        case BACNET_APPLICATION_TAG_SIGNED_INT:
+            len = encode_application_signed(
+                Local_Write_Data.application_data, target->type.Signed_Int);
+            break;
+        case BACNET_APPLICATION_TAG_ENUMERATED:
+            len = encode_application_enumerated(
+                Local_Write_Data.application_data, target->type.Enumerated);
+            break;
+        case BACNET_APPLICATION_TAG_ABSTRACT_SYNTAX:
+            if (target->type.Abstract_Syntax.value &&
+                (target->type.Abstract_Syntax.length > 0) &&
+                (target->type.Abstract_Syntax.length <=
+                 sizeof(Local_Write_Data.application_data))) {
+                memcpy(
+                    Local_Write_Data.application_data,
+                    target->type.Abstract_Syntax.value,
+                    target->type.Abstract_Syntax.length);
+                len = (int)target->type.Abstract_Syntax.length;
+            }
+            break;
+        default:
+            break;
+    }
+
+    return len;
+}
+
+/**
+ * @brief Execute a queued local WriteProperty using static Local_Write_Data
+ *  so callers avoid placing BACNET_WRITE_PROPERTY_DATA on the C stack.
+ * @param target [in] queued write request targeting the local device
+ * @return true if the local write succeeded
+ */
+static bool bacnet_read_write_execute_local(volatile const TARGET_DATA *target)
+{
+    bool status = false;
+    int len = 0;
+    uint32_t device_id;
+
+    if (!target || !Local_Write_Callback) {
+        return false;
+    }
+    device_id = (target->device_id == BACNET_MAX_INSTANCE)
+        ? Device_Object_Instance_Number()
+        : target->device_id;
+    memset(&Local_Write_Data, 0, sizeof(Local_Write_Data));
+    Local_Write_Data.object_type = target->object_type;
+    Local_Write_Data.object_instance = target->object_instance;
+    Local_Write_Data.object_property = target->object_property;
+    Local_Write_Data.array_index = target->array_index;
+    Local_Write_Data.priority = target->priority;
+    Local_Write_Data.error_class = ERROR_CLASS_PROPERTY;
+    Local_Write_Data.error_code = ERROR_CODE_SUCCESS;
+    len = bacnet_read_write_encode_local(target);
+    if (len > 0) {
+        Local_Write_Data.application_data_len = len;
+        status = write_property_bacnet_array_valid(&Local_Write_Data);
+        if (status) {
+            status = Local_Write_Callback(&Local_Write_Data);
+            if (status) {
+                Local_Write_Data.error_code = ERROR_CODE_SUCCESS;
+            }
+        }
+    } else {
+        Local_Write_Data.error_code = ERROR_CODE_INVALID_DATA_TYPE;
+    }
+    /* Local writes report completion via bacnet_read_write_result_callback;
+       leave Error_Detected clear so bacnet_read_write_task() does not invoke
+       the ReadProperty error callback. */
+    Error_Detected = false;
+    Error_Class = Local_Write_Data.error_class;
+    Error_Code = Local_Write_Data.error_code;
+    if (bacnet_read_write_result_callback) {
+        bacnet_read_write_result_callback(device_id, status, &Local_Write_Data);
+    }
+
+    return status;
+}
+
+/**
  * @brief Handles the ReadProperty process
  * @param service_request [in] The contents of the service request.
  * @return true if the process is finished
@@ -406,6 +552,12 @@ static bool bacnet_read_write_process(volatile const TARGET_DATA *target)
     switch (RW_State) {
         case BACNET_CLIENT_IDLE:
             mstimer_set(&Read_Write_Timer, apdu_timeout());
+            if (target->write_property && Local_Write_Callback &&
+                ((target->device_id == BACNET_MAX_INSTANCE) ||
+                 (target->device_id == Device_Object_Instance_Number()))) {
+                (void)bacnet_read_write_execute_local(target);
+                return true;
+            }
             if (target->device_id < BACNET_MAX_INSTANCE) {
                 Error_Detected = false;
                 RW_State = BACNET_CLIENT_BIND;
@@ -444,48 +596,72 @@ static bool bacnet_read_write_process(volatile const TARGET_DATA *target)
             break;
         case BACNET_CLIENT_SEND:
             if (target->write_property) {
-                switch (target->tag) {
-                    case BACNET_APPLICATION_TAG_NULL:
-                        application_data_len =
-                            encode_application_null(&application_data[0]);
-                        send_write_request = true;
-                        break;
-                    case BACNET_APPLICATION_TAG_BOOLEAN:
-                        application_data_len = encode_application_boolean(
-                            &application_data[0], target->type.Boolean);
-                        send_write_request = true;
-                        break;
-                    case BACNET_APPLICATION_TAG_REAL:
-                        application_data_len = encode_application_real(
-                            &application_data[0], target->type.Real);
-                        send_write_request = true;
-                        break;
-                    case BACNET_APPLICATION_TAG_UNSIGNED_INT:
-                        application_data_len = encode_application_unsigned(
-                            &application_data[0], target->type.Unsigned_Int);
-                        send_write_request = true;
-                        break;
-                    case BACNET_APPLICATION_TAG_SIGNED_INT:
-                        application_data_len = encode_application_signed(
-                            &application_data[0], target->type.Signed_Int);
-                        send_write_request = true;
-                        break;
-                    case BACNET_APPLICATION_TAG_ENUMERATED:
-                        application_data_len = encode_application_enumerated(
-                            &application_data[0], target->type.Enumerated);
-                        send_write_request = true;
-                        break;
-                    case BACNET_APPLICATION_TAG_ABSTRACT_SYNTAX:
+                if (target->encoded_data) {
+                    application_data_len =
+                        bacnet_read_write_encode_local(target);
+                    if (application_data_len > 0) {
                         Request_Invoke_ID = Send_Write_Property_Request_Data(
                             target->device_id, target->object_type,
                             target->object_instance, target->object_property,
-                            target->type.Abstract_Syntax.value,
-                            target->type.Abstract_Syntax.length,
-                            target->priority, target->array_index);
-                        send_write_request = false;
-                        break;
-                    default:
-                        break;
+                            Local_Write_Data.application_data,
+                            application_data_len, target->priority,
+                            target->array_index);
+                    }
+                    send_write_request = false;
+                } else {
+                    switch (target->tag) {
+                        case BACNET_APPLICATION_TAG_NULL:
+                            application_data_len =
+                                encode_application_null(&application_data[0]);
+                            send_write_request = true;
+                            break;
+                        case BACNET_APPLICATION_TAG_BOOLEAN:
+                            application_data_len = encode_application_boolean(
+                                &application_data[0], target->type.Boolean);
+                            send_write_request = true;
+                            break;
+                        case BACNET_APPLICATION_TAG_REAL:
+                            application_data_len = encode_application_real(
+                                &application_data[0], target->type.Real);
+                            send_write_request = true;
+                            break;
+                        case BACNET_APPLICATION_TAG_DOUBLE:
+                            application_data_len = encode_application_double(
+                                &application_data[0], target->type.Double);
+                            send_write_request = true;
+                            break;
+                        case BACNET_APPLICATION_TAG_UNSIGNED_INT:
+                            application_data_len = encode_application_unsigned(
+                                &application_data[0],
+                                target->type.Unsigned_Int);
+                            send_write_request = true;
+                            break;
+                        case BACNET_APPLICATION_TAG_SIGNED_INT:
+                            application_data_len = encode_application_signed(
+                                &application_data[0], target->type.Signed_Int);
+                            send_write_request = true;
+                            break;
+                        case BACNET_APPLICATION_TAG_ENUMERATED:
+                            application_data_len =
+                                encode_application_enumerated(
+                                    &application_data[0],
+                                    target->type.Enumerated);
+                            send_write_request = true;
+                            break;
+                        case BACNET_APPLICATION_TAG_ABSTRACT_SYNTAX:
+                            Request_Invoke_ID =
+                                Send_Write_Property_Request_Data(
+                                    target->device_id, target->object_type,
+                                    target->object_instance,
+                                    target->object_property,
+                                    target->type.Abstract_Syntax.value,
+                                    target->type.Abstract_Syntax.length,
+                                    target->priority, target->array_index);
+                            send_write_request = false;
+                            break;
+                        default:
+                            break;
+                    }
                 }
                 if (send_write_request) {
                     Request_Invoke_ID = Send_Write_Property_Request_Data(
@@ -540,6 +716,28 @@ static bool bacnet_read_write_process(volatile const TARGET_DATA *target)
     }
 
     return (RW_State == BACNET_CLIENT_FINISHED);
+}
+
+/**
+ * @brief Sets the callback for local WriteProperty execution
+ *
+ * @param callback - function for callback (typically Device_Write_Property)
+ */
+void bacnet_read_write_local_write_callback_set(
+    write_property_function callback)
+{
+    Local_Write_Callback = callback;
+}
+
+/**
+ * @brief Sets the callback for local WriteProperty completion results
+ *
+ * @param callback - function for callback
+ */
+void bacnet_read_write_result_callback_set(
+    bacnet_read_write_result_callback_t callback)
+{
+    bacnet_read_write_result_callback = callback;
 }
 
 /**
@@ -630,7 +828,7 @@ bool bacnet_read_property_queue(
     uint32_t array_index)
 {
     bool status = false;
-    TARGET_DATA target;
+    TARGET_DATA target = { 0 };
 
     target.write_property = false;
     target.device_id = device_id;
@@ -677,6 +875,45 @@ bool bacnet_write_property_real_queue(
     target.object_property = object_property;
     target.tag = BACNET_APPLICATION_TAG_REAL;
     target.type.Real = value;
+    target.priority = priority;
+    target.array_index = array_index;
+    status = Ringbuf_Put(&Target_Data_Queue, (uint8_t *)&target);
+
+    return status;
+}
+
+/**
+ * @brief Adds a WriteProperty request to a device data point - DOUBLE
+ * @param device_id - ID of the destination device, or BACNET_MAX_INSTANCE
+ *  for the local device
+ * @param object_type - Type of the object whose property is to be written.
+ * @param object_instance - Instance # of the object to be written.
+ * @param object_property - Property to be written, but not ALL, REQUIRED, or
+ *  OPTIONAL.
+ * @param value - property value of type DOUBLE
+ * @param priority - BACnet priority for writing 1..16, or 0 if not set
+ * @param array_index [in] Optional array index or BACNET_ARRAY_ALL
+ * @return true if added, false if not added
+ */
+bool bacnet_write_property_double_queue(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    double value,
+    uint8_t priority,
+    uint32_t array_index)
+{
+    bool status = false;
+    TARGET_DATA target = { 0 };
+
+    target.write_property = true;
+    target.device_id = device_id;
+    target.object_type = object_type;
+    target.object_instance = object_instance;
+    target.object_property = object_property;
+    target.tag = BACNET_APPLICATION_TAG_DOUBLE;
+    target.type.Double = value;
     target.priority = priority;
     target.array_index = array_index;
     status = Ringbuf_Put(&Target_Data_Queue, (uint8_t *)&target);
@@ -748,7 +985,7 @@ bool bacnet_write_property_enumerated_queue(
     uint32_t array_index)
 {
     bool status = false;
-    TARGET_DATA target;
+    TARGET_DATA target = { 0 };
 
     target.write_property = true;
     target.device_id = device_id;
@@ -789,7 +1026,7 @@ bool bacnet_write_property_unsigned_queue(
     uint32_t array_index)
 {
     bool status = false;
-    TARGET_DATA target;
+    TARGET_DATA target = { 0 };
 
     target.write_property = true;
     target.device_id = device_id;
@@ -830,7 +1067,7 @@ bool bacnet_write_property_signed_queue(
     uint32_t array_index)
 {
     bool status = false;
-    TARGET_DATA target;
+    TARGET_DATA target = { 0 };
 
     target.write_property = true;
     target.device_id = device_id;
@@ -871,7 +1108,7 @@ bool bacnet_write_property_boolean_queue(
     uint32_t array_index)
 {
     bool status = false;
-    TARGET_DATA target;
+    TARGET_DATA target = { 0 };
 
     target.write_property = true;
     target.device_id = device_id;
@@ -932,6 +1169,82 @@ bool bacnet_write_property_abstract_syntax_queue(
     status = Ringbuf_Put(&Target_Data_Queue, (uint8_t *)&target);
 
     return status;
+}
+
+/**
+ * @brief Adds an encoded WriteProperty request copied inline into the queue
+ *  so callers do not keep a BACNET_WRITE_PROPERTY_DATA buffer on the C stack.
+ * @param device_id - ID of the destination device, or BACNET_MAX_INSTANCE
+ *  for the local device
+ * @param object_type - Type of the object whose property is to be written.
+ * @param object_instance - Instance # of the object to be written.
+ * @param object_property - Property to be written.
+ * @param application_data - encoded BACnet application data bytes
+ * @param application_data_len - number of bytes at @p application_data
+ * @param priority - BACnet priority for writing 1..16, or 0 if not set
+ * @param array_index [in] Optional array index or BACNET_ARRAY_ALL
+ * @return true if added, false if invalid size or queue full
+ */
+bool bacnet_write_property_encoded_queue(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    const uint8_t *application_data,
+    uint16_t application_data_len,
+    uint8_t priority,
+    uint32_t array_index)
+{
+    bool status = false;
+    TARGET_DATA target = { 0 };
+
+    if (!application_data || (application_data_len == 0) ||
+        (application_data_len > BACNET_READ_WRITE_DATA_SIZE)) {
+        return false;
+    }
+    target.write_property = true;
+    target.encoded_data = true;
+    target.device_id = device_id;
+    target.object_type = object_type;
+    target.object_instance = object_instance;
+    target.object_property = object_property;
+    target.type.Encoded.length = application_data_len;
+    memcpy(target.type.Encoded.value, application_data, application_data_len);
+    target.priority = priority;
+    target.array_index = array_index;
+    status = Ringbuf_Put(&Target_Data_Queue, (uint8_t *)&target);
+
+    return status;
+}
+
+/**
+ * @brief Iteratively drain queued local WriteProperty requests using static
+ *  Local_Write_Data. Stops at the first remote request or after
+ *  BACNET_READ_WRITE_DRAIN_LIMIT writes to prevent cyclic write loops.
+ * @return number of local write requests executed
+ */
+unsigned bacnet_read_write_drain_local(void)
+{
+    unsigned count = 0;
+    const volatile TARGET_DATA *target;
+
+    if (!Local_Write_Callback || (RW_State != BACNET_CLIENT_IDLE)) {
+        return 0;
+    }
+    while ((count < BACNET_READ_WRITE_DRAIN_LIMIT) &&
+           !Ringbuf_Empty(&Target_Data_Queue)) {
+        target = (volatile const TARGET_DATA *)Ringbuf_Peek(&Target_Data_Queue);
+        if (!target || !target->write_property ||
+            ((target->device_id != BACNET_MAX_INSTANCE) &&
+             (target->device_id != Device_Object_Instance_Number()))) {
+            break;
+        }
+        (void)bacnet_read_write_execute_local(target);
+        Ringbuf_Pop(&Target_Data_Queue, NULL);
+        count++;
+    }
+
+    return count;
 }
 
 /**

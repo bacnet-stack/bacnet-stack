@@ -13,6 +13,7 @@
 /* BACnet Stack API */
 #include "bacnet/bacapp.h"
 #include "bacnet/rp.h"
+#include "bacnet/wp.h"
 
 /**
  * Callback for successful WriteProperty response
@@ -20,6 +21,16 @@
  * @param device_instance [in] device instance number where data originated
  */
 typedef void (*bacnet_read_write_success_callback_t)(uint32_t device_instance);
+
+/**
+ * Callback for completed local WriteProperty execution
+ *
+ * @param device_instance [in] device instance number where write executed
+ * @param status [in] true if the local write succeeded
+ * @param wp_data [in] pointer to the shared WriteProperty data structure
+ */
+typedef void (*bacnet_read_write_result_callback_t)(
+    uint32_t device_instance, bool status, BACNET_WRITE_PROPERTY_DATA *wp_data);
 /**
  * Save the requested ReadProperty data to a data store
  *
@@ -77,6 +88,15 @@ bool bacnet_write_property_real_queue(
     uint8_t priority,
     uint32_t array_index);
 BACNET_STACK_EXPORT
+bool bacnet_write_property_double_queue(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    double value,
+    uint8_t priority,
+    uint32_t array_index);
+BACNET_STACK_EXPORT
 bool bacnet_write_property_null_queue(
     uint32_t device_id,
     BACNET_OBJECT_TYPE object_type,
@@ -130,7 +150,25 @@ bool bacnet_write_property_abstract_syntax_queue(
     uint16_t value_length,
     uint8_t priority,
     uint32_t array_index);
+BACNET_STACK_EXPORT
+bool bacnet_write_property_encoded_queue(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    const uint8_t *application_data,
+    uint16_t application_data_len,
+    uint8_t priority,
+    uint32_t array_index);
+BACNET_STACK_EXPORT
+unsigned bacnet_read_write_drain_local(void);
 
+BACNET_STACK_EXPORT
+void bacnet_read_write_local_write_callback_set(
+    write_property_function callback);
+BACNET_STACK_EXPORT
+void bacnet_read_write_result_callback_set(
+    bacnet_read_write_result_callback_t callback);
 BACNET_STACK_EXPORT
 void bacnet_read_write_success_callback_set(
     bacnet_read_write_success_callback_t callback);

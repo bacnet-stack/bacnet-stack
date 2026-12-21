@@ -206,6 +206,8 @@ void Loop_Timer(uint32_t object_instance, uint16_t elapsed_milliseconds);
 BACNET_STACK_EXPORT
 void Loop_Write_Property_Internal_Callback_Set(write_property_function cb);
 BACNET_STACK_EXPORT
+void Loop_Write_Property_Queue_Callback_Set(write_property_encoded_function cb);
+BACNET_STACK_EXPORT
 void Loop_Read_Property_Internal_Callback_Set(read_property_function cb);
 BACNET_STACK_EXPORT
 void Loop_Write_Property_Notification_Add(

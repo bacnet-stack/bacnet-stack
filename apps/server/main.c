@@ -33,6 +33,7 @@
 #include "bacnet/version.h"
 /* some demo stuff needed */
 #include "bacnet/basic/binding/address.h"
+#include "bacnet/basic/client/bac-rw.h"
 #include "bacnet/basic/services.h"
 #include "bacnet/basic/sys/filename.h"
 #include "bacnet/basic/sys/mstimer.h"
@@ -47,6 +48,12 @@
 #include "bacnet/basic/object/lo.h"
 #include "bacnet/basic/object/channel.h"
 #endif
+#if (BACNET_PROTOCOL_REVISION >= 17)
+#include "bacnet/basic/object/timer.h"
+#endif
+#include "bacnet/basic/object/command.h"
+#include "bacnet/basic/object/loop.h"
+#include "bacnet/basic/object/schedule.h"
 #if (BACNET_PROTOCOL_REVISION >= 24)
 #include "bacnet/basic/object/color_object.h"
 #include "bacnet/basic/object/color_temperature.h"
@@ -242,6 +249,22 @@ static void Init_Service_Handlers(void)
 
     /* Initialize the device object and its children */
     Device_Init(NULL);
+    /* route object-to-object writes through bac-rw queue to reduce C-stack */
+    bacnet_read_write_init();
+    bacnet_read_write_local_write_callback_set(Device_Write_Property);
+#if (BACNET_PROTOCOL_REVISION >= 14)
+    Channel_Write_Property_Queue_Callback_Set(
+        bacnet_write_property_encoded_queue);
+#endif
+#if (BACNET_PROTOCOL_REVISION >= 17)
+    Timer_Write_Property_Queue_Callback_Set(
+        bacnet_write_property_encoded_queue);
+#endif
+    Command_Write_Property_Queue_Callback_Set(
+        bacnet_write_property_encoded_queue);
+    Schedule_Write_Property_Queue_Callback_Set(
+        bacnet_write_property_encoded_queue);
+    Loop_Write_Property_Queue_Callback_Set(bacnet_write_property_encoded_queue);
     Device_Create_Object_List_Max_Set(BACNET_SERVER_CREATE_OBJECT_LIST_MAX);
     Device_Create_Object_Type_Max_Set(BACNET_SERVER_CREATE_OBJECT_TYPE_MAX);
     /* create some dynamically created objects as examples */
@@ -599,6 +622,7 @@ int main(int argc, char *argv[])
             elapsed_milliseconds = mstimer_interval(&BACnet_Object_Timer);
             Device_Timer(elapsed_milliseconds);
         }
+        bacnet_read_write_drain_local();
     }
 
     return 0;

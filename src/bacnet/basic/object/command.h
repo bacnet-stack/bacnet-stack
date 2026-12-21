@@ -67,6 +67,9 @@ bool Command_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data);
 
 BACNET_STACK_EXPORT
 void Command_Write_Property_Internal_Callback_Set(write_property_function cb);
+BACNET_STACK_EXPORT
+void Command_Write_Property_Queue_Callback_Set(
+    write_property_encoded_function cb);
 
 BACNET_STACK_EXPORT
 uint32_t Command_Present_Value(uint32_t object_instance);

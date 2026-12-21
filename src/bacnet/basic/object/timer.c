@@ -45,6 +45,7 @@ static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
 /* common object type */
 static const BACNET_OBJECT_TYPE Object_Type = OBJECT_TIMER;
 static write_property_function Write_Property_Internal_Callback;
+static write_property_encoded_function Write_Property_Queue_Callback;
 /* Write Property notification callbacks for logging or other purposes */
 static struct timer_write_property_notification
     Write_Property_Notification_Head;
@@ -531,6 +532,57 @@ unsigned Timer_Reference_List_Member_Element_Count(uint32_t object_instance)
 
 /**
  * For a given object instance-number, sets the present-value at a given
+ * priority 1..16 using the direct WriteProperty callback.
+ * Kept separate so the queued path does not allocate
+ * BACNET_WRITE_PROPERTY_DATA on the C stack.
+ */
+static bool Timer_Write_Members_Direct(
+    uint32_t object_instance,
+    struct object_data *pObject,
+    const BACNET_TIMER_STATE_CHANGE_VALUE *value,
+    uint8_t priority)
+{
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    bool status = false;
+    unsigned i = 0;
+    const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *pMember = NULL;
+
+    for (i = 0; i < BACNET_TIMER_MANIPULATED_PROPERTIES_MAX; i++) {
+        pMember = &pObject->Manipulated_Properties[i];
+        if (Timer_Reference_List_Member_Empty(pMember)) {
+            continue;
+        }
+        if ((pMember->deviceIdentifier.type == OBJECT_DEVICE) &&
+            (pMember->deviceIdentifier.instance != BACNET_MAX_INSTANCE) &&
+            (pMember->objectIdentifier.instance != BACNET_MAX_INSTANCE)) {
+            wp_data.object_type = pMember->objectIdentifier.type;
+            wp_data.object_instance = pMember->objectIdentifier.instance;
+            wp_data.object_property = pMember->propertyIdentifier;
+            wp_data.array_index = pMember->arrayIndex;
+            wp_data.error_class = ERROR_CLASS_PROPERTY;
+            wp_data.error_code = ERROR_CODE_SUCCESS;
+            wp_data.priority = priority;
+            wp_data.application_data_len = bacnet_timer_value_encode(
+                wp_data.application_data, sizeof(wp_data.application_data),
+                value);
+            if (Write_Property_Internal_Callback) {
+                status = write_property_bacnet_array_valid(&wp_data);
+                if (status) {
+                    status = Write_Property_Internal_Callback(&wp_data);
+                    if (status) {
+                        wp_data.error_code = ERROR_CODE_SUCCESS;
+                    }
+                }
+            }
+            Timer_Write_Property_Notify(object_instance, status, &wp_data);
+        }
+    }
+
+    return status;
+}
+
+/**
+ * For a given object instance-number, sets the present-value at a given
  * priority 1..16.
  * @param object_instance - object-instance number of the object
  * @param pObject - object instance data
@@ -545,7 +597,8 @@ static bool Timer_Write_Members(
     const BACNET_TIMER_STATE_CHANGE_VALUE *value,
     uint8_t priority)
 {
-    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    uint8_t application_data[64] = { 0 };
+    int application_data_len = 0;
     bool status = false;
     unsigned i = 0;
     const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *pMember = NULL;
@@ -556,35 +609,36 @@ static bool Timer_Write_Members(
             return false;
         }
         pObject->Writeback_Active = true;
-        for (i = 0; i < BACNET_TIMER_MANIPULATED_PROPERTIES_MAX; i++) {
-            pMember = &pObject->Manipulated_Properties[i];
-            if (Timer_Reference_List_Member_Empty(pMember)) {
-                continue;
-            }
-            if ((pMember->deviceIdentifier.type == OBJECT_DEVICE) &&
-                (pMember->deviceIdentifier.instance != BACNET_MAX_INSTANCE) &&
-                (pMember->objectIdentifier.instance != BACNET_MAX_INSTANCE)) {
-                wp_data.object_type = pMember->objectIdentifier.type;
-                wp_data.object_instance = pMember->objectIdentifier.instance;
-                wp_data.object_property = pMember->propertyIdentifier;
-                wp_data.array_index = pMember->arrayIndex;
-                wp_data.error_class = ERROR_CLASS_PROPERTY;
-                wp_data.error_code = ERROR_CODE_SUCCESS;
-                wp_data.priority = priority;
-                wp_data.application_data_len = bacnet_timer_value_encode(
-                    wp_data.application_data, sizeof(wp_data.application_data),
-                    value);
-                if (Write_Property_Internal_Callback) {
-                    status = write_property_bacnet_array_valid(&wp_data);
-                    if (status) {
-                        status = Write_Property_Internal_Callback(&wp_data);
-                        if (status) {
-                            wp_data.error_code = ERROR_CODE_SUCCESS;
-                        }
+        if (Write_Property_Queue_Callback) {
+            application_data_len = bacnet_timer_value_encode(
+                application_data, sizeof(application_data), value);
+            if (application_data_len > 0) {
+                for (i = 0; i < BACNET_TIMER_MANIPULATED_PROPERTIES_MAX; i++) {
+                    pMember = &pObject->Manipulated_Properties[i];
+                    if (Timer_Reference_List_Member_Empty(pMember)) {
+                        continue;
+                    }
+                    if ((pMember->deviceIdentifier.type == OBJECT_DEVICE) &&
+                        (pMember->deviceIdentifier.instance !=
+                         BACNET_MAX_INSTANCE) &&
+                        (pMember->objectIdentifier.instance !=
+                         BACNET_MAX_INSTANCE)) {
+                        status = Write_Property_Queue_Callback(
+                            pMember->deviceIdentifier.instance,
+                            pMember->objectIdentifier.type,
+                            pMember->objectIdentifier.instance,
+                            pMember->propertyIdentifier, application_data,
+                            (uint16_t)application_data_len, priority,
+                            pMember->arrayIndex);
                     }
                 }
-                Timer_Write_Property_Notify(object_instance, status, &wp_data);
+            } else {
+                status = Timer_Write_Members_Direct(
+                    object_instance, pObject, value, priority);
             }
+        } else {
+            status = Timer_Write_Members_Direct(
+                object_instance, pObject, value, priority);
         }
         pObject->Writeback_Active = false;
     }
@@ -2320,6 +2374,16 @@ void Timer_Context_Set(uint32_t object_instance, void *context)
 void Timer_Write_Property_Internal_Callback_Set(write_property_function cb)
 {
     Write_Property_Internal_Callback = cb;
+}
+
+/**
+ * @brief Sets the callback used to queue encoded WriteProperty requests
+ *  without allocating BACNET_WRITE_PROPERTY_DATA on the C stack.
+ * @param cb - pointer to the queue callback function
+ */
+void Timer_Write_Property_Queue_Callback_Set(write_property_encoded_function cb)
+{
+    Write_Property_Queue_Callback = cb;
 }
 
 /**

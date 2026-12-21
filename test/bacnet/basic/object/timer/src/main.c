@@ -912,6 +912,101 @@ static void test_Timer_Self_Reference_Reentrant_Write(void)
     Timer_Cleanup();
     Timer_Write_Property_Internal_Callback_Set(NULL);
 }
+static unsigned Queued_Write_Count;
+static uint32_t Queued_Device_ID;
+static BACNET_OBJECT_TYPE Queued_Object_Type;
+static uint32_t Queued_Object_Instance;
+static BACNET_PROPERTY_ID Queued_Property;
+static uint8_t Queued_Priority;
+static uint32_t Queued_Array_Index;
+static uint16_t Queued_Data_Len;
+static uint8_t Queued_Data[64];
+
+static bool Queue_Write_Property_Mock(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    const uint8_t *application_data,
+    uint16_t application_data_len,
+    uint8_t priority,
+    uint32_t array_index)
+{
+    Queued_Write_Count++;
+    Queued_Device_ID = device_id;
+    Queued_Object_Type = object_type;
+    Queued_Object_Instance = object_instance;
+    Queued_Property = object_property;
+    Queued_Priority = priority;
+    Queued_Array_Index = array_index;
+    Queued_Data_Len = application_data_len;
+    if (application_data && (application_data_len <= sizeof(Queued_Data))) {
+        memcpy(Queued_Data, application_data, application_data_len);
+    }
+
+    return true;
+}
+
+/**
+ * @brief Regression test for Timer_Write_Property_Queue_Callback_Set
+ */
+static void test_Timer_Queue_Callback(void)
+{
+    const uint32_t instance = 125;
+    bool status = false;
+    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
+    BACNET_TIMER_STATE_CHANGE_VALUE value = { 0 };
+    uint32_t decoded = 0;
+
+    Timer_Init();
+    Timer_Create(instance);
+    zassert_true(Timer_Valid_Instance(instance), NULL);
+
+    Reentrant_Write_Count = 0;
+    Queued_Write_Count = 0;
+    Timer_Write_Property_Internal_Callback_Set(
+        Reentrant_Write_Property_Internal);
+    Timer_Write_Property_Queue_Callback_Set(Queue_Write_Property_Mock);
+
+    member.deviceIdentifier.type = OBJECT_DEVICE;
+    member.deviceIdentifier.instance = 77;
+    member.objectIdentifier.type = OBJECT_BINARY_VALUE;
+    member.objectIdentifier.instance = 5;
+    member.propertyIdentifier = PROP_PRESENT_VALUE;
+    member.arrayIndex = BACNET_ARRAY_ALL;
+    status = Timer_Reference_List_Member_Element_Set(instance, 0, &member);
+    zassert_true(status, NULL);
+    status = Timer_Priority_For_Writing_Set(instance, 8);
+    zassert_true(status, NULL);
+
+    value.tag = BACNET_APPLICATION_TAG_ENUMERATED;
+    value.type.Enumerated = BINARY_ACTIVE;
+    status = Timer_State_Change_Value_Set(
+        instance, TIMER_TRANSITION_IDLE_TO_RUNNING, &value);
+    zassert_true(status, NULL);
+
+    status = Timer_Running_Set(instance, true);
+    zassert_true(status, NULL);
+    zassert_equal(Queued_Write_Count, 1, NULL);
+    zassert_equal(Reentrant_Write_Count, 0, NULL);
+    zassert_equal(Queued_Device_ID, 77, NULL);
+    zassert_equal(Queued_Object_Type, OBJECT_BINARY_VALUE, NULL);
+    zassert_equal(Queued_Object_Instance, 5, NULL);
+    zassert_equal(Queued_Property, PROP_PRESENT_VALUE, NULL);
+    zassert_equal(Queued_Priority, 8, NULL);
+    zassert_equal(Queued_Array_Index, BACNET_ARRAY_ALL, NULL);
+    zassert_true(
+        bacnet_enumerated_application_decode(
+            Queued_Data, Queued_Data_Len, &decoded) > 0,
+        NULL);
+    zassert_equal(decoded, BINARY_ACTIVE, NULL);
+
+    Timer_Write_Property_Queue_Callback_Set(NULL);
+    Timer_Write_Property_Internal_Callback_Set(NULL);
+    zassert_true(Timer_Delete(instance), NULL);
+    Timer_Cleanup();
+}
+
 /**
  * @}
  */
@@ -922,7 +1017,8 @@ void test_main(void)
         timer_tests, ztest_unit_test(test_Timer_Read_Write),
         ztest_unit_test(test_Timer_Name_Description_Write),
         ztest_unit_test(test_Timer_Operation),
-        ztest_unit_test(test_Timer_Self_Reference_Reentrant_Write));
+        ztest_unit_test(test_Timer_Self_Reference_Reentrant_Write),
+        ztest_unit_test(test_Timer_Queue_Callback));
 
     ztest_run_test_suite(timer_tests);
 }

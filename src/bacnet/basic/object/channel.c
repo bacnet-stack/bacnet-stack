@@ -68,6 +68,7 @@ static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
 #endif
 /* Internal write property callback */
 static write_property_function Write_Property_Internal_Callback;
+static write_property_encoded_function Write_Property_Queue_Callback;
 /* Write Property notification callbacks for logging or other purposes */
 static struct channel_write_property_notification
     Write_Property_Notification_Head;
@@ -749,6 +750,73 @@ static int Channel_Control_Groups_Element_Encode(
  *
  * @return  true if values are within range and present-value is sent.
  */
+static int Channel_Write_Member_Value_Encode(
+    BACNET_OBJECT_TYPE object_type,
+    BACNET_PROPERTY_ID object_property,
+    BACNET_ARRAY_INDEX array_index,
+    const BACNET_CHANNEL_VALUE *value,
+    uint8_t *application_data,
+    int application_data_size)
+{
+    int apdu_len = BACNET_STATUS_ERROR;
+
+    if (!application_data || !value || (application_data_size <= 0)) {
+        return BACNET_STATUS_ERROR;
+    }
+    if (((object_type == OBJECT_ANALOG_OUTPUT) ||
+         (object_type == OBJECT_ANALOG_VALUE)) &&
+        ((object_property == PROP_PRESENT_VALUE) ||
+         (object_property == PROP_RELINQUISH_DEFAULT)) &&
+        (array_index == BACNET_ARRAY_ALL)) {
+        apdu_len = bacnet_channel_value_coerce_data_encode(
+            application_data, application_data_size, value,
+            BACNET_APPLICATION_TAG_REAL);
+    } else if (
+        ((object_type == OBJECT_BINARY_OUTPUT) ||
+         (object_type == OBJECT_BINARY_VALUE)) &&
+        ((object_property == PROP_PRESENT_VALUE) ||
+         (object_property == PROP_RELINQUISH_DEFAULT)) &&
+        (array_index == BACNET_ARRAY_ALL)) {
+        apdu_len = bacnet_channel_value_coerce_data_encode(
+            application_data, application_data_size, value,
+            BACNET_APPLICATION_TAG_ENUMERATED);
+    } else if (
+        ((object_type == OBJECT_MULTI_STATE_OUTPUT) ||
+         (object_type == OBJECT_MULTI_STATE_VALUE)) &&
+        ((object_property == PROP_PRESENT_VALUE) ||
+         (object_property == PROP_RELINQUISH_DEFAULT)) &&
+        (array_index == BACNET_ARRAY_ALL)) {
+        apdu_len = bacnet_channel_value_coerce_data_encode(
+            application_data, application_data_size, value,
+            BACNET_APPLICATION_TAG_UNSIGNED_INT);
+    } else if (
+        (object_type == OBJECT_LIGHTING_OUTPUT) &&
+        ((object_property == PROP_PRESENT_VALUE) ||
+         (object_property == PROP_RELINQUISH_DEFAULT)) &&
+        (array_index == BACNET_ARRAY_ALL)) {
+        apdu_len = bacnet_channel_value_coerce_data_encode(
+            application_data, application_data_size, value,
+            BACNET_APPLICATION_TAG_REAL);
+    } else if (
+        (object_type == OBJECT_COLOR_TEMPERATURE) &&
+        ((object_property == PROP_PRESENT_VALUE) ||
+         (object_property == PROP_DEFAULT_COLOR_TEMPERATURE)) &&
+        (array_index == BACNET_ARRAY_ALL)) {
+        apdu_len = bacnet_channel_value_coerce_data_encode(
+            application_data, application_data_size, value,
+            BACNET_APPLICATION_TAG_UNSIGNED_INT);
+    } else {
+        /* no coercion */
+        apdu_len = bacnet_channel_value_no_coerce_encode(
+            application_data, application_data_size, value);
+        if (apdu_len <= 0) {
+            apdu_len = BACNET_STATUS_ERROR;
+        }
+    }
+
+    return apdu_len;
+}
+
 bool Channel_Write_Member_Value(
     BACNET_WRITE_PROPERTY_DATA *wp_data, const BACNET_CHANNEL_VALUE *value)
 {
@@ -756,132 +824,33 @@ bool Channel_Write_Member_Value(
     int apdu_len = 0;
 
     if (wp_data && value) {
-        if (((wp_data->object_type == OBJECT_ANALOG_OUTPUT) ||
-             (wp_data->object_type == OBJECT_ANALOG_VALUE)) &&
-            ((wp_data->object_property == PROP_PRESENT_VALUE) ||
-             (wp_data->object_property == PROP_RELINQUISH_DEFAULT)) &&
-            (wp_data->array_index == BACNET_ARRAY_ALL)) {
-            apdu_len = bacnet_channel_value_coerce_data_encode(
-                wp_data->application_data, wp_data->application_data_len, value,
-                BACNET_APPLICATION_TAG_REAL);
-            if (apdu_len != BACNET_STATUS_ERROR) {
-                wp_data->application_data_len = apdu_len;
-                status = true;
-            }
-        } else if (
-            ((wp_data->object_type == OBJECT_BINARY_OUTPUT) ||
-             (wp_data->object_type == OBJECT_BINARY_VALUE)) &&
-            ((wp_data->object_property == PROP_PRESENT_VALUE) ||
-             (wp_data->object_property == PROP_RELINQUISH_DEFAULT)) &&
-            (wp_data->array_index == BACNET_ARRAY_ALL)) {
-            apdu_len = bacnet_channel_value_coerce_data_encode(
-                wp_data->application_data, wp_data->application_data_len, value,
-                BACNET_APPLICATION_TAG_ENUMERATED);
-            if (apdu_len != BACNET_STATUS_ERROR) {
-                wp_data->application_data_len = apdu_len;
-                status = true;
-            }
-        } else if (
-            ((wp_data->object_type == OBJECT_MULTI_STATE_OUTPUT) ||
-             (wp_data->object_type == OBJECT_MULTI_STATE_VALUE)) &&
-            ((wp_data->object_property == PROP_PRESENT_VALUE) ||
-             (wp_data->object_property == PROP_RELINQUISH_DEFAULT)) &&
-            (wp_data->array_index == BACNET_ARRAY_ALL)) {
-            apdu_len = bacnet_channel_value_coerce_data_encode(
-                wp_data->application_data, wp_data->application_data_len, value,
-                BACNET_APPLICATION_TAG_UNSIGNED_INT);
-            if (apdu_len != BACNET_STATUS_ERROR) {
-                wp_data->application_data_len = apdu_len;
-                status = true;
-            }
-        } else if (
-            (wp_data->object_type == OBJECT_LIGHTING_OUTPUT) &&
-            ((wp_data->object_property == PROP_PRESENT_VALUE) ||
-             (wp_data->object_property == PROP_RELINQUISH_DEFAULT)) &&
-            (wp_data->array_index == BACNET_ARRAY_ALL)) {
-            apdu_len = bacnet_channel_value_coerce_data_encode(
-                wp_data->application_data, wp_data->application_data_len, value,
-                BACNET_APPLICATION_TAG_REAL);
-            if (apdu_len != BACNET_STATUS_ERROR) {
-                wp_data->application_data_len = apdu_len;
-                status = true;
-            }
-        } else if (
-            (wp_data->object_type == OBJECT_COLOR_TEMPERATURE) &&
-            ((wp_data->object_property == PROP_PRESENT_VALUE) ||
-             (wp_data->object_property == PROP_DEFAULT_COLOR_TEMPERATURE)) &&
-            (wp_data->array_index == BACNET_ARRAY_ALL)) {
-            apdu_len = bacnet_channel_value_coerce_data_encode(
-                wp_data->application_data, wp_data->application_data_len, value,
-                BACNET_APPLICATION_TAG_UNSIGNED_INT);
-            if (apdu_len != BACNET_STATUS_ERROR) {
-                wp_data->application_data_len = apdu_len;
-                status = true;
-            }
-        } else {
-            /* no coercion */
-            apdu_len = bacnet_channel_value_no_coerce_encode(
-                wp_data->application_data, wp_data->application_data_len,
-                value);
-            if (apdu_len > 0) {
-                wp_data->application_data_len = apdu_len;
-                status = true;
-            }
+        apdu_len = Channel_Write_Member_Value_Encode(
+            wp_data->object_type, wp_data->object_property,
+            wp_data->array_index, value, wp_data->application_data,
+            wp_data->application_data_len);
+        if (apdu_len != BACNET_STATUS_ERROR) {
+            wp_data->application_data_len = apdu_len;
+            status = true;
         }
     }
 
     return status;
 }
 
-/**
- * For a given object instance-number, sets the present-value at a given
- * priority 1..16.
- *
- * @param pObject - object instance data
- * @param value - application value
- * @param priority - BACnet priority 0=none,1..16
- * @param busy - set to true when Channel re-entry is encountered
- *
- * @return  true if values are within range and present-value is sent.
- */
-static bool Channel_Write_Members(
+static bool Channel_Write_Members_Direct(
     struct object_data *pObject,
     uint32_t object_instance,
     const BACNET_CHANNEL_VALUE *value,
     uint8_t priority,
-    bool *busy)
+    bool *member_busy)
 {
     BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
     bool status = false;
-    bool member_busy = false;
     unsigned m = 0;
     const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *pMember = NULL;
 
-    if (!pObject) {
-        return false;
-    }
-    if (!value) {
-        return false;
-    }
-    if (pObject->Writeback_Active) {
-        if (busy) {
-            *busy = true;
-        }
-        return false;
-    }
-    pObject->Writeback_Active = true;
-    pObject->Write_Status = BACNET_WRITE_STATUS_IN_PROGRESS;
-    debug_log_fprintf(
-        DEBUG_LOG_DEBUG, stderr, "channel[%lu].Channel_Write_Members\n",
-        (unsigned long)object_instance);
-
     for (m = 0; m < (unsigned)Keylist_Count(pObject->Members); m++) {
         pMember = Keylist_Data_Index(pObject->Members, (int)m);
-        /* NOTE: our implementation is for internal objects only */
-        /* NOTE: we could check to match our Device ID, but then
-            we would need to update all channels when our device ID
-            changed.  Instead, we'll just screen when members are
-            set. */
         if (pMember && (pMember->deviceIdentifier.type == OBJECT_DEVICE) &&
             (pMember->deviceIdentifier.instance != BACNET_MAX_INSTANCE) &&
             (pMember->objectIdentifier.instance != BACNET_MAX_INSTANCE)) {
@@ -910,7 +879,7 @@ static bool Channel_Write_Members(
                     if (!status && (wp_data.object_type == OBJECT_CHANNEL) &&
                         (wp_data.error_class == ERROR_CLASS_OBJECT) &&
                         (wp_data.error_code == ERROR_CODE_BUSY)) {
-                        member_busy = true;
+                        *member_busy = true;
                     }
                     debug_log_fprintf(
                         DEBUG_LOG_DEBUG, stderr,
@@ -929,40 +898,19 @@ static bool Channel_Write_Members(
                               ERROR_CODE_REJECT_INVALID_PARAMETER_DATA_TYPE) ||
                              (wp_data.error_code ==
                               ERROR_CODE_INVALID_DATA_TYPE))) {
-                            /* A special exception shall be the writing of
-                            a Null value. If a Null value is written and
-                            WriteProperty or WritePropertyMultiple services
-                            subsequently receive an ERROR_INVALID_DATATYPE or
-                            REJECT_INVALID_PARAMETER_DATA_TYPE,
-                            it shall not be treated as a FAILED value.
-                            This is specifically to allow Channel objects
-                            to point to both commandable and non-commandable
-                            properties with the same channel.*/
+                            /* Null exception for mixed member lists */
                         } else {
-                            /* The FAILED value indicates that the Channel
-                               object has processed a property in and received
-                               an error, reject, or abort for at least one
-                               of the writes. */
                             pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
                         }
                     }
-                } else {
-                    /* NOTE: internal callback not valid,
-                       so ignore the writes and report no error */
                 }
             } else {
-                /* coercion failed */
                 wp_data.error_code = ERROR_CODE_PARAMETER_OUT_OF_RANGE;
                 debug_log_fprintf(
                     DEBUG_LOG_DEBUG, stderr,
                     "channel[%lu].Channel_Write_Member[%u] "
                     "coercion failed!\n",
                     (unsigned long)object_instance, m);
-                /* The FAILED value indicates that the Channel object
-                   has processed all of the properties in
-                   List_Of_Object_Property_References and
-                   encountered a coercion failure, or received an error,
-                   reject, or abort for at least one of the writes.*/
                 pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
             }
             Channel_Write_Property_Notify(object_instance, status, &wp_data);
@@ -972,6 +920,84 @@ static bool Channel_Write_Members(
                 "channel[%lu].Channel_Write_Member[%u] invalid!\n",
                 (unsigned long)object_instance, m);
         }
+    }
+
+    return status;
+}
+
+/**
+ * For a given object instance-number, sets the present-value at a given
+ * priority 1..16.
+ *
+ * @param pObject - object instance data
+ * @param value - application value
+ * @param priority - BACnet priority 0=none,1..16
+ * @param busy - set to true when Channel re-entry is encountered
+ *
+ * @return  true if values are within range and present-value is sent.
+ */
+static bool Channel_Write_Members(
+    struct object_data *pObject,
+    uint32_t object_instance,
+    const BACNET_CHANNEL_VALUE *value,
+    uint8_t priority,
+    bool *busy)
+{
+    uint8_t application_data[64] = { 0 };
+    int application_data_len = 0;
+    bool status = false;
+    bool member_busy = false;
+    unsigned m = 0;
+    const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *pMember = NULL;
+
+    if (!pObject) {
+        return false;
+    }
+    if (!value) {
+        return false;
+    }
+    if (pObject->Writeback_Active) {
+        if (busy) {
+            *busy = true;
+        }
+        return false;
+    }
+    pObject->Writeback_Active = true;
+    pObject->Write_Status = BACNET_WRITE_STATUS_IN_PROGRESS;
+    debug_log_fprintf(
+        DEBUG_LOG_DEBUG, stderr, "channel[%lu].Channel_Write_Members\n",
+        (unsigned long)object_instance);
+
+    if (Write_Property_Queue_Callback) {
+        for (m = 0; m < (unsigned)Keylist_Count(pObject->Members); m++) {
+            pMember = Keylist_Data_Index(pObject->Members, (int)m);
+            if (pMember && (pMember->deviceIdentifier.type == OBJECT_DEVICE) &&
+                (pMember->deviceIdentifier.instance != BACNET_MAX_INSTANCE) &&
+                (pMember->objectIdentifier.instance != BACNET_MAX_INSTANCE)) {
+                application_data_len = Channel_Write_Member_Value_Encode(
+                    pMember->objectIdentifier.type, pMember->propertyIdentifier,
+                    pMember->arrayIndex, value, application_data,
+                    sizeof(application_data));
+                if (application_data_len > 0) {
+                    status = Write_Property_Queue_Callback(
+                        pMember->deviceIdentifier.instance,
+                        pMember->objectIdentifier.type,
+                        pMember->objectIdentifier.instance,
+                        pMember->propertyIdentifier, application_data,
+                        (uint16_t)application_data_len, priority,
+                        pMember->arrayIndex);
+                    if (!status) {
+                        pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
+                    }
+                } else {
+                    status = false;
+                    pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
+                }
+            }
+        }
+    } else {
+        status = Channel_Write_Members_Direct(
+            pObject, object_instance, value, priority, &member_busy);
     }
     if (pObject->Write_Status == BACNET_WRITE_STATUS_IN_PROGRESS) {
         /* the Write_Status property shall be set to either
@@ -1866,6 +1892,17 @@ void Channel_Write_Group(
 void Channel_Write_Property_Internal_Callback_Set(write_property_function cb)
 {
     Write_Property_Internal_Callback = cb;
+}
+
+/**
+ * @brief Sets the callback used to queue encoded WriteProperty requests
+ *  without allocating BACNET_WRITE_PROPERTY_DATA on the C stack.
+ * @param cb - pointer to the queue callback function
+ */
+void Channel_Write_Property_Queue_Callback_Set(
+    write_property_encoded_function cb)
+{
+    Write_Property_Queue_Callback = cb;
 }
 
 /**
