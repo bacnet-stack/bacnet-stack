@@ -1008,6 +1008,37 @@ static void test_subordinate_list_resize(void)
     zassert_true(status, NULL);
     zassert_equal(Structured_View_Subordinate_List_Count(instance), 2, NULL);
 
+    /* --- reject annotation with a control character and set error class --- */
+    {
+        BACNET_CHARACTER_STRING kept = { 0 };
+        BACNET_CHARACTER_STRING bad = { 0 };
+        BACNET_SUBORDINATE_DATA *member;
+
+        zassert_true(characterstring_init_ansi(&kept, "kept-annot"), NULL);
+        wp_data.array_index = 1;
+        wp_data.error_class = ERROR_CLASS_OBJECT;
+        wp_data.error_code = ERROR_CODE_SUCCESS;
+        wp_data.application_data_len = encode_application_character_string(
+            wp_data.application_data, &kept);
+        status = Structured_View_Write_Property(&wp_data);
+        zassert_true(status, NULL);
+
+        zassert_true(characterstring_init_ansi(&bad, "bad\nannot"), NULL);
+        wp_data.error_class = ERROR_CLASS_OBJECT;
+        wp_data.error_code = ERROR_CODE_SUCCESS;
+        wp_data.application_data_len =
+            encode_application_character_string(wp_data.application_data, &bad);
+        status = Structured_View_Write_Property(&wp_data);
+        zassert_false(status, NULL);
+        zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
+        zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+        member = Structured_View_Subordinate_List_Member(instance, 0);
+        zassert_not_null(member, NULL);
+        zassert_not_null(member->Annotation, NULL);
+        zassert_equal(strcmp(member->Annotation, "kept-annot"), 0, NULL);
+        wp_data.array_index = 0;
+    }
+
     /* --- resize via PROP_SUBORDINATE_NODE_TYPES --- */
     wp_data.object_property = PROP_SUBORDINATE_NODE_TYPES;
     wp_data.application_data_len =
