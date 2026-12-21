@@ -94,10 +94,15 @@ static void test_network_port_name_description_write(void)
     status = characterstring_init_ansi(&cstring, "bad\nname");
     zassert_true(status, NULL);
     wp_data.object_property = PROP_OBJECT_NAME;
+    wp_data.error_class = ERROR_CLASS_OBJECT;
+    wp_data.error_code = ERROR_CODE_SUCCESS;
     wp_data.application_data_len =
         encode_application_character_string(wp_data.application_data, &cstring);
     zassert_false(Network_Port_Write_Property(&wp_data), NULL);
+    zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
     zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+    zassert_true(Network_Port_Object_Name(object_instance, &object_name), NULL);
+    zassert_true(characterstring_ansi_same(&object_name, test_name), NULL);
 
     status = characterstring_init_ansi(
         &cstring,
@@ -105,9 +110,12 @@ static void test_network_port_name_description_write(void)
         "desc");
     zassert_true(status, NULL);
     wp_data.object_property = PROP_DESCRIPTION;
+    wp_data.error_class = ERROR_CLASS_OBJECT;
+    wp_data.error_code = ERROR_CODE_SUCCESS;
     wp_data.application_data_len =
         encode_application_character_string(wp_data.application_data, &cstring);
     zassert_false(Network_Port_Write_Property(&wp_data), NULL);
+    zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
     zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
     zassert_equal(
         strcmp(Network_Port_Description(object_instance), test_description), 0,

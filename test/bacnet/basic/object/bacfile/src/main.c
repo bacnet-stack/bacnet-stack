@@ -653,8 +653,8 @@ ZTEST(bacfile_tests, test_BACnet_File_Object_Name_Printable)
 static void test_BACnet_File_Object_Name_Printable(void)
 #endif
 {
-    const char *const rejected[] = { "a\x01"
-                                     "b",
+    const char *const rejected[] = { ("a\x01"
+                                      "b"),
                                      "two\nlines",
                                      "del\x7F",
                                      "c1\xC2\x80",
