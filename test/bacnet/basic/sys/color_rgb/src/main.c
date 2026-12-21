@@ -160,6 +160,48 @@ static void test_color_rgb_ascii(void)
         test_name = color_rgb_to_ascii(red, green, blue);
         zassert_not_null(test_name, NULL);
     }
+
+    test_index = color_rgb_from_ascii(&test_red, &test_green, &test_blue, NULL);
+    zassert_equal(count, test_index, NULL);
+    zassert_false(color_rgb_xy_from_ascii(NULL, NULL, NULL, NULL), NULL);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(color_rgb_tests, test_color_rgb_zero_y)
+#else
+static void test_color_rgb_zero_y(void)
+#endif
+{
+    uint8_t red = 1, green = 2, blue = 3;
+
+    color_rgb_from_xy(&red, &green, &blue, 0.3f, 0.0f, 255);
+    zassert_equal(red, 0, "red=%u", red);
+    zassert_equal(green, 0, "green=%u", green);
+    zassert_equal(blue, 0, "blue=%u", blue);
+
+    red = 1;
+    green = 2;
+    blue = 3;
+    color_rgb_from_xy_gamma(&red, &green, &blue, 0.3f, 0.0f, 255);
+    zassert_equal(red, 0, "red=%u", red);
+    zassert_equal(green, 0, "green=%u", green);
+    zassert_equal(blue, 0, "blue=%u", blue);
+
+    red = 1;
+    green = 2;
+    blue = 3;
+    color_rgb_from_xy(&red, &green, &blue, 0.3f, 0.3f, 0);
+    zassert_equal(red, 0, "red=%u", red);
+    zassert_equal(green, 0, "green=%u", green);
+    zassert_equal(blue, 0, "blue=%u", blue);
+
+    red = 1;
+    green = 2;
+    blue = 3;
+    color_rgb_from_xy_gamma(&red, &green, &blue, 0.3f, 0.3f, 0);
+    zassert_equal(red, 0, "red=%u", red);
+    zassert_equal(green, 0, "green=%u", green);
+    zassert_equal(blue, 0, "blue=%u", blue);
 }
 
 /**
@@ -173,7 +215,8 @@ void test_main(void)
 {
     ztest_test_suite(
         color_rgb_tests, ztest_unit_test(test_color_rgb_ascii),
-        ztest_unit_test(test_color_rgb_xy));
+        ztest_unit_test(test_color_rgb_xy),
+        ztest_unit_test(test_color_rgb_zero_y));
 
     ztest_run_test_suite(color_rgb_tests);
 }
