@@ -2015,6 +2015,21 @@ static void test_BVLC_RESULT(void)
         &error_header_marker, &test_error_class, &test_error_code, NULL);
     zassert_equal(len, 11, NULL);
 
+    /* Only a NAK can report an unknown function. */
+    len = bvlc_sc_encode_result(
+        buf, buf_len, message_id, NULL, NULL, 0xFF, 1, NULL, &test_error_class,
+        &test_error_code, NULL);
+    zassert_equal(len, 11, NULL);
+    ret = bvlc_sc_decode_message(
+        buf, len, &message, &error_code, &error_class, &err_desc);
+    zassert_true(ret, NULL);
+    zassert_equal(message.payload.result.bvlc_function, 0xFF, NULL);
+    buf[5] = 0; /* ACK with the same unknown function */
+    ret = bvlc_sc_decode_message(
+        buf, 6, &message, &error_code, &error_class, &err_desc);
+    zassert_false(ret, NULL);
+    zassert_equal(error_code, ERROR_CODE_PARAMETER_OUT_OF_RANGE, NULL);
+
     /* origin and dest presented */
     len = bvlc_sc_encode_result(
         buf, buf_len, message_id, &origin, &dest, result_bvlc_function, 0, NULL,

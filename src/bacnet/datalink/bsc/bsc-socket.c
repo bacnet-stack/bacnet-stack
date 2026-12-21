@@ -630,8 +630,16 @@ static void bsc_process_socket_state(
             /* AB.3.1.5: discard a message without a Message ID. For
                eligible unicast requests, return the decoding error. */
             if (error_code != ERROR_CODE_DISCARD) {
+                BACNET_SC_VMAC_ADDRESS *dest = dm->hdr.origin;
+
+                /* A hub replies directly to its connected node. An origin
+                   supplied by that node is invalid and must not be echoed. */
+                if ((c->ctx->cfg->type == BSC_SOCKET_CTX_ACCEPTOR) &&
+                    (c->ctx->cfg->proto == BSC_WEBSOCKET_HUB_PROTOCOL)) {
+                    dest = NULL;
+                }
                 *need_send = bsc_prepare_protocol_error_extended(
-                    c, dm, NULL, dm->hdr.origin, &dm->hdr.error_header_marker,
+                    c, dm, NULL, dest, &dm->hdr.error_header_marker,
                     error_class, error_code, err_desc);
             }
         } else {

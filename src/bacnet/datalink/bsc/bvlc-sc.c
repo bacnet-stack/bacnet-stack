@@ -847,8 +847,9 @@ size_t bvlc_sc_encode_result(
 {
     size_t offs;
 
-    if (bvlc_function > (uint16_t)BVLC_SC_PROPRIETARY_MESSAGE) {
-        /* unsupported bvlc function */
+    /* A NAK echoes the rejected function even when it is unknown. */
+    if ((result_code != 1) &&
+        (bvlc_function > (uint8_t)BVLC_SC_PROPRIETARY_MESSAGE)) {
         return 0;
     }
 
@@ -947,8 +948,9 @@ static bool bvlc_sc_decode_result(
 
     memset(&payload->result, 0, sizeof(payload->result));
 
-    if (packed_payload[0] > (uint8_t)BVLC_SC_PROPRIETARY_MESSAGE) {
-        /* unknown BVLC function */
+    /* Only a NAK may report an unknown function. */
+    if ((packed_payload[1] != 1) &&
+        (packed_payload[0] > (uint8_t)BVLC_SC_PROPRIETARY_MESSAGE)) {
         *error_code = ERROR_CODE_PARAMETER_OUT_OF_RANGE;
         *error_class = ERROR_CLASS_COMMUNICATION;
         *err_desc = s_result_incorrect_bvlc_function;

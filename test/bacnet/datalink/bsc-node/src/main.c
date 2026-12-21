@@ -4143,32 +4143,31 @@ static void run_hello_exchanges(hello_exchange_t *exchanges, size_t count)
     bsc_event_deinit(peer.done);
 }
 
-static void check_hello_nak(
-    hello_exchange_t *exchange,
-    uint16_t message_id,
-    uint8_t function,
-    uint8_t marker)
+static void check_hub_nak(
+    hello_exchange_t *exchange, uint8_t marker, uint16_t expected_error)
 {
     BVLC_SC_DECODED_MESSAGE reply;
     uint16_t error_code, error_class;
     const char *err_desc;
+    uint16_t message_id =
+        ((uint16_t)exchange->request[2] << 8) | exchange->request[3];
 
-    zassert_true(exchange->reply_len > 0, "No reply to invalid Hello");
+    zassert_true(exchange->reply_len > 0, "No reply to invalid request");
     zassert_true(
         bvlc_sc_decode_message(
             exchange->reply, exchange->reply_len, &reply, &error_code,
             &error_class, &err_desc),
         NULL);
     zassert_equal(reply.hdr.bvlc_function, BVLC_SC_RESULT, NULL);
+    zassert_is_null(reply.hdr.dest, "Unexpected destination in hub NAK");
     zassert_equal(reply.hdr.message_id, message_id, NULL);
-    zassert_equal(reply.payload.result.bvlc_function, function, NULL);
+    zassert_equal(
+        reply.payload.result.bvlc_function, exchange->request[0], NULL);
     zassert_equal(reply.payload.result.result, 1, NULL);
     zassert_equal(reply.payload.result.error_header_marker, marker, NULL);
     zassert_equal(
         reply.payload.result.error_class, ERROR_CLASS_COMMUNICATION, NULL);
-    zassert_equal(
-        reply.payload.result.error_code, ERROR_CODE_HEADER_ENCODING_ERROR,
-        NULL);
+    zassert_equal(reply.payload.result.error_code, expected_error, NULL);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -4186,7 +4185,7 @@ static void test_node_invalid_hello_nak(void)
     request[5] = 0x22;
     request[6] = 0;
     run_hello_exchanges(&exchange, 1);
-    check_hello_nak(&exchange, 0x1234, BVLC_SC_CONNECT_REQUEST, 0x22);
+    check_hub_nak(&exchange, 0x22, ERROR_CODE_HEADER_ENCODING_ERROR);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -4202,7 +4201,30 @@ static void test_node_hello_data_option_nak(void)
     memcpy(request, hello_connect, sizeof(request));
     request[1] = BVLC_SC_CONTROL_DATA_OPTIONS;
     run_hello_exchanges(&exchange, 1);
-    check_hello_nak(&exchange, 0x1234, BVLC_SC_CONNECT_REQUEST, 0);
+    check_hub_nak(&exchange, 0, ERROR_CODE_HEADER_ENCODING_ERROR);
+}
+
+static void check_established_hub_nak(
+    const uint8_t *invalid,
+    size_t invalid_len,
+    uint8_t marker,
+    uint16_t expected_error)
+{
+    static const uint8_t valid[] = { 0x0A, 0, 0x89, 0xAB };
+    static const uint8_t ack[] = { 0x0B, 0, 0x89, 0xAB };
+    hello_exchange_t exchanges[] = {
+        { hello_connect, sizeof(hello_connect), { 0 }, 0 },
+        { invalid, invalid_len, { 0 }, 0 },
+        { valid, sizeof(valid), { 0 }, 0 }
+    };
+
+    /* The peer must reject the request but still answer the next heartbeat. */
+    run_hello_exchanges(exchanges, 3);
+    zassert_true(exchanges[0].reply_len >= 4, "Missing Connect-Accept");
+    zassert_equal(exchanges[0].reply[0], BVLC_SC_CONNECT_ACCEPT, NULL);
+    check_hub_nak(&exchanges[1], marker, expected_error);
+    zassert_equal(exchanges[2].reply_len, sizeof(ack), NULL);
+    zassert_equal(memcmp(exchanges[2].reply, ack, sizeof(ack)), 0, NULL);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -4212,21 +4234,36 @@ static void test_node_heartbeat_hello_nak(void)
 #endif
 {
     static const uint8_t invalid[] = { 0x0A, 0x02, 0x45, 0x67, 0x22, 0, 1, 0 };
-    static const uint8_t valid[] = { 0x0A, 0, 0x89, 0xAB };
-    static const uint8_t ack[] = { 0x0B, 0, 0x89, 0xAB };
-    hello_exchange_t exchanges[] = {
-        { hello_connect, sizeof(hello_connect), { 0 }, 0 },
-        { invalid, sizeof(invalid), { 0 }, 0 },
-        { valid, sizeof(valid), { 0 }, 0 }
+
+    check_established_hub_nak(
+        invalid, sizeof(invalid), 0x22, ERROR_CODE_HEADER_ENCODING_ERROR);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(node_test_10, test_node_unknown_function_nak)
+#else
+static void test_node_unknown_function_nak(void)
+#endif
+{
+    static const uint8_t invalid[] = { 0x0D, 0, 0x12, 0x34 };
+
+    check_established_hub_nak(
+        invalid, sizeof(invalid), 0, ERROR_CODE_BVLC_FUNCTION_UNKNOWN);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(node_test_10, test_node_heartbeat_origin_nak)
+#else
+static void test_node_heartbeat_origin_nak(void)
+#endif
+{
+    /* A hub must not address its reply to an illegal originating VMAC. */
+    static const uint8_t invalid[] = {
+        0x0A, BVLC_SC_CONTROL_ORIG_VADDR, 0x23, 0x45, 0x02, 1, 2, 3, 4, 5
     };
 
-    /* The peer must reject Hello but still answer the next heartbeat. */
-    run_hello_exchanges(exchanges, 3);
-    zassert_true(exchanges[0].reply_len >= 4, "Missing Connect-Accept");
-    zassert_equal(exchanges[0].reply[0], BVLC_SC_CONNECT_ACCEPT, NULL);
-    check_hello_nak(&exchanges[1], 0x4567, BVLC_SC_HEARTBEAT_REQUEST, 0x22);
-    zassert_equal(exchanges[2].reply_len, sizeof(ack), NULL);
-    zassert_equal(memcmp(exchanges[2].reply, ack, sizeof(ack)), 0, NULL);
+    check_established_hub_nak(
+        invalid, sizeof(invalid), 0, ERROR_CODE_HEADER_ENCODING_ERROR);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -4422,6 +4459,8 @@ void test_main(void)
         ztest_unit_test(test_node_invalid_hello_nak),
         ztest_unit_test(test_node_hello_data_option_nak),
         ztest_unit_test(test_node_heartbeat_hello_nak),
+        ztest_unit_test(test_node_unknown_function_nak),
+        ztest_unit_test(test_node_heartbeat_origin_nak),
         ztest_unit_test(test_node_switch_connect_accept_vmac),
         ztest_unit_test(test_node_switch_initiator_handshake_vmac));
     ztest_run_test_suite(node_test_1);
