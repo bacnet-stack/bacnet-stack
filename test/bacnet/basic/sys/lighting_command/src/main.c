@@ -1192,6 +1192,40 @@ static void test_lighting_command_ramp_stop_before_tick_unit(void)
         lighting_command_in_progress_get(&data), BACNET_LIGHTING_IDLE, NULL);
 }
 
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(lighting_command_tests, test_lighting_command_ramp_clamps_to_target)
+#else
+static void test_lighting_command_ramp_clamps_to_target(void)
+#endif
+{
+    BACNET_LIGHTING_COMMAND_DATA data = { 0 };
+
+    lighting_command_init(&data);
+    lighting_command_fade_to(&data, 40.0f, 0);
+    lighting_command_timer(&data, 10);
+    zassert_true(is_float_equal(data.Tracking_Value, 40.0f), NULL);
+
+    lighting_command_ramp_to(&data, 50.0f, 25.0f);
+    lighting_command_timer(&data, 1000);
+    zassert_equal(data.Lighting_Operation, BACNET_LIGHTS_STOP, NULL);
+    zassert_equal(data.In_Progress, BACNET_LIGHTING_IDLE, NULL);
+    zassert_true(
+        is_float_equal(data.Tracking_Value, 50.0f), "Tracking_Value=%f",
+        (double)data.Tracking_Value);
+
+    lighting_command_fade_to(&data, 60.0f, 0);
+    lighting_command_timer(&data, 10);
+    zassert_true(is_float_equal(data.Tracking_Value, 60.0f), NULL);
+
+    lighting_command_ramp_to(&data, 50.0f, 25.0f);
+    lighting_command_timer(&data, 1000);
+    zassert_equal(data.Lighting_Operation, BACNET_LIGHTS_STOP, NULL);
+    zassert_equal(data.In_Progress, BACNET_LIGHTING_IDLE, NULL);
+    zassert_true(
+        is_float_equal(data.Tracking_Value, 50.0f), "Tracking_Value=%f",
+        (double)data.Tracking_Value);
+}
+
 /**
  * @}
  */
@@ -1206,7 +1240,8 @@ void test_main(void)
         ztest_unit_test(test_lighting_command_refresh_unit),
         ztest_unit_test(test_lighting_command_blink_count_egress_unit),
         ztest_unit_test(test_lighting_command_blink_stop_halt_unit),
-        ztest_unit_test(test_lighting_command_ramp_stop_before_tick_unit));
+        ztest_unit_test(test_lighting_command_ramp_stop_before_tick_unit),
+        ztest_unit_test(test_lighting_command_ramp_clamps_to_target));
 
     ztest_run_test_suite(lighting_command_tests);
 }
