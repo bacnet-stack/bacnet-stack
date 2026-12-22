@@ -29,6 +29,7 @@
 #endif
 /* BACnet Stack Objects */
 #include "bacnet/basic/object/device.h"
+#include "bacnet/basic/client/bac-rw.h"
 /* me! */
 #include "bacnet/basic/object/channel.h"
 
@@ -69,9 +70,12 @@ static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
 /* Internal write property callback */
 static write_property_function Write_Property_Internal_Callback;
 static write_property_encoded_function Write_Property_Queue_Callback;
-/* encode buffer for the queued path; kept off the C stack */
-static uint8_t Channel_Queue_Application_Data[MAX_APDU];
-static BACNET_WRITE_PROPERTY_DATA Channel_Queue_Write_Data;
+/* encode buffers for the queued path; one slot per nested invocation */
+static uint8_t Channel_Queue_Application_Data[BACNET_WRITE_PROPERTY_NESTING_MAX]
+                                             [MAX_APDU];
+static BACNET_WRITE_PROPERTY_DATA
+    Channel_Queue_Write_Data[BACNET_WRITE_PROPERTY_NESTING_MAX];
+static uint8_t Channel_Queue_Nesting;
 /* Write Property notification callbacks for logging or other purposes */
 static struct channel_write_property_notification
     Write_Property_Notification_Head;
@@ -950,7 +954,10 @@ static bool Channel_Write_Members(
     bool status = false;
     bool member_busy = false;
     unsigned m = 0;
+    uint8_t nest = 0;
     const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *pMember = NULL;
+    uint8_t *application_data = NULL;
+    BACNET_WRITE_PROPERTY_DATA *wp_data = NULL;
 
     if (!pObject) {
         return false;
@@ -971,60 +978,64 @@ static bool Channel_Write_Members(
         (unsigned long)object_instance);
 
     if (Write_Property_Queue_Callback) {
+        if (Channel_Queue_Nesting >= BACNET_WRITE_PROPERTY_NESTING_MAX) {
+            pObject->Writeback_Active = false;
+            return false;
+        }
+        nest = Channel_Queue_Nesting;
+        Channel_Queue_Nesting++;
+        application_data = Channel_Queue_Application_Data[nest];
+        wp_data = &Channel_Queue_Write_Data[nest];
         for (m = 0; m < (unsigned)Keylist_Count(pObject->Members); m++) {
             pMember = Keylist_Data_Index(pObject->Members, (int)m);
             if (pMember && (pMember->deviceIdentifier.type == OBJECT_DEVICE) &&
                 (pMember->deviceIdentifier.instance != BACNET_MAX_INSTANCE) &&
                 (pMember->objectIdentifier.instance != BACNET_MAX_INSTANCE)) {
-                memset(
-                    &Channel_Queue_Write_Data, 0,
-                    sizeof(Channel_Queue_Write_Data));
-                Channel_Queue_Write_Data.object_type =
-                    pMember->objectIdentifier.type;
-                Channel_Queue_Write_Data.object_instance =
-                    pMember->objectIdentifier.instance;
-                Channel_Queue_Write_Data.object_property =
-                    pMember->propertyIdentifier;
-                Channel_Queue_Write_Data.array_index = pMember->arrayIndex;
-                Channel_Queue_Write_Data.priority = priority;
-                Channel_Queue_Write_Data.error_class = ERROR_CLASS_PROPERTY;
-                Channel_Queue_Write_Data.error_code = ERROR_CODE_SUCCESS;
+                memset(wp_data, 0, sizeof(*wp_data));
+                wp_data->object_type = pMember->objectIdentifier.type;
+                wp_data->object_instance = pMember->objectIdentifier.instance;
+                wp_data->object_property = pMember->propertyIdentifier;
+                wp_data->array_index = pMember->arrayIndex;
+                wp_data->priority = priority;
+                wp_data->error_class = ERROR_CLASS_PROPERTY;
+                wp_data->error_code = ERROR_CODE_SUCCESS;
                 application_data_len = Channel_Write_Member_Value_Encode(
                     pMember->objectIdentifier.type, pMember->propertyIdentifier,
-                    pMember->arrayIndex, value, Channel_Queue_Application_Data,
-                    sizeof(Channel_Queue_Application_Data));
+                    pMember->arrayIndex, value, application_data, MAX_APDU);
                 if (application_data_len > 0) {
                     memcpy(
-                        Channel_Queue_Write_Data.application_data,
-                        Channel_Queue_Application_Data,
+                        wp_data->application_data, application_data,
                         (size_t)application_data_len);
-                    Channel_Queue_Write_Data.application_data_len =
-                        application_data_len;
+                    wp_data->application_data_len = application_data_len;
                     status = Write_Property_Queue_Callback(
                         pMember->deviceIdentifier.instance,
                         pMember->objectIdentifier.type,
                         pMember->objectIdentifier.instance,
-                        pMember->propertyIdentifier,
-                        Channel_Queue_Application_Data,
+                        pMember->propertyIdentifier, application_data,
                         (uint16_t)application_data_len, priority,
                         pMember->arrayIndex);
-                    if (!status && Write_Property_Internal_Callback) {
-                        status = write_property_bacnet_array_valid(
-                            &Channel_Queue_Write_Data);
+                    if (!status && !bacnet_read_write_local_write_executed() &&
+                        Write_Property_Internal_Callback) {
+                        status = write_property_bacnet_array_valid(wp_data);
                         if (status) {
-                            status = Write_Property_Internal_Callback(
-                                &Channel_Queue_Write_Data);
+                            status = Write_Property_Internal_Callback(wp_data);
                         }
+                    } else if (!status) {
+                        bacnet_read_write_local_write_result_get(
+                            &wp_data->error_class, &wp_data->error_code);
                     }
-                    if (!status &&
-                        (Channel_Queue_Write_Data.object_type ==
-                         OBJECT_CHANNEL)) {
+                    if (!status && (wp_data->object_type == OBJECT_CHANNEL) &&
+                        (wp_data->error_class == ERROR_CLASS_OBJECT) &&
+                        (wp_data->error_code == ERROR_CODE_BUSY)) {
                         member_busy = true;
                     }
                     if (!status) {
                         if ((bacnet_null_application_decode(
-                                 Channel_Queue_Application_Data,
-                                 application_data_len) > 0)) {
+                                 application_data, application_data_len) > 0) &&
+                            ((wp_data->error_code ==
+                              ERROR_CODE_REJECT_INVALID_PARAMETER_DATA_TYPE) ||
+                             (wp_data->error_code ==
+                              ERROR_CODE_INVALID_DATA_TYPE))) {
                             /* Null exception for mixed member lists */
                         } else {
                             pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
@@ -1032,14 +1043,13 @@ static bool Channel_Write_Members(
                     }
                 } else {
                     status = false;
-                    Channel_Queue_Write_Data.error_code =
-                        ERROR_CODE_PARAMETER_OUT_OF_RANGE;
+                    wp_data->error_code = ERROR_CODE_PARAMETER_OUT_OF_RANGE;
                     pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
                 }
-                Channel_Write_Property_Notify(
-                    object_instance, status, &Channel_Queue_Write_Data);
+                Channel_Write_Property_Notify(object_instance, status, wp_data);
             }
         }
+        Channel_Queue_Nesting--;
     } else {
         status = Channel_Write_Members_Direct(
             pObject, object_instance, value, priority, &member_busy);

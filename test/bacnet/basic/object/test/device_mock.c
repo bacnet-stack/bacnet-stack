@@ -37,6 +37,26 @@ bool Device_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data)
     return false;
 }
 
+bool Bacnet_Read_Write_Local_Write_Executed;
+BACNET_ERROR_CLASS Bacnet_Read_Write_Local_Error_Class = ERROR_CLASS_PROPERTY;
+BACNET_ERROR_CODE Bacnet_Read_Write_Local_Error_Code = ERROR_CODE_SUCCESS;
+
+bool bacnet_read_write_local_write_executed(void)
+{
+    return Bacnet_Read_Write_Local_Write_Executed;
+}
+
+void bacnet_read_write_local_write_result_get(
+    BACNET_ERROR_CLASS *error_class, BACNET_ERROR_CODE *error_code)
+{
+    if (error_class) {
+        *error_class = Bacnet_Read_Write_Local_Error_Class;
+    }
+    if (error_code) {
+        *error_code = Bacnet_Read_Write_Local_Error_Code;
+    }
+}
+
 static BACNET_DATE_TIME Mock_Current_DateTime;
 static bool Mock_Current_DateTime_Valid;
 

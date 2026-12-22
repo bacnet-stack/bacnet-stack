@@ -7,7 +7,9 @@
  *
  * @copyright SPDX-License-Identifier: MIT
  */
+#include <string.h>
 #include <zephyr/ztest.h>
+#include <bacnet/bacapp.h>
 #include <bacnet/basic/object/channel.h>
 #include <bacnet/bactext.h>
 #include <property_test.h>
@@ -655,6 +657,133 @@ static void test_Channel_Command_Busy(void)
     zassert_true(Channel_Delete(channel), NULL);
     Channel_Cleanup();
 }
+
+extern bool Bacnet_Read_Write_Local_Write_Executed;
+extern BACNET_ERROR_CLASS Bacnet_Read_Write_Local_Error_Class;
+extern BACNET_ERROR_CODE Bacnet_Read_Write_Local_Error_Code;
+
+static uint32_t Queue_Notify_Member_Instance[8];
+static unsigned Queue_Notify_Count;
+static bool Channel_Queue_Write(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    const uint8_t *application_data,
+    uint16_t application_data_len,
+    uint8_t priority,
+    uint32_t array_index)
+{
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    bool status;
+
+    (void)device_id;
+    wp_data.object_type = object_type;
+    wp_data.object_instance = object_instance;
+    wp_data.object_property = object_property;
+    wp_data.array_index = array_index;
+    wp_data.priority = priority;
+    wp_data.application_data_len = application_data_len;
+    memcpy(wp_data.application_data, application_data, application_data_len);
+    Bacnet_Read_Write_Local_Write_Executed = true;
+    status = Write_Property_Recursive(&wp_data);
+    Bacnet_Read_Write_Local_Error_Class = wp_data.error_class;
+    Bacnet_Read_Write_Local_Error_Code = wp_data.error_code;
+
+    return status;
+}
+
+static void Channel_Queue_Notification_Callback(
+    uint32_t instance, bool status, BACNET_WRITE_PROPERTY_DATA *wp_data)
+{
+    (void)instance;
+    (void)status;
+    if (wp_data && (Queue_Notify_Count < 8)) {
+        Queue_Notify_Member_Instance[Queue_Notify_Count] =
+            wp_data->object_instance;
+        Queue_Notify_Count++;
+    }
+}
+
+/**
+ * @brief Test queued Channel writes keep nested request data and error rules
+ */
+static void test_Channel_Queue_Callback(void)
+{
+    const uint32_t channel_a = 123;
+    const uint32_t channel_b = 124;
+    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
+    BACNET_APPLICATION_DATA_VALUE value = { 0 };
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    struct channel_write_property_notification notification = { 0 };
+    bool status = false;
+
+    Channel_Init();
+    zassert_equal(Channel_Create(channel_a), channel_a, NULL);
+    zassert_equal(Channel_Create(channel_b), channel_b, NULL);
+    Write_Property_Recursive_Count = 0;
+    Write_Property_Reject_Non_Channel = true;
+    Bacnet_Read_Write_Local_Write_Executed = false;
+    Channel_Write_Property_Queue_Callback_Set(Channel_Queue_Write);
+    notification.callback = Channel_Queue_Notification_Callback;
+    Channel_Write_Property_Notification_Add(&notification);
+
+    member.deviceIdentifier.type = OBJECT_DEVICE;
+    member.deviceIdentifier.instance = 0;
+    member.objectIdentifier.type = OBJECT_CHANNEL;
+    member.objectIdentifier.instance = channel_b;
+    member.propertyIdentifier = PROP_PRESENT_VALUE;
+    member.arrayIndex = BACNET_ARRAY_ALL;
+    zassert_equal(
+        Channel_Reference_List_Member_Element_Add(channel_a, &member), 1, NULL);
+    member.objectIdentifier.type = OBJECT_ANALOG_OUTPUT;
+    member.objectIdentifier.instance = 2;
+    zassert_equal(
+        Channel_Reference_List_Member_Element_Add(channel_a, &member), 2, NULL);
+    member.objectIdentifier.type = OBJECT_ANALOG_OUTPUT;
+    member.objectIdentifier.instance = 1;
+    zassert_equal(
+        Channel_Reference_List_Member_Element_Add(channel_b, &member), 1, NULL);
+
+    wp_data.object_type = OBJECT_CHANNEL;
+    wp_data.object_instance = channel_a;
+    wp_data.object_property = PROP_PRESENT_VALUE;
+    wp_data.array_index = BACNET_ARRAY_ALL;
+    wp_data.priority = BACNET_MAX_PRIORITY;
+    value.tag = BACNET_APPLICATION_TAG_CHANNEL_VALUE;
+    value.type.Channel_Value.tag = BACNET_APPLICATION_TAG_REAL;
+    value.type.Channel_Value.type.Real = 42.0f;
+    wp_data.application_data_len =
+        bacapp_encode_application_data(wp_data.application_data, &value);
+    Queue_Notify_Count = 0;
+    status = Channel_Write_Property(&wp_data);
+    zassert_true(status, NULL);
+    zassert_equal(
+        Channel_Write_Status(channel_b), BACNET_WRITE_STATUS_FAILED, NULL);
+    zassert_true(Queue_Notify_Count >= 3, NULL);
+    /* B writes AO-1 first; A then notifies Channel-B, not the nested output */
+    zassert_equal(Queue_Notify_Member_Instance[0], 1, NULL);
+    zassert_equal(Queue_Notify_Member_Instance[1], channel_b, NULL);
+    zassert_equal(Queue_Notify_Member_Instance[2], 2, NULL);
+
+    /* a missing Channel member is a failed write, not BUSY */
+    Write_Property_Recursive_Count = 0;
+    Write_Property_Reject_Non_Channel = false;
+    zassert_true(Channel_Delete(channel_b), NULL);
+    wp_data.object_instance = channel_a;
+    wp_data.error_class = ERROR_CLASS_PROPERTY;
+    wp_data.error_code = ERROR_CODE_OTHER;
+    status = Channel_Write_Property(&wp_data);
+    zassert_true(status, NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_SUCCESS, NULL);
+    zassert_equal(
+        Channel_Write_Status(channel_a), BACNET_WRITE_STATUS_FAILED, NULL);
+
+    Channel_Write_Property_Queue_Callback_Set(NULL);
+    zassert_true(Channel_Delete(channel_a), NULL);
+    Channel_Cleanup();
+}
+
 /**
  * @}
  */
@@ -664,7 +793,8 @@ void test_main(void)
     ztest_test_suite(
         channel_tests, ztest_unit_test(test_Channel_Property_Read_Write),
         ztest_unit_test(test_Channel_Recursive_Write),
-        ztest_unit_test(test_Channel_Command_Busy));
+        ztest_unit_test(test_Channel_Command_Busy),
+        ztest_unit_test(test_Channel_Queue_Callback));
 
     ztest_run_test_suite(channel_tests);
 }

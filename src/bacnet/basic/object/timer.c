@@ -46,8 +46,11 @@ static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
 static const BACNET_OBJECT_TYPE Object_Type = OBJECT_TIMER;
 static write_property_function Write_Property_Internal_Callback;
 static write_property_encoded_function Write_Property_Queue_Callback;
-static uint8_t Timer_Queue_Application_Data[MAX_APDU];
-static BACNET_WRITE_PROPERTY_DATA Timer_Queue_Write_Data;
+static uint8_t Timer_Queue_Application_Data[BACNET_WRITE_PROPERTY_NESTING_MAX]
+                                           [MAX_APDU];
+static BACNET_WRITE_PROPERTY_DATA
+    Timer_Queue_Write_Data[BACNET_WRITE_PROPERTY_NESTING_MAX];
+static uint8_t Timer_Queue_Nesting;
 /* Write Property notification callbacks for logging or other purposes */
 static struct timer_write_property_notification
     Write_Property_Notification_Head;
@@ -602,7 +605,10 @@ static bool Timer_Write_Members(
     int application_data_len = 0;
     bool status = false;
     unsigned i = 0;
+    uint8_t nest = 0;
     const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *pMember = NULL;
+    uint8_t *application_data = NULL;
+    BACNET_WRITE_PROPERTY_DATA *wp_data = NULL;
 
     if (pObject && value) {
         if (pObject->Writeback_Active) {
@@ -611,9 +617,16 @@ static bool Timer_Write_Members(
         }
         pObject->Writeback_Active = true;
         if (Write_Property_Queue_Callback) {
-            application_data_len = bacnet_timer_value_encode(
-                Timer_Queue_Application_Data,
-                sizeof(Timer_Queue_Application_Data), value);
+            if (Timer_Queue_Nesting >= BACNET_WRITE_PROPERTY_NESTING_MAX) {
+                pObject->Writeback_Active = false;
+                return false;
+            }
+            nest = Timer_Queue_Nesting;
+            Timer_Queue_Nesting++;
+            application_data = Timer_Queue_Application_Data[nest];
+            wp_data = &Timer_Queue_Write_Data[nest];
+            application_data_len =
+                bacnet_timer_value_encode(application_data, MAX_APDU, value);
             if (application_data_len > 0) {
                 for (i = 0; i < BACNET_TIMER_MANIPULATED_PROPERTIES_MAX; i++) {
                     pMember = &pObject->Manipulated_Properties[i];
@@ -625,51 +638,35 @@ static bool Timer_Write_Members(
                          BACNET_MAX_INSTANCE) &&
                         (pMember->objectIdentifier.instance !=
                          BACNET_MAX_INSTANCE)) {
-                        memset(
-                            &Timer_Queue_Write_Data, 0,
-                            sizeof(Timer_Queue_Write_Data));
-                        Timer_Queue_Write_Data.object_type =
-                            pMember->objectIdentifier.type;
-                        Timer_Queue_Write_Data.object_instance =
+                        memset(wp_data, 0, sizeof(*wp_data));
+                        wp_data->object_type = pMember->objectIdentifier.type;
+                        wp_data->object_instance =
                             pMember->objectIdentifier.instance;
-                        Timer_Queue_Write_Data.object_property =
-                            pMember->propertyIdentifier;
-                        Timer_Queue_Write_Data.array_index =
-                            pMember->arrayIndex;
-                        Timer_Queue_Write_Data.priority = priority;
-                        Timer_Queue_Write_Data.error_class =
-                            ERROR_CLASS_PROPERTY;
-                        Timer_Queue_Write_Data.error_code = ERROR_CODE_SUCCESS;
+                        wp_data->object_property = pMember->propertyIdentifier;
+                        wp_data->array_index = pMember->arrayIndex;
+                        wp_data->priority = priority;
+                        wp_data->error_class = ERROR_CLASS_PROPERTY;
+                        wp_data->error_code = ERROR_CODE_SUCCESS;
                         memcpy(
-                            Timer_Queue_Write_Data.application_data,
-                            Timer_Queue_Application_Data,
+                            wp_data->application_data, application_data,
                             (size_t)application_data_len);
-                        Timer_Queue_Write_Data.application_data_len =
-                            application_data_len;
+                        wp_data->application_data_len = application_data_len;
                         status = Write_Property_Queue_Callback(
                             pMember->deviceIdentifier.instance,
                             pMember->objectIdentifier.type,
                             pMember->objectIdentifier.instance,
-                            pMember->propertyIdentifier,
-                            Timer_Queue_Application_Data,
+                            pMember->propertyIdentifier, application_data,
                             (uint16_t)application_data_len, priority,
                             pMember->arrayIndex);
-                        if (!status && Write_Property_Internal_Callback) {
-                            status = write_property_bacnet_array_valid(
-                                &Timer_Queue_Write_Data);
-                            if (status) {
-                                status = Write_Property_Internal_Callback(
-                                    &Timer_Queue_Write_Data);
-                            }
-                        }
                         Timer_Write_Property_Notify(
-                            object_instance, status, &Timer_Queue_Write_Data);
+                            object_instance, status, wp_data);
                     }
                 }
             } else {
                 status = Timer_Write_Members_Direct(
                     object_instance, pObject, value, priority);
             }
+            Timer_Queue_Nesting--;
         } else {
             status = Timer_Write_Members_Direct(
                 object_instance, pObject, value, priority);

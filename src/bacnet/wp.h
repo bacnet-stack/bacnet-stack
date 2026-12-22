@@ -58,7 +58,7 @@ typedef bool (*write_property_function)(BACNET_WRITE_PROPERTY_DATA *wp_data);
  * @param application_data_len - number of encoded bytes
  * @param priority - BACnet priority 1..16, or BACNET_NO_PRIORITY (0)
  * @param array_index - array index or BACNET_ARRAY_ALL
- * @return true if the write request was queued or accepted
+ * @return true if the local write succeeded, or if a remote request was queued
  */
 typedef bool (*write_property_encoded_function)(
     uint32_t device_id,

@@ -46,7 +46,9 @@ static const BACNET_OBJECT_TYPE Object_Type = OBJECT_LOOP;
 /* handling for manipulated and reference properties */
 static write_property_function Write_Property_Internal_Callback;
 static write_property_encoded_function Write_Property_Queue_Callback;
-static BACNET_WRITE_PROPERTY_DATA Loop_Queue_Write_Data;
+static BACNET_WRITE_PROPERTY_DATA
+    Loop_Queue_Write_Data[BACNET_WRITE_PROPERTY_NESTING_MAX];
+static uint8_t Loop_Queue_Nesting;
 static read_property_function Read_Property_Internal_Callback;
 static uint8_t Read_Property_Buffer[MAX_APDU];
 /* Write Property notification callbacks for logging or other purposes */
@@ -2259,6 +2261,8 @@ static bool Loop_Write_Manipulated_Variable(
     int application_data_len = 0;
     BACNET_OBJECT_PROPERTY_REFERENCE *member;
     bool status = false;
+    uint8_t nest = 0;
+    BACNET_WRITE_PROPERTY_DATA *wp_data = NULL;
 
     if (pObject) {
         member = &pObject->Manipulated_Variable_Reference;
@@ -2271,38 +2275,35 @@ static bool Loop_Write_Manipulated_Variable(
                 application_data_len =
                     encode_application_real(application_data, value);
                 if (application_data_len > 0) {
-                    memset(
-                        &Loop_Queue_Write_Data, 0,
-                        sizeof(Loop_Queue_Write_Data));
-                    Loop_Queue_Write_Data.object_type =
-                        member->object_identifier.type;
-                    Loop_Queue_Write_Data.object_instance =
+                    if (Loop_Queue_Nesting >=
+                        BACNET_WRITE_PROPERTY_NESTING_MAX) {
+                        return false;
+                    }
+                    nest = Loop_Queue_Nesting;
+                    Loop_Queue_Nesting++;
+                    wp_data = &Loop_Queue_Write_Data[nest];
+                    memset(wp_data, 0, sizeof(*wp_data));
+                    wp_data->object_type = member->object_identifier.type;
+                    wp_data->object_instance =
                         member->object_identifier.instance;
-                    Loop_Queue_Write_Data.object_property =
-                        member->property_identifier;
-                    Loop_Queue_Write_Data.array_index =
-                        member->property_array_index;
-                    Loop_Queue_Write_Data.priority = priority;
-                    Loop_Queue_Write_Data.error_class = ERROR_CLASS_PROPERTY;
-                    Loop_Queue_Write_Data.error_code = ERROR_CODE_SUCCESS;
+                    wp_data->object_property = member->property_identifier;
+                    wp_data->array_index = member->property_array_index;
+                    wp_data->priority = priority;
+                    wp_data->error_class = ERROR_CLASS_PROPERTY;
+                    wp_data->error_code = ERROR_CODE_SUCCESS;
                     memcpy(
-                        Loop_Queue_Write_Data.application_data,
-                        application_data, (size_t)application_data_len);
-                    Loop_Queue_Write_Data.application_data_len =
-                        application_data_len;
+                        wp_data->application_data, application_data,
+                        (size_t)application_data_len);
+                    wp_data->application_data_len = application_data_len;
                     status = Write_Property_Queue_Callback(
                         BACNET_MAX_INSTANCE, member->object_identifier.type,
                         member->object_identifier.instance,
                         member->property_identifier, application_data,
                         (uint16_t)application_data_len, priority,
                         member->property_array_index);
-                    if (!status) {
-                        status = Loop_Write_Manipulated_Variable_Direct(
-                            object_instance, member, value, priority);
-                    } else {
-                        Loop_Write_Property_Notify(
-                            object_instance, status, &Loop_Queue_Write_Data);
-                    }
+                    Loop_Write_Property_Notify(
+                        object_instance, status, wp_data);
+                    Loop_Queue_Nesting--;
                 }
             } else {
                 status = Loop_Write_Manipulated_Variable_Direct(

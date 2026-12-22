@@ -1284,15 +1284,15 @@ static bool Command_Action_Write(BACNET_ACTION_LIST *pAction)
                     (pAction->Priority <= BACNET_MAX_PRIORITY))
             ? pAction->Priority
             : BACNET_NO_PRIORITY;
-        status = Write_Property_Queue_Callback(
-            BACNET_MAX_INSTANCE, pAction->Object_Id.type,
-            pAction->Object_Id.instance, pAction->Property_Identifier,
-            pAction->Property_Value.data,
-            (uint16_t)pAction->Property_Value.data_len, priority,
-            pAction->Property_Array_Index);
-        if (!status && ((size_t)pAction->Property_Value.data_len > 64U)) {
-            /* Queue copy is limited; keep oversized actions in order. */
+        if ((size_t)pAction->Property_Value.data_len > MAX_APDU) {
             status = Command_Action_Write_Direct(pAction);
+        } else {
+            status = Write_Property_Queue_Callback(
+                BACNET_MAX_INSTANCE, pAction->Object_Id.type,
+                pAction->Object_Id.instance, pAction->Property_Identifier,
+                pAction->Property_Value.data,
+                (uint16_t)pAction->Property_Value.data_len, priority,
+                pAction->Property_Array_Index);
         }
     } else {
         status = Command_Action_Write_Direct(pAction);

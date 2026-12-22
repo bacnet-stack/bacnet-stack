@@ -150,7 +150,6 @@ static const int32_t Writable_Properties[] = {
    members can be written without a build dependency on those objects */
 static write_property_function Write_Property_Internal_Callback;
 static write_property_encoded_function Write_Property_Queue_Callback;
-static BACNET_WRITE_PROPERTY_DATA Schedule_Queue_Write_Data;
 
 /* forward declaration: used by Schedule_Write_Property() to treat a direct
    Present_Value write the same as an internally calculated change, per
@@ -2688,38 +2687,11 @@ Schedule_Write_Members(uint32_t object_instance, struct object_data *pObject)
                 if (!Schedule_Member_Target_Is_Local(&member)) {
                     continue;
                 }
-                if (!Write_Property_Queue_Callback(
-                        BACNET_MAX_INSTANCE, member.objectIdentifier.type,
-                        member.objectIdentifier.instance,
-                        member.propertyIdentifier, application_data,
-                        (uint16_t)application_data_len,
-                        pObject->Priority_For_Writing,
-                        (uint32_t)member.arrayIndex) &&
-                    Write_Property_Internal_Callback) {
-                    memset(
-                        &Schedule_Queue_Write_Data, 0,
-                        sizeof(Schedule_Queue_Write_Data));
-                    Schedule_Queue_Write_Data.object_type =
-                        member.objectIdentifier.type;
-                    Schedule_Queue_Write_Data.object_instance =
-                        member.objectIdentifier.instance;
-                    Schedule_Queue_Write_Data.object_property =
-                        member.propertyIdentifier;
-                    Schedule_Queue_Write_Data.array_index =
-                        (BACNET_ARRAY_INDEX)member.arrayIndex;
-                    Schedule_Queue_Write_Data.priority =
-                        pObject->Priority_For_Writing;
-                    Schedule_Queue_Write_Data.error_class =
-                        ERROR_CLASS_PROPERTY;
-                    Schedule_Queue_Write_Data.error_code = ERROR_CODE_SUCCESS;
-                    Schedule_Queue_Write_Data.application_data_len =
-                        application_data_len;
-                    memcpy(
-                        Schedule_Queue_Write_Data.application_data,
-                        application_data, (size_t)application_data_len);
-                    (void)Write_Property_Internal_Callback(
-                        &Schedule_Queue_Write_Data);
-                }
+                (void)Write_Property_Queue_Callback(
+                    BACNET_MAX_INSTANCE, member.objectIdentifier.type,
+                    member.objectIdentifier.instance, member.propertyIdentifier,
+                    application_data, (uint16_t)application_data_len,
+                    pObject->Priority_For_Writing, (uint32_t)member.arrayIndex);
             }
         }
     } else {
