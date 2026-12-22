@@ -162,6 +162,8 @@ bool bacnet_write_property_encoded_queue(
     uint32_t array_index);
 BACNET_STACK_EXPORT
 unsigned bacnet_read_write_drain_local(void);
+BACNET_STACK_EXPORT
+bool bacnet_read_write_local_processing(void);
 
 BACNET_STACK_EXPORT
 void bacnet_read_write_local_write_callback_set(

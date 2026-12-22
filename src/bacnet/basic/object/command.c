@@ -1290,7 +1290,8 @@ static bool Command_Action_Write(BACNET_ACTION_LIST *pAction)
             pAction->Property_Value.data,
             (uint16_t)pAction->Property_Value.data_len, priority,
             pAction->Property_Array_Index);
-        if (!status) {
+        if (!status && ((size_t)pAction->Property_Value.data_len > 64U)) {
+            /* Queue copy is limited; keep oversized actions in order. */
             status = Command_Action_Write_Direct(pAction);
         }
     } else {

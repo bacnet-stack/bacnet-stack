@@ -46,6 +46,8 @@ static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
 static const BACNET_OBJECT_TYPE Object_Type = OBJECT_TIMER;
 static write_property_function Write_Property_Internal_Callback;
 static write_property_encoded_function Write_Property_Queue_Callback;
+static uint8_t Timer_Queue_Application_Data[MAX_APDU];
+static BACNET_WRITE_PROPERTY_DATA Timer_Queue_Write_Data;
 /* Write Property notification callbacks for logging or other purposes */
 static struct timer_write_property_notification
     Write_Property_Notification_Head;
@@ -597,7 +599,6 @@ static bool Timer_Write_Members(
     const BACNET_TIMER_STATE_CHANGE_VALUE *value,
     uint8_t priority)
 {
-    uint8_t application_data[64] = { 0 };
     int application_data_len = 0;
     bool status = false;
     unsigned i = 0;
@@ -611,7 +612,8 @@ static bool Timer_Write_Members(
         pObject->Writeback_Active = true;
         if (Write_Property_Queue_Callback) {
             application_data_len = bacnet_timer_value_encode(
-                application_data, sizeof(application_data), value);
+                Timer_Queue_Application_Data,
+                sizeof(Timer_Queue_Application_Data), value);
             if (application_data_len > 0) {
                 for (i = 0; i < BACNET_TIMER_MANIPULATED_PROPERTIES_MAX; i++) {
                     pMember = &pObject->Manipulated_Properties[i];
@@ -623,13 +625,45 @@ static bool Timer_Write_Members(
                          BACNET_MAX_INSTANCE) &&
                         (pMember->objectIdentifier.instance !=
                          BACNET_MAX_INSTANCE)) {
+                        memset(
+                            &Timer_Queue_Write_Data, 0,
+                            sizeof(Timer_Queue_Write_Data));
+                        Timer_Queue_Write_Data.object_type =
+                            pMember->objectIdentifier.type;
+                        Timer_Queue_Write_Data.object_instance =
+                            pMember->objectIdentifier.instance;
+                        Timer_Queue_Write_Data.object_property =
+                            pMember->propertyIdentifier;
+                        Timer_Queue_Write_Data.array_index =
+                            pMember->arrayIndex;
+                        Timer_Queue_Write_Data.priority = priority;
+                        Timer_Queue_Write_Data.error_class =
+                            ERROR_CLASS_PROPERTY;
+                        Timer_Queue_Write_Data.error_code = ERROR_CODE_SUCCESS;
+                        memcpy(
+                            Timer_Queue_Write_Data.application_data,
+                            Timer_Queue_Application_Data,
+                            (size_t)application_data_len);
+                        Timer_Queue_Write_Data.application_data_len =
+                            application_data_len;
                         status = Write_Property_Queue_Callback(
                             pMember->deviceIdentifier.instance,
                             pMember->objectIdentifier.type,
                             pMember->objectIdentifier.instance,
-                            pMember->propertyIdentifier, application_data,
+                            pMember->propertyIdentifier,
+                            Timer_Queue_Application_Data,
                             (uint16_t)application_data_len, priority,
                             pMember->arrayIndex);
+                        if (!status && Write_Property_Internal_Callback) {
+                            status = write_property_bacnet_array_valid(
+                                &Timer_Queue_Write_Data);
+                            if (status) {
+                                status = Write_Property_Internal_Callback(
+                                    &Timer_Queue_Write_Data);
+                            }
+                        }
+                        Timer_Write_Property_Notify(
+                            object_instance, status, &Timer_Queue_Write_Data);
                     }
                 }
             } else {

@@ -69,6 +69,9 @@ static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
 /* Internal write property callback */
 static write_property_function Write_Property_Internal_Callback;
 static write_property_encoded_function Write_Property_Queue_Callback;
+/* encode buffer for the queued path; kept off the C stack */
+static uint8_t Channel_Queue_Application_Data[MAX_APDU];
+static BACNET_WRITE_PROPERTY_DATA Channel_Queue_Write_Data;
 /* Write Property notification callbacks for logging or other purposes */
 static struct channel_write_property_notification
     Write_Property_Notification_Head;
@@ -943,7 +946,6 @@ static bool Channel_Write_Members(
     uint8_t priority,
     bool *busy)
 {
-    uint8_t application_data[64] = { 0 };
     int application_data_len = 0;
     bool status = false;
     bool member_busy = false;
@@ -974,25 +976,68 @@ static bool Channel_Write_Members(
             if (pMember && (pMember->deviceIdentifier.type == OBJECT_DEVICE) &&
                 (pMember->deviceIdentifier.instance != BACNET_MAX_INSTANCE) &&
                 (pMember->objectIdentifier.instance != BACNET_MAX_INSTANCE)) {
+                memset(
+                    &Channel_Queue_Write_Data, 0,
+                    sizeof(Channel_Queue_Write_Data));
+                Channel_Queue_Write_Data.object_type =
+                    pMember->objectIdentifier.type;
+                Channel_Queue_Write_Data.object_instance =
+                    pMember->objectIdentifier.instance;
+                Channel_Queue_Write_Data.object_property =
+                    pMember->propertyIdentifier;
+                Channel_Queue_Write_Data.array_index = pMember->arrayIndex;
+                Channel_Queue_Write_Data.priority = priority;
+                Channel_Queue_Write_Data.error_class = ERROR_CLASS_PROPERTY;
+                Channel_Queue_Write_Data.error_code = ERROR_CODE_SUCCESS;
                 application_data_len = Channel_Write_Member_Value_Encode(
                     pMember->objectIdentifier.type, pMember->propertyIdentifier,
-                    pMember->arrayIndex, value, application_data,
-                    sizeof(application_data));
+                    pMember->arrayIndex, value, Channel_Queue_Application_Data,
+                    sizeof(Channel_Queue_Application_Data));
                 if (application_data_len > 0) {
+                    memcpy(
+                        Channel_Queue_Write_Data.application_data,
+                        Channel_Queue_Application_Data,
+                        (size_t)application_data_len);
+                    Channel_Queue_Write_Data.application_data_len =
+                        application_data_len;
                     status = Write_Property_Queue_Callback(
                         pMember->deviceIdentifier.instance,
                         pMember->objectIdentifier.type,
                         pMember->objectIdentifier.instance,
-                        pMember->propertyIdentifier, application_data,
+                        pMember->propertyIdentifier,
+                        Channel_Queue_Application_Data,
                         (uint16_t)application_data_len, priority,
                         pMember->arrayIndex);
+                    if (!status && Write_Property_Internal_Callback) {
+                        status = write_property_bacnet_array_valid(
+                            &Channel_Queue_Write_Data);
+                        if (status) {
+                            status = Write_Property_Internal_Callback(
+                                &Channel_Queue_Write_Data);
+                        }
+                    }
+                    if (!status &&
+                        (Channel_Queue_Write_Data.object_type ==
+                         OBJECT_CHANNEL)) {
+                        member_busy = true;
+                    }
                     if (!status) {
-                        pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
+                        if ((bacnet_null_application_decode(
+                                 Channel_Queue_Application_Data,
+                                 application_data_len) > 0)) {
+                            /* Null exception for mixed member lists */
+                        } else {
+                            pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
+                        }
                     }
                 } else {
                     status = false;
+                    Channel_Queue_Write_Data.error_code =
+                        ERROR_CODE_PARAMETER_OUT_OF_RANGE;
                     pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
                 }
+                Channel_Write_Property_Notify(
+                    object_instance, status, &Channel_Queue_Write_Data);
             }
         }
     } else {
