@@ -648,6 +648,37 @@ static bool bacnet_read_write_execute_local(
 }
 
 /**
+ * @brief Determine whether a queued request targets the local device
+ * @param target [in] queued request
+ * @return true if the request targets this device
+ */
+static bool
+bacnet_read_write_target_is_local(volatile const TARGET_DATA *target)
+{
+    bool local_target = false;
+#ifdef BAC_ROUTING
+    uint16_t saved_index = 0;
+#endif
+
+    if (!target) {
+        return false;
+    }
+#ifdef BAC_ROUTING
+    saved_index = Routed_Device_Object_Index();
+    if (target->routed_index_valid) {
+        (void)Set_Routed_Device_Object_Index(target->routed_index);
+    }
+#endif
+    local_target = (target->device_id == BACNET_MAX_INSTANCE) ||
+        (target->device_id == Device_Object_Instance_Number());
+#ifdef BAC_ROUTING
+    (void)Set_Routed_Device_Object_Index(saved_index);
+#endif
+
+    return local_target;
+}
+
+/**
  * @brief Handles the ReadProperty process
  * @param service_request [in] The contents of the service request.
  * @return true if the process is finished
@@ -659,30 +690,14 @@ static bool bacnet_read_write_process(volatile const TARGET_DATA *target)
     uint8_t application_data[16] = { 0 };
     int application_data_len = 0;
     bool send_write_request = false;
-    bool local_target = false;
-#ifdef BAC_ROUTING
-    uint16_t saved_index = 0;
-#endif
 
     switch (RW_State) {
         case BACNET_CLIENT_IDLE:
             mstimer_set(&Read_Write_Timer, apdu_timeout());
-            if (target->write_property && Local_Write_Callback) {
-#ifdef BAC_ROUTING
-                saved_index = Routed_Device_Object_Index();
-                if (target->routed_index_valid) {
-                    (void)Set_Routed_Device_Object_Index(target->routed_index);
-                }
-#endif
-                local_target = (target->device_id == BACNET_MAX_INSTANCE) ||
-                    (target->device_id == Device_Object_Instance_Number());
-#ifdef BAC_ROUTING
-                (void)Set_Routed_Device_Object_Index(saved_index);
-#endif
-                if (local_target) {
-                    (void)bacnet_read_write_execute_local(target, NULL, NULL);
-                    return true;
-                }
+            if (target->write_property && Local_Write_Callback &&
+                bacnet_read_write_target_is_local(target)) {
+                (void)bacnet_read_write_execute_local(target, NULL, NULL);
+                return true;
             }
             if (target->device_id < BACNET_MAX_INSTANCE) {
                 Error_Detected = false;
@@ -1422,9 +1437,9 @@ bool bacnet_write_property_encoded_queue(
 }
 
 /**
- * @brief Iteratively drain queued WriteProperty requests using static
- *  local write buffers. Stops at the first read request or after
- *  BACNET_READ_WRITE_DRAIN_LIMIT writes to prevent cyclic write loops.
+ * @brief Iteratively drain queued local WriteProperty requests using static
+ *  local write buffers. Stops at the first read request, remote write, or
+ *  after BACNET_READ_WRITE_DRAIN_LIMIT writes to prevent cyclic write loops.
  * @return number of write requests executed
  */
 unsigned bacnet_read_write_drain_local(void)
@@ -1442,7 +1457,8 @@ unsigned bacnet_read_write_drain_local(void)
     while ((count < BACNET_READ_WRITE_DRAIN_LIMIT) &&
            !Ringbuf_Empty(&Target_Data_Queue)) {
         target = (const TARGET_DATA *)Ringbuf_Peek(&Target_Data_Queue);
-        if (!target || !target->write_property) {
+        if (!target || !target->write_property ||
+            !bacnet_read_write_target_is_local(target)) {
             break;
         }
         memcpy(&target_copy, target, sizeof(target_copy));
