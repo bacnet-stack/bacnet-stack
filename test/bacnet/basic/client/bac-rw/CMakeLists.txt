@@ -31,7 +31,7 @@ include_directories(
     ${TST_DIR}/ztest/include
     )
 
-add_executable(${PROJECT_NAME}
+set(BAC_RW_TEST_SOURCES
     # File(s) under test
     ${SRC_DIR}/bacnet/basic/client/bac-rw.c
     # Support files and stubs (pathname alphabetical)
@@ -83,3 +83,17 @@ add_executable(${PROJECT_NAME}
     ${ZTST_DIR}/ztest_mock.c
     ${ZTST_DIR}/ztest.c
     )
+
+add_executable(${PROJECT_NAME} ${BAC_RW_TEST_SOURCES})
+
+add_executable(${PROJECT_NAME}_bac_routing ${BAC_RW_TEST_SOURCES})
+target_compile_definitions(${PROJECT_NAME}_bac_routing PRIVATE BAC_ROUTING)
+add_test(NAME build_${basename}_bac_routing
+    COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --config $<CONFIG>
+            --target ${PROJECT_NAME}_bac_routing)
+add_test(NAME test_${basename}_bac_routing
+    COMMAND $<TARGET_FILE:${PROJECT_NAME}_bac_routing>)
+set_tests_properties(test_${basename}_bac_routing PROPERTIES
+    FIXTURES_REQUIRED fixture_${basename}_bac_routing)
+set_tests_properties(build_${basename}_bac_routing PROPERTIES
+    FIXTURES_SETUP fixture_${basename}_bac_routing)

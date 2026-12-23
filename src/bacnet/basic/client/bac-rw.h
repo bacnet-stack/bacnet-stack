@@ -160,6 +160,7 @@ bool bacnet_write_property_encoded_queue(
     uint16_t application_data_len,
     uint8_t priority,
     uint32_t array_index,
+    bool *executed,
     BACNET_ERROR_CLASS *error_class,
     BACNET_ERROR_CODE *error_code);
 BACNET_STACK_EXPORT

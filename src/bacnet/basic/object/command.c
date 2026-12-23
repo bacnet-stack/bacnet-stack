@@ -1266,6 +1266,7 @@ static bool Command_Action_Write(BACNET_ACTION_LIST *pAction)
 {
     uint8_t priority;
     bool status = false;
+    bool executed = false;
 
     if (!pAction) {
         return false;
@@ -1287,12 +1288,16 @@ static bool Command_Action_Write(BACNET_ACTION_LIST *pAction)
         if ((size_t)pAction->Property_Value.data_len > MAX_APDU) {
             status = Command_Action_Write_Direct(pAction);
         } else {
+            executed = false;
             status = Write_Property_Queue_Callback(
                 BACNET_MAX_INSTANCE, pAction->Object_Id.type,
                 pAction->Object_Id.instance, pAction->Property_Identifier,
                 pAction->Property_Value.data,
                 (uint16_t)pAction->Property_Value.data_len, priority,
-                pAction->Property_Array_Index, NULL, NULL);
+                pAction->Property_Array_Index, &executed, NULL, NULL);
+            if (!status && !executed) {
+                status = Command_Action_Write_Direct(pAction);
+            }
         }
     } else {
         status = Command_Action_Write_Direct(pAction);

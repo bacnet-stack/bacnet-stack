@@ -607,6 +607,9 @@ static bool Timer_Write_Members(
     const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *pMember = NULL;
     uint8_t *application_data = NULL;
     BACNET_WRITE_PROPERTY_DATA *wp_data = NULL;
+    bool executed = false;
+    BACNET_ERROR_CLASS error_class = ERROR_CLASS_PROPERTY;
+    BACNET_ERROR_CODE error_code = ERROR_CODE_SUCCESS;
 
     if (pObject && value) {
         if (pObject->Writeback_Active) {
@@ -646,14 +649,28 @@ static bool Timer_Write_Members(
                         wp_data->error_class = ERROR_CLASS_PROPERTY;
                         wp_data->error_code = ERROR_CODE_SUCCESS;
                         wp_data->application_data_len = application_data_len;
+                        executed = false;
+                        error_class = ERROR_CLASS_PROPERTY;
+                        error_code = ERROR_CODE_SUCCESS;
                         status = Write_Property_Queue_Callback(
                             pMember->deviceIdentifier.instance,
                             pMember->objectIdentifier.type,
                             pMember->objectIdentifier.instance,
                             pMember->propertyIdentifier, application_data,
                             (uint16_t)application_data_len, priority,
-                            pMember->arrayIndex, &wp_data->error_class,
-                            &wp_data->error_code);
+                            pMember->arrayIndex, &executed, &error_class,
+                            &error_code);
+                        if (!status && !executed &&
+                            Write_Property_Internal_Callback) {
+                            status = write_property_bacnet_array_valid(wp_data);
+                            if (status) {
+                                status =
+                                    Write_Property_Internal_Callback(wp_data);
+                            }
+                        } else if (!status) {
+                            wp_data->error_class = error_class;
+                            wp_data->error_code = error_code;
+                        }
                         Timer_Write_Property_Notify(
                             object_instance, status, wp_data);
                     }

@@ -931,9 +931,13 @@ static bool Queue_Write_Property_Mock(
     uint16_t application_data_len,
     uint8_t priority,
     uint32_t array_index,
+    bool *executed,
     BACNET_ERROR_CLASS *error_class,
     BACNET_ERROR_CODE *error_code)
 {
+    if (executed) {
+        *executed = true;
+    }
     (void)error_class;
     (void)error_code;
     Queued_Write_Count++;
@@ -1011,6 +1015,89 @@ static void test_Timer_Queue_Callback(void)
     Timer_Cleanup();
 }
 
+static bool Queue_Write_Property_Fail(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    const uint8_t *application_data,
+    uint16_t application_data_len,
+    uint8_t priority,
+    uint32_t array_index,
+    bool *executed,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code)
+{
+    (void)device_id;
+    (void)object_type;
+    (void)object_instance;
+    (void)object_property;
+    (void)application_data;
+    (void)application_data_len;
+    (void)priority;
+    (void)array_index;
+    if (executed) {
+        *executed = true;
+    }
+    if (error_class) {
+        *error_class = ERROR_CLASS_PROPERTY;
+    }
+    if (error_code) {
+        *error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
+    }
+
+    return false;
+}
+
+/**
+ * @brief Test queued Timer writes notify observers with the callback error
+ */
+static void test_Timer_Queue_Callback_Error(void)
+{
+    const uint32_t instance = 126;
+    bool status = false;
+    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
+    BACNET_TIMER_STATE_CHANGE_VALUE value = { 0 };
+
+    Timer_Init();
+    Timer_Create(instance);
+    zassert_true(Timer_Valid_Instance(instance), NULL);
+    Write_Property_Notification.callback =
+        Timer_Write_Property_Notification_Callback;
+    Write_Property_Notification.next = NULL;
+    Timer_Write_Property_Notification_Add(&Write_Property_Notification);
+    Timer_Write_Property_Queue_Callback_Set(Queue_Write_Property_Fail);
+
+    member.deviceIdentifier.type = OBJECT_DEVICE;
+    member.deviceIdentifier.instance = 77;
+    member.objectIdentifier.type = OBJECT_BINARY_VALUE;
+    member.objectIdentifier.instance = 5;
+    member.propertyIdentifier = PROP_PRESENT_VALUE;
+    member.arrayIndex = BACNET_ARRAY_ALL;
+    status = Timer_Reference_List_Member_Element_Set(instance, 0, &member);
+    zassert_true(status, NULL);
+    value.tag = BACNET_APPLICATION_TAG_ENUMERATED;
+    value.type.Enumerated = BINARY_ACTIVE;
+    status = Timer_State_Change_Value_Set(
+        instance, TIMER_TRANSITION_IDLE_TO_RUNNING, &value);
+    zassert_true(status, NULL);
+
+    Write_Property_Notification_Status = true;
+    Write_Property_Notification_Data.error_code = ERROR_CODE_SUCCESS;
+    (void)Timer_Running_Set(instance, true);
+    zassert_false(Write_Property_Notification_Status, NULL);
+    zassert_equal(
+        Write_Property_Notification_Data.error_class, ERROR_CLASS_PROPERTY,
+        NULL);
+    zassert_equal(
+        Write_Property_Notification_Data.error_code,
+        ERROR_CODE_WRITE_ACCESS_DENIED, NULL);
+
+    Timer_Write_Property_Queue_Callback_Set(NULL);
+    zassert_true(Timer_Delete(instance), NULL);
+    Timer_Cleanup();
+}
+
 /**
  * @}
  */
@@ -1022,7 +1109,8 @@ void test_main(void)
         ztest_unit_test(test_Timer_Name_Description_Write),
         ztest_unit_test(test_Timer_Operation),
         ztest_unit_test(test_Timer_Self_Reference_Reentrant_Write),
-        ztest_unit_test(test_Timer_Queue_Callback));
+        ztest_unit_test(test_Timer_Queue_Callback),
+        ztest_unit_test(test_Timer_Queue_Callback_Error));
 
     ztest_run_test_suite(timer_tests);
 }

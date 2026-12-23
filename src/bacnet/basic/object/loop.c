@@ -2262,6 +2262,9 @@ static bool Loop_Write_Manipulated_Variable(
     bool status = false;
     uint8_t nest = 0;
     BACNET_WRITE_PROPERTY_DATA *wp_data = NULL;
+    bool executed = false;
+    BACNET_ERROR_CLASS error_class = ERROR_CLASS_PROPERTY;
+    BACNET_ERROR_CODE error_code = ERROR_CODE_SUCCESS;
 
     if (pObject) {
         member = &pObject->Manipulated_Variable_Reference;
@@ -2290,13 +2293,26 @@ static bool Loop_Write_Manipulated_Variable(
                     wp_data->error_class = ERROR_CLASS_PROPERTY;
                     wp_data->error_code = ERROR_CODE_SUCCESS;
                     wp_data->application_data_len = application_data_len;
+                    executed = false;
+                    error_class = ERROR_CLASS_PROPERTY;
+                    error_code = ERROR_CODE_SUCCESS;
                     status = Write_Property_Queue_Callback(
                         BACNET_MAX_INSTANCE, member->object_identifier.type,
                         member->object_identifier.instance,
                         member->property_identifier, wp_data->application_data,
                         (uint16_t)application_data_len, priority,
-                        member->property_array_index, &wp_data->error_class,
-                        &wp_data->error_code);
+                        member->property_array_index, &executed, &error_class,
+                        &error_code);
+                    if (!status && !executed &&
+                        Write_Property_Internal_Callback) {
+                        status = write_property_bacnet_array_valid(wp_data);
+                        if (status) {
+                            status = Write_Property_Internal_Callback(wp_data);
+                        }
+                    } else if (!status) {
+                        wp_data->error_class = error_class;
+                        wp_data->error_code = error_code;
+                    }
                     Loop_Write_Property_Notify(
                         object_instance, status, wp_data);
                 }

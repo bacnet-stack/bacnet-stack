@@ -955,6 +955,9 @@ static bool Channel_Write_Members(
     const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *pMember = NULL;
     uint8_t *application_data = NULL;
     BACNET_WRITE_PROPERTY_DATA *wp_data = NULL;
+    bool executed = false;
+    BACNET_ERROR_CLASS error_class = ERROR_CLASS_PROPERTY;
+    BACNET_ERROR_CODE error_code = ERROR_CODE_SUCCESS;
 
     if (!pObject) {
         return false;
@@ -1005,14 +1008,27 @@ static bool Channel_Write_Members(
                     pMember->arrayIndex, value, application_data, MAX_APDU);
                 if (application_data_len > 0) {
                     wp_data->application_data_len = application_data_len;
+                    executed = false;
+                    error_class = ERROR_CLASS_PROPERTY;
+                    error_code = ERROR_CODE_SUCCESS;
                     status = Write_Property_Queue_Callback(
                         pMember->deviceIdentifier.instance,
                         pMember->objectIdentifier.type,
                         pMember->objectIdentifier.instance,
                         pMember->propertyIdentifier, application_data,
                         (uint16_t)application_data_len, priority,
-                        pMember->arrayIndex, &wp_data->error_class,
-                        &wp_data->error_code);
+                        pMember->arrayIndex, &executed, &error_class,
+                        &error_code);
+                    if (!status && !executed &&
+                        Write_Property_Internal_Callback) {
+                        status = write_property_bacnet_array_valid(wp_data);
+                        if (status) {
+                            status = Write_Property_Internal_Callback(wp_data);
+                        }
+                    } else if (!status) {
+                        wp_data->error_class = error_class;
+                        wp_data->error_code = error_code;
+                    }
                     if (!status && (wp_data->object_type == OBJECT_CHANNEL) &&
                         (wp_data->error_class == ERROR_CLASS_OBJECT) &&
                         (wp_data->error_code == ERROR_CODE_BUSY)) {
