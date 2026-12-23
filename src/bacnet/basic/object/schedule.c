@@ -2691,7 +2691,8 @@ Schedule_Write_Members(uint32_t object_instance, struct object_data *pObject)
                     BACNET_MAX_INSTANCE, member.objectIdentifier.type,
                     member.objectIdentifier.instance, member.propertyIdentifier,
                     application_data, (uint16_t)application_data_len,
-                    pObject->Priority_For_Writing, (uint32_t)member.arrayIndex);
+                    pObject->Priority_For_Writing, (uint32_t)member.arrayIndex,
+                    NULL, NULL);
             }
         }
     } else {

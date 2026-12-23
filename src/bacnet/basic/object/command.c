@@ -1292,7 +1292,7 @@ static bool Command_Action_Write(BACNET_ACTION_LIST *pAction)
                 pAction->Object_Id.instance, pAction->Property_Identifier,
                 pAction->Property_Value.data,
                 (uint16_t)pAction->Property_Value.data_len, priority,
-                pAction->Property_Array_Index);
+                pAction->Property_Array_Index, NULL, NULL);
         }
     } else {
         status = Command_Action_Write_Direct(pAction);

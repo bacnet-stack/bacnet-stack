@@ -46,8 +46,6 @@ static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
 static const BACNET_OBJECT_TYPE Object_Type = OBJECT_TIMER;
 static write_property_function Write_Property_Internal_Callback;
 static write_property_encoded_function Write_Property_Queue_Callback;
-static uint8_t Timer_Queue_Application_Data[BACNET_WRITE_PROPERTY_NESTING_MAX]
-                                           [MAX_APDU];
 static BACNET_WRITE_PROPERTY_DATA
     Timer_Queue_Write_Data[BACNET_WRITE_PROPERTY_NESTING_MAX];
 static uint8_t Timer_Queue_Nesting;
@@ -623,8 +621,9 @@ static bool Timer_Write_Members(
             }
             nest = Timer_Queue_Nesting;
             Timer_Queue_Nesting++;
-            application_data = Timer_Queue_Application_Data[nest];
             wp_data = &Timer_Queue_Write_Data[nest];
+            memset(wp_data, 0, sizeof(*wp_data));
+            application_data = wp_data->application_data;
             application_data_len =
                 bacnet_timer_value_encode(application_data, MAX_APDU, value);
             if (application_data_len > 0) {
@@ -638,7 +637,6 @@ static bool Timer_Write_Members(
                          BACNET_MAX_INSTANCE) &&
                         (pMember->objectIdentifier.instance !=
                          BACNET_MAX_INSTANCE)) {
-                        memset(wp_data, 0, sizeof(*wp_data));
                         wp_data->object_type = pMember->objectIdentifier.type;
                         wp_data->object_instance =
                             pMember->objectIdentifier.instance;
@@ -647,9 +645,6 @@ static bool Timer_Write_Members(
                         wp_data->priority = priority;
                         wp_data->error_class = ERROR_CLASS_PROPERTY;
                         wp_data->error_code = ERROR_CODE_SUCCESS;
-                        memcpy(
-                            wp_data->application_data, application_data,
-                            (size_t)application_data_len);
                         wp_data->application_data_len = application_data_len;
                         status = Write_Property_Queue_Callback(
                             pMember->deviceIdentifier.instance,
@@ -657,7 +652,8 @@ static bool Timer_Write_Members(
                             pMember->objectIdentifier.instance,
                             pMember->propertyIdentifier, application_data,
                             (uint16_t)application_data_len, priority,
-                            pMember->arrayIndex);
+                            pMember->arrayIndex, &wp_data->error_class,
+                            &wp_data->error_code);
                         Timer_Write_Property_Notify(
                             object_instance, status, wp_data);
                     }

@@ -109,9 +109,6 @@ static BACNET_WRITE_PROPERTY_DATA
 /* prevent re-entry while a local write or result callback is running */
 static bool Local_Write_Processing;
 static uint8_t Local_Write_Nesting;
-static bool Last_Local_Write_Executed;
-static BACNET_ERROR_CLASS Last_Local_Write_Error_Class;
-static BACNET_ERROR_CODE Last_Local_Write_Error_Code;
 /* the invoke id is needed to filter incoming messages */
 static uint8_t Request_Invoke_ID;
 static BACNET_ADDRESS Target_Address;
@@ -550,9 +547,14 @@ static int bacnet_read_write_encode_local(
  * @brief Execute a queued local WriteProperty using static Local_Write_Data
  *  so callers avoid placing BACNET_WRITE_PROPERTY_DATA on the C stack.
  * @param target [in] queued write request targeting the local device
+ * @param error_class [out] optional WriteProperty error class
+ * @param error_code [out] optional WriteProperty error code
  * @return true if the local write succeeded
  */
-static bool bacnet_read_write_execute_local(volatile const TARGET_DATA *target)
+static bool bacnet_read_write_execute_local(
+    volatile const TARGET_DATA *target,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code)
 {
     bool status = false;
     int len = 0;
@@ -623,15 +625,20 @@ static bool bacnet_read_write_execute_local(volatile const TARGET_DATA *target)
         wp_data->error_code = ERROR_CODE_INVALID_DATA_TYPE;
     }
 #endif
-    /* Local writes report completion via bacnet_read_write_result_callback;
-       leave Error_Detected clear so bacnet_read_write_task() does not invoke
-       the ReadProperty error callback. */
-    Error_Detected = false;
-    Error_Class = wp_data->error_class;
-    Error_Code = wp_data->error_code;
-    Last_Local_Write_Executed = true;
-    Last_Local_Write_Error_Class = wp_data->error_class;
-    Last_Local_Write_Error_Code = wp_data->error_code;
+    /* Local writes report completion via bacnet_read_write_result_callback.
+       Keep a remote transaction error intact while that request is active. */
+    if ((RW_State == BACNET_CLIENT_IDLE) ||
+        (RW_State == BACNET_CLIENT_FINISHED)) {
+        Error_Detected = false;
+        Error_Class = wp_data->error_class;
+        Error_Code = wp_data->error_code;
+    }
+    if (error_class) {
+        *error_class = wp_data->error_class;
+    }
+    if (error_code) {
+        *error_code = wp_data->error_code;
+    }
     if (bacnet_read_write_result_callback) {
         bacnet_read_write_result_callback(device_id, status, wp_data);
     }
@@ -652,15 +659,30 @@ static bool bacnet_read_write_process(volatile const TARGET_DATA *target)
     uint8_t application_data[16] = { 0 };
     int application_data_len = 0;
     bool send_write_request = false;
+    bool local_target = false;
+#ifdef BAC_ROUTING
+    uint16_t saved_index = 0;
+#endif
 
     switch (RW_State) {
         case BACNET_CLIENT_IDLE:
             mstimer_set(&Read_Write_Timer, apdu_timeout());
-            if (target->write_property && Local_Write_Callback &&
-                ((target->device_id == BACNET_MAX_INSTANCE) ||
-                 (target->device_id == Device_Object_Instance_Number()))) {
-                (void)bacnet_read_write_execute_local(target);
-                return true;
+            if (target->write_property && Local_Write_Callback) {
+#ifdef BAC_ROUTING
+                saved_index = Routed_Device_Object_Index();
+                if (target->routed_index_valid) {
+                    (void)Set_Routed_Device_Object_Index(target->routed_index);
+                }
+#endif
+                local_target = (target->device_id == BACNET_MAX_INSTANCE) ||
+                    (target->device_id == Device_Object_Instance_Number());
+#ifdef BAC_ROUTING
+                (void)Set_Routed_Device_Object_Index(saved_index);
+#endif
+                if (local_target) {
+                    (void)bacnet_read_write_execute_local(target, NULL, NULL);
+                    return true;
+                }
             }
             if (target->device_id < BACNET_MAX_INSTANCE) {
                 Error_Detected = false;
@@ -1302,7 +1324,9 @@ bool bacnet_write_property_abstract_syntax_queue(
  * @param application_data_len - number of bytes at @p application_data
  * @param priority - BACnet priority for writing 1..16, or 0 if not set
  * @param array_index [in] Optional array index or BACNET_ARRAY_ALL
- * @return true if added, false if invalid size or queue full
+ * @param error_class [out] optional WriteProperty error class
+ * @param error_code [out] optional WriteProperty error code
+ * @return true if the local write succeeded, or if a remote request was queued
  */
 bool bacnet_write_property_encoded_queue(
     uint32_t device_id,
@@ -1312,14 +1336,25 @@ bool bacnet_write_property_encoded_queue(
     const uint8_t *application_data,
     uint16_t application_data_len,
     uint8_t priority,
-    uint32_t array_index)
+    uint32_t array_index,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code)
 {
     bool status = false;
+    bool acquired_guard = false;
     TARGET_DATA target = { 0 };
     uint16_t payload_limit;
 
-    Last_Local_Write_Executed = false;
+    if (error_class) {
+        *error_class = ERROR_CLASS_PROPERTY;
+    }
+    if (error_code) {
+        *error_code = ERROR_CODE_SUCCESS;
+    }
     if (!application_data || (application_data_len == 0)) {
+        if (error_code) {
+            *error_code = ERROR_CODE_REJECT_MISSING_REQUIRED_PARAMETER;
+        }
         return false;
     }
     payload_limit = bacnet_read_write_payload_limit();
@@ -1327,9 +1362,18 @@ bool bacnet_write_property_encoded_queue(
         /* Execute immediately so writer objects keep synchronous results
            without placing BACNET_WRITE_PROPERTY_DATA on the C stack. */
         if (application_data_len > sizeof(Local_Write_Data.application_data)) {
+            if (error_code) {
+                *error_code = ERROR_CODE_REJECT_BUFFER_OVERFLOW;
+            }
             return false;
         }
         if (Local_Write_Nesting >= BACNET_WRITE_PROPERTY_NESTING_MAX) {
+            if (error_class) {
+                *error_class = ERROR_CLASS_OBJECT;
+            }
+            if (error_code) {
+                *error_code = ERROR_CODE_BUSY;
+            }
             return false;
         }
         target.write_property = true;
@@ -1344,15 +1388,22 @@ bool bacnet_write_property_encoded_queue(
         target.type.Abstract_Syntax.value = application_data;
         target.type.Abstract_Syntax.length = application_data_len;
         bacnet_read_write_capture_route(&target);
-        Local_Write_Processing = true;
-        status = bacnet_read_write_execute_local(&target);
-        if (Local_Write_Nesting == 0) {
+        acquired_guard = !Local_Write_Processing;
+        if (acquired_guard) {
+            Local_Write_Processing = true;
+        }
+        status =
+            bacnet_read_write_execute_local(&target, error_class, error_code);
+        if (acquired_guard && (Local_Write_Nesting == 0)) {
             Local_Write_Processing = false;
             (void)bacnet_read_write_drain_local();
         }
         return status;
     }
     if (application_data_len > payload_limit) {
+        if (error_code) {
+            *error_code = ERROR_CODE_REJECT_BUFFER_OVERFLOW;
+        }
         return false;
     }
     target.write_property = true;
@@ -1382,8 +1433,9 @@ unsigned bacnet_read_write_drain_local(void)
     TARGET_DATA target_copy;
     const TARGET_DATA *target;
 
-    if (!Local_Write_Callback || (RW_State != BACNET_CLIENT_IDLE) ||
-        Local_Write_Processing) {
+    if (!Local_Write_Callback || Local_Write_Processing ||
+        ((RW_State != BACNET_CLIENT_IDLE) &&
+         (RW_State != BACNET_CLIENT_FINISHED))) {
         return 0;
     }
     Local_Write_Processing = true;
@@ -1395,7 +1447,7 @@ unsigned bacnet_read_write_drain_local(void)
         }
         memcpy(&target_copy, target, sizeof(target_copy));
         Ringbuf_Pop(&Target_Data_Queue, NULL);
-        (void)bacnet_read_write_execute_local(&target_copy);
+        (void)bacnet_read_write_execute_local(&target_copy, NULL, NULL);
         count++;
     }
     Local_Write_Processing = false;
@@ -1410,31 +1462,6 @@ unsigned bacnet_read_write_drain_local(void)
 bool bacnet_read_write_local_processing(void)
 {
     return Local_Write_Processing;
-}
-
-/**
- * @brief Report whether the last encoded local write executed
- * @return true if the last encoded request ran the local callback
- */
-bool bacnet_read_write_local_write_executed(void)
-{
-    return Last_Local_Write_Executed;
-}
-
-/**
- * @brief Get the error class and code from the last local write
- * @param error_class [out] last local write error class, or NULL
- * @param error_code [out] last local write error code, or NULL
- */
-void bacnet_read_write_local_write_result_get(
-    BACNET_ERROR_CLASS *error_class, BACNET_ERROR_CODE *error_code)
-{
-    if (error_class) {
-        *error_class = Last_Local_Write_Error_Class;
-    }
-    if (error_code) {
-        *error_code = Last_Local_Write_Error_Code;
-    }
 }
 
 /**

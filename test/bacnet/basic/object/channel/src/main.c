@@ -658,11 +658,8 @@ static void test_Channel_Command_Busy(void)
     Channel_Cleanup();
 }
 
-extern bool Bacnet_Read_Write_Local_Write_Executed;
-extern BACNET_ERROR_CLASS Bacnet_Read_Write_Local_Error_Class;
-extern BACNET_ERROR_CODE Bacnet_Read_Write_Local_Error_Code;
-
 static uint32_t Queue_Notify_Member_Instance[8];
+static BACNET_ERROR_CODE Queue_Notify_Error_Code[8];
 static unsigned Queue_Notify_Count;
 static bool Channel_Queue_Write(
     uint32_t device_id,
@@ -672,7 +669,9 @@ static bool Channel_Queue_Write(
     const uint8_t *application_data,
     uint16_t application_data_len,
     uint8_t priority,
-    uint32_t array_index)
+    uint32_t array_index,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code)
 {
     BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
     bool status;
@@ -685,10 +684,13 @@ static bool Channel_Queue_Write(
     wp_data.priority = priority;
     wp_data.application_data_len = application_data_len;
     memcpy(wp_data.application_data, application_data, application_data_len);
-    Bacnet_Read_Write_Local_Write_Executed = true;
     status = Write_Property_Recursive(&wp_data);
-    Bacnet_Read_Write_Local_Error_Class = wp_data.error_class;
-    Bacnet_Read_Write_Local_Error_Code = wp_data.error_code;
+    if (error_class) {
+        *error_class = wp_data.error_class;
+    }
+    if (error_code) {
+        *error_code = wp_data.error_code;
+    }
 
     return status;
 }
@@ -701,6 +703,7 @@ static void Channel_Queue_Notification_Callback(
     if (wp_data && (Queue_Notify_Count < 8)) {
         Queue_Notify_Member_Instance[Queue_Notify_Count] =
             wp_data->object_instance;
+        Queue_Notify_Error_Code[Queue_Notify_Count] = wp_data->error_code;
         Queue_Notify_Count++;
     }
 }
@@ -723,7 +726,6 @@ static void test_Channel_Queue_Callback(void)
     zassert_equal(Channel_Create(channel_b), channel_b, NULL);
     Write_Property_Recursive_Count = 0;
     Write_Property_Reject_Non_Channel = true;
-    Bacnet_Read_Write_Local_Write_Executed = false;
     Channel_Write_Property_Queue_Callback_Set(Channel_Queue_Write);
     notification.callback = Channel_Queue_Notification_Callback;
     Channel_Write_Property_Notification_Add(&notification);
@@ -763,6 +765,7 @@ static void test_Channel_Queue_Callback(void)
     zassert_true(Queue_Notify_Count >= 3, NULL);
     /* B writes AO-1 first; A then notifies Channel-B, not the nested output */
     zassert_equal(Queue_Notify_Member_Instance[0], 1, NULL);
+    zassert_equal(Queue_Notify_Error_Code[0], ERROR_CODE_OTHER, NULL);
     zassert_equal(Queue_Notify_Member_Instance[1], channel_b, NULL);
     zassert_equal(Queue_Notify_Member_Instance[2], 2, NULL);
 

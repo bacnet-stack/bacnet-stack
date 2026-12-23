@@ -930,8 +930,12 @@ static bool Queue_Write_Property_Mock(
     const uint8_t *application_data,
     uint16_t application_data_len,
     uint8_t priority,
-    uint32_t array_index)
+    uint32_t array_index,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code)
 {
+    (void)error_class;
+    (void)error_code;
     Queued_Write_Count++;
     Queued_Device_ID = device_id;
     Queued_Object_Type = object_type;

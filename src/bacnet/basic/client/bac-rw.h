@@ -159,16 +159,13 @@ bool bacnet_write_property_encoded_queue(
     const uint8_t *application_data,
     uint16_t application_data_len,
     uint8_t priority,
-    uint32_t array_index);
+    uint32_t array_index,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code);
 BACNET_STACK_EXPORT
 unsigned bacnet_read_write_drain_local(void);
 BACNET_STACK_EXPORT
 bool bacnet_read_write_local_processing(void);
-BACNET_STACK_EXPORT
-bool bacnet_read_write_local_write_executed(void);
-BACNET_STACK_EXPORT
-void bacnet_read_write_local_write_result_get(
-    BACNET_ERROR_CLASS *error_class, BACNET_ERROR_CODE *error_code);
 
 BACNET_STACK_EXPORT
 void bacnet_read_write_local_write_callback_set(

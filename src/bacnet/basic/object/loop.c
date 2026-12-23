@@ -2257,7 +2257,6 @@ static bool Loop_Write_Manipulated_Variable(
     float value,
     uint8_t priority)
 {
-    uint8_t application_data[8] = { 0 };
     int application_data_len = 0;
     BACNET_OBJECT_PROPERTY_REFERENCE *member;
     bool status = false;
@@ -2272,17 +2271,16 @@ static bool Loop_Write_Manipulated_Variable(
             pObject->Controlled_Variable_Value = value;
         } else if (!Object_Property_Reference_Empty(member)) {
             if (Write_Property_Queue_Callback) {
+                if (Loop_Queue_Nesting >= BACNET_WRITE_PROPERTY_NESTING_MAX) {
+                    return false;
+                }
+                nest = Loop_Queue_Nesting;
+                Loop_Queue_Nesting++;
+                wp_data = &Loop_Queue_Write_Data[nest];
+                memset(wp_data, 0, sizeof(*wp_data));
                 application_data_len =
-                    encode_application_real(application_data, value);
+                    encode_application_real(wp_data->application_data, value);
                 if (application_data_len > 0) {
-                    if (Loop_Queue_Nesting >=
-                        BACNET_WRITE_PROPERTY_NESTING_MAX) {
-                        return false;
-                    }
-                    nest = Loop_Queue_Nesting;
-                    Loop_Queue_Nesting++;
-                    wp_data = &Loop_Queue_Write_Data[nest];
-                    memset(wp_data, 0, sizeof(*wp_data));
                     wp_data->object_type = member->object_identifier.type;
                     wp_data->object_instance =
                         member->object_identifier.instance;
@@ -2291,20 +2289,18 @@ static bool Loop_Write_Manipulated_Variable(
                     wp_data->priority = priority;
                     wp_data->error_class = ERROR_CLASS_PROPERTY;
                     wp_data->error_code = ERROR_CODE_SUCCESS;
-                    memcpy(
-                        wp_data->application_data, application_data,
-                        (size_t)application_data_len);
                     wp_data->application_data_len = application_data_len;
                     status = Write_Property_Queue_Callback(
                         BACNET_MAX_INSTANCE, member->object_identifier.type,
                         member->object_identifier.instance,
-                        member->property_identifier, application_data,
+                        member->property_identifier, wp_data->application_data,
                         (uint16_t)application_data_len, priority,
-                        member->property_array_index);
+                        member->property_array_index, &wp_data->error_class,
+                        &wp_data->error_code);
                     Loop_Write_Property_Notify(
                         object_instance, status, wp_data);
-                    Loop_Queue_Nesting--;
                 }
+                Loop_Queue_Nesting--;
             } else {
                 status = Loop_Write_Manipulated_Variable_Direct(
                     object_instance, member, value, priority);

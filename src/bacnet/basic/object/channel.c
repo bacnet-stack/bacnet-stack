@@ -29,7 +29,6 @@
 #endif
 /* BACnet Stack Objects */
 #include "bacnet/basic/object/device.h"
-#include "bacnet/basic/client/bac-rw.h"
 /* me! */
 #include "bacnet/basic/object/channel.h"
 
@@ -70,9 +69,7 @@ static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
 /* Internal write property callback */
 static write_property_function Write_Property_Internal_Callback;
 static write_property_encoded_function Write_Property_Queue_Callback;
-/* encode buffers for the queued path; one slot per nested invocation */
-static uint8_t Channel_Queue_Application_Data[BACNET_WRITE_PROPERTY_NESTING_MAX]
-                                             [MAX_APDU];
+/* request records for the queued path; one slot per nested invocation */
 static BACNET_WRITE_PROPERTY_DATA
     Channel_Queue_Write_Data[BACNET_WRITE_PROPERTY_NESTING_MAX];
 static uint8_t Channel_Queue_Nesting;
@@ -979,13 +976,17 @@ static bool Channel_Write_Members(
 
     if (Write_Property_Queue_Callback) {
         if (Channel_Queue_Nesting >= BACNET_WRITE_PROPERTY_NESTING_MAX) {
+            pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
             pObject->Writeback_Active = false;
+            if (busy) {
+                *busy = true;
+            }
             return false;
         }
         nest = Channel_Queue_Nesting;
         Channel_Queue_Nesting++;
-        application_data = Channel_Queue_Application_Data[nest];
         wp_data = &Channel_Queue_Write_Data[nest];
+        application_data = wp_data->application_data;
         for (m = 0; m < (unsigned)Keylist_Count(pObject->Members); m++) {
             pMember = Keylist_Data_Index(pObject->Members, (int)m);
             if (pMember && (pMember->deviceIdentifier.type == OBJECT_DEVICE) &&
@@ -1003,9 +1004,6 @@ static bool Channel_Write_Members(
                     pMember->objectIdentifier.type, pMember->propertyIdentifier,
                     pMember->arrayIndex, value, application_data, MAX_APDU);
                 if (application_data_len > 0) {
-                    memcpy(
-                        wp_data->application_data, application_data,
-                        (size_t)application_data_len);
                     wp_data->application_data_len = application_data_len;
                     status = Write_Property_Queue_Callback(
                         pMember->deviceIdentifier.instance,
@@ -1013,17 +1011,8 @@ static bool Channel_Write_Members(
                         pMember->objectIdentifier.instance,
                         pMember->propertyIdentifier, application_data,
                         (uint16_t)application_data_len, priority,
-                        pMember->arrayIndex);
-                    if (!status && !bacnet_read_write_local_write_executed() &&
-                        Write_Property_Internal_Callback) {
-                        status = write_property_bacnet_array_valid(wp_data);
-                        if (status) {
-                            status = Write_Property_Internal_Callback(wp_data);
-                        }
-                    } else if (!status) {
-                        bacnet_read_write_local_write_result_get(
-                            &wp_data->error_class, &wp_data->error_code);
-                    }
+                        pMember->arrayIndex, &wp_data->error_class,
+                        &wp_data->error_code);
                     if (!status && (wp_data->object_type == OBJECT_CHANNEL) &&
                         (wp_data->error_class == ERROR_CLASS_OBJECT) &&
                         (wp_data->error_code == ERROR_CODE_BUSY)) {

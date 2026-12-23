@@ -58,6 +58,8 @@ typedef bool (*write_property_function)(BACNET_WRITE_PROPERTY_DATA *wp_data);
  * @param application_data_len - number of encoded bytes
  * @param priority - BACnet priority 1..16, or BACNET_NO_PRIORITY (0)
  * @param array_index - array index or BACNET_ARRAY_ALL
+ * @param error_class - optional WriteProperty error class result
+ * @param error_code - optional WriteProperty error code result
  * @return true if the local write succeeded, or if a remote request was queued
  */
 typedef bool (*write_property_encoded_function)(
@@ -68,7 +70,9 @@ typedef bool (*write_property_encoded_function)(
     const uint8_t *application_data,
     uint16_t application_data_len,
     uint8_t priority,
-    uint32_t array_index);
+    uint32_t array_index,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code);
 
 /**
  * @brief API to see if an object property is a member of this object instance
