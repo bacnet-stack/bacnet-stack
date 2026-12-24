@@ -47,6 +47,39 @@ typedef struct BACnet_Write_Property_Data {
 typedef bool (*write_property_function)(BACNET_WRITE_PROPERTY_DATA *wp_data);
 
 /**
+ * @brief API to queue an encoded WriteProperty request without allocating a
+ *  BACNET_WRITE_PROPERTY_DATA buffer on the caller's C stack.
+ *  When a local write executor is installed, the request runs on the local
+ *  device even if device_id names another device. Remote queueing is
+ *  available only when no local executor is installed.
+ * @param device_id - target device instance number, or BACNET_MAX_INSTANCE
+ *  for the local device
+ * @param object_type - target BACnet object type
+ * @param object_instance - target object instance number
+ * @param object_property - target property identifier
+ * @param application_data - encoded application data bytes
+ * @param application_data_len - number of encoded bytes
+ * @param priority - BACnet priority 1..16, or BACNET_NO_PRIORITY (0)
+ * @param array_index - array index or BACNET_ARRAY_ALL
+ * @param executed - optional output: true if the write ran to completion
+ * @param error_class - optional output: error class from an executed write
+ * @param error_code - optional output: error code from an executed write
+ * @return true if the local write succeeded, or if a remote request was queued
+ */
+typedef bool (*write_property_encoded_function)(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    const uint8_t *application_data,
+    uint16_t application_data_len,
+    uint8_t priority,
+    uint32_t array_index,
+    bool *executed,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code);
+
+/**
  * @brief API to see if an object property is a member of this object instance
  * @param object_type - object type of the object
  * @param object_instance - object-instance number of the object

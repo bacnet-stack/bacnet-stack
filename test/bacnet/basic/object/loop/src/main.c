@@ -458,6 +458,81 @@ static void test_Loop_Operation(void)
     /* cleanup all */
     Loop_Cleanup();
 }
+
+static bool Loop_Queue_Write_Fail(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    const uint8_t *application_data,
+    uint16_t application_data_len,
+    uint8_t priority,
+    uint32_t array_index,
+    bool *executed,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code)
+{
+    (void)device_id;
+    (void)object_type;
+    (void)object_instance;
+    (void)object_property;
+    (void)application_data;
+    (void)application_data_len;
+    (void)priority;
+    (void)array_index;
+    if (executed) {
+        *executed = true;
+    }
+    if (error_class) {
+        *error_class = ERROR_CLASS_PROPERTY;
+    }
+    if (error_code) {
+        *error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
+    }
+
+    return false;
+}
+
+/**
+ * @brief Test queued Loop writes notify observers with the callback error
+ */
+static void test_Loop_Queue_Callback_Error(void)
+{
+    const uint32_t instance = 124;
+    BACNET_OBJECT_PROPERTY_REFERENCE reference = { 0 };
+    uint32_t elapsed_time = 0;
+
+    Loop_Init();
+    Loop_Create(instance);
+    zassert_true(Loop_Valid_Instance(instance), NULL);
+    Loop_Read_Property_Internal_Callback_Set(Read_Property_Internal);
+    Loop_Write_Property_Queue_Callback_Set(Loop_Queue_Write_Fail);
+    Write_Property_Notification.callback =
+        Loop_Write_Property_Notification_Callback;
+    Write_Property_Notification.next = NULL;
+    Loop_Write_Property_Notification_Add(&Write_Property_Notification);
+    Loop_Update_Interval_Set(instance, 100);
+    reference.object_identifier.type = OBJECT_ANALOG_OUTPUT;
+    reference.object_identifier.instance = 1;
+    reference.property_identifier = PROP_PRESENT_VALUE;
+    reference.property_array_index = BACNET_ARRAY_ALL;
+    Loop_Manipulated_Variable_Reference_Set(instance, &reference);
+    Write_Property_Notification_Status = true;
+    Write_Property_Notification_Data.error_code = ERROR_CODE_SUCCESS;
+    elapsed_time = 100;
+    Loop_Timer(instance, elapsed_time);
+    zassert_false(Write_Property_Notification_Status, NULL);
+    zassert_equal(
+        Write_Property_Notification_Data.error_class, ERROR_CLASS_PROPERTY,
+        NULL);
+    zassert_equal(
+        Write_Property_Notification_Data.error_code,
+        ERROR_CODE_WRITE_ACCESS_DENIED, NULL);
+
+    Loop_Write_Property_Queue_Callback_Set(NULL);
+    zassert_true(Loop_Delete(instance), NULL);
+    Loop_Cleanup();
+}
 /**
  * @}
  */
@@ -466,7 +541,8 @@ void test_main(void)
 {
     ztest_test_suite(
         loop_tests, ztest_unit_test(test_Loop_Read_Write),
-        ztest_unit_test(test_Loop_Operation));
+        ztest_unit_test(test_Loop_Operation),
+        ztest_unit_test(test_Loop_Queue_Callback_Error));
 
     ztest_run_test_suite(loop_tests);
 }

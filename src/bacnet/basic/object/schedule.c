@@ -149,6 +149,7 @@ static const int32_t Writable_Properties[] = {
 /* registered by the Device object so List_Of_Object_Property_References
    members can be written without a build dependency on those objects */
 static write_property_function Write_Property_Internal_Callback;
+static write_property_encoded_function Write_Property_Queue_Callback;
 
 /* forward declaration: used by Schedule_Write_Property() to treat a direct
    Present_Value write the same as an internally calculated change, per
@@ -919,6 +920,17 @@ bool Schedule_Write_Every_Scheduled_Action(uint32_t object_instance)
 void Schedule_Write_Property_Internal_Callback_Set(write_property_function cb)
 {
     Write_Property_Internal_Callback = cb;
+}
+
+/**
+ * @brief Sets the callback used to queue encoded WriteProperty requests
+ *  without allocating BACNET_WRITE_PROPERTY_DATA on the C stack.
+ * @param cb - pointer to the queue callback function
+ */
+void Schedule_Write_Property_Queue_Callback_Set(
+    write_property_encoded_function cb)
+{
+    Write_Property_Queue_Callback = cb;
 }
 
 /**
@@ -2607,22 +2619,16 @@ static bool Schedule_Special_Event_In_Effect(
  * @param object_instance - object-instance number of the object
  * @param pObject - object instance data
  */
-static void
-Schedule_Write_Members(uint32_t object_instance, struct object_data *pObject)
+static void Schedule_Write_Members_Direct(
+    uint32_t object_instance, struct object_data *pObject)
 {
     BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
     BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
     unsigned i, count;
 
-    if (!pObject || !Write_Property_Internal_Callback) {
+    if (!Write_Property_Internal_Callback) {
         return;
     }
-    if (pObject->Writeback_Active) {
-        /* prevent recursive writeback (e.g. a member reference that
-           loops back into this Schedule object) */
-        return;
-    }
-    pObject->Writeback_Active = true;
     count = Schedule_List_Of_Object_Property_References_Count(object_instance);
     for (i = 0; i < count; i++) {
         if (!Schedule_List_Of_Object_Property_References(
@@ -2646,6 +2652,94 @@ Schedule_Write_Members(uint32_t object_instance, struct object_data *pObject)
         /* ignore individual failures - continue with the remaining
            members of the list */
         (void)Write_Property_Internal_Callback(&wp_data);
+    }
+}
+
+/**
+ * @brief Write one rejected Schedule member through the direct callback
+ * @param member [in] local object property reference
+ * @param application_data [in] encoded Present_Value
+ * @param application_data_len [in] encoded byte count
+ * @param priority [in] BACnet priority for writing
+ */
+static void Schedule_Write_Member_Direct_Fallback(
+    const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *member,
+    const uint8_t *application_data,
+    int application_data_len,
+    uint8_t priority)
+{
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+
+    if (!member || !application_data || (application_data_len <= 0) ||
+        !Write_Property_Internal_Callback) {
+        return;
+    }
+    wp_data.object_type = member->objectIdentifier.type;
+    wp_data.object_instance = member->objectIdentifier.instance;
+    wp_data.object_property = member->propertyIdentifier;
+    wp_data.array_index = (BACNET_ARRAY_INDEX)member->arrayIndex;
+    wp_data.priority = priority;
+    wp_data.error_class = ERROR_CLASS_PROPERTY;
+    wp_data.error_code = ERROR_CODE_SUCCESS;
+    wp_data.application_data_len = application_data_len;
+    memcpy(
+        wp_data.application_data, application_data,
+        (size_t)application_data_len);
+    if (write_property_bacnet_array_valid(&wp_data)) {
+        (void)Write_Property_Internal_Callback(&wp_data);
+    }
+}
+
+static void
+Schedule_Write_Members(uint32_t object_instance, struct object_data *pObject)
+{
+    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
+    uint8_t application_data[16] = { 0 };
+    int application_data_len;
+    unsigned i, count;
+    bool status = false;
+    bool executed = false;
+
+    if (!pObject ||
+        (!Write_Property_Internal_Callback && !Write_Property_Queue_Callback)) {
+        return;
+    }
+    if (pObject->Writeback_Active) {
+        /* prevent recursive writeback (e.g. a member reference that
+           loops back into this Schedule object) */
+        return;
+    }
+    pObject->Writeback_Active = true;
+    if (Write_Property_Queue_Callback) {
+        application_data_len = bacnet_primitive_value_encode(
+            application_data, &pObject->Present_Value);
+        if (application_data_len > 0) {
+            count = Schedule_List_Of_Object_Property_References_Count(
+                object_instance);
+            for (i = 0; i < count; i++) {
+                if (!Schedule_List_Of_Object_Property_References(
+                        object_instance, i, &member)) {
+                    continue;
+                }
+                if (!Schedule_Member_Target_Is_Local(&member)) {
+                    continue;
+                }
+                executed = false;
+                status = Write_Property_Queue_Callback(
+                    BACNET_MAX_INSTANCE, member.objectIdentifier.type,
+                    member.objectIdentifier.instance, member.propertyIdentifier,
+                    application_data, (uint16_t)application_data_len,
+                    pObject->Priority_For_Writing, (uint32_t)member.arrayIndex,
+                    &executed, NULL, NULL);
+                if (!status && !executed) {
+                    Schedule_Write_Member_Direct_Fallback(
+                        &member, application_data, application_data_len,
+                        pObject->Priority_For_Writing);
+                }
+            }
+        }
+    } else {
+        Schedule_Write_Members_Direct(object_instance, pObject);
     }
     pObject->Writeback_Active = false;
 }

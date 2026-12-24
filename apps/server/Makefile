@@ -4,7 +4,9 @@
 TARGET = bacserv
 # BACnet objects that are used with this app
 BACNET_OBJECT_DIR = $(BACNET_SRC_DIR)/bacnet/basic/object
+BACNET_CLIENT_DIR = $(BACNET_SRC_DIR)/bacnet/basic/client
 SRC = main.c \
+	$(BACNET_CLIENT_DIR)/bac-rw.c \
 	$(BACNET_OBJECT_DIR)/device.c \
 	$(BACNET_OBJECT_DIR)/access_credential.c \
 	$(BACNET_OBJECT_DIR)/access_door.c \

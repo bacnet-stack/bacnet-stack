@@ -88,6 +88,9 @@ bool Schedule_Write_Every_Scheduled_Action(uint32_t object_instance);
 #endif
 BACNET_STACK_EXPORT
 void Schedule_Write_Property_Internal_Callback_Set(write_property_function cb);
+BACNET_STACK_EXPORT
+void Schedule_Write_Property_Queue_Callback_Set(
+    write_property_encoded_function cb);
 
 BACNET_STACK_EXPORT
 bool Schedule_Weekly_Schedule(

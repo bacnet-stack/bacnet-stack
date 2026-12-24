@@ -53,6 +53,7 @@ struct object_data {
 /* Key List for storing the object data sorted by instance number  */
 static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
 static write_property_function Write_Property_Internal_Callback;
+static write_property_encoded_function Write_Property_Queue_Callback;
 #ifdef BAC_ROUTING
 #define Object_List (Object_Lists[Routed_Device_Object_Index()])
 #else
@@ -1217,27 +1218,16 @@ static bool Command_Action_Target_Is_Local(const BACNET_ACTION_LIST *pAction)
 }
 
 /**
- * @brief Execute a single action entry as a local WriteProperty operation.
- * @param pAction [in,out] Action entry.
- * @return true when write succeeds.
+ * @brief Execute a single action entry via the direct WriteProperty callback.
+ * Kept separate so the queued path does not allocate
+ * BACNET_WRITE_PROPERTY_DATA on the C stack.
  */
-static bool Command_Action_Write(BACNET_ACTION_LIST *pAction)
+static bool Command_Action_Write_Direct(BACNET_ACTION_LIST *pAction)
 {
     BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
     int len;
     bool status = false;
 
-    if (!pAction) {
-        return false;
-    }
-    if (Action_Entry_Empty(pAction)) {
-        pAction->Write_Successful = false;
-        return false;
-    }
-    if (!Command_Action_Target_Is_Local(pAction)) {
-        pAction->Write_Successful = false;
-        return false;
-    }
     wp_data.object_type = pAction->Object_Id.type;
     wp_data.object_instance = pAction->Object_Id.instance;
     wp_data.object_property = pAction->Property_Identifier;
@@ -1262,6 +1252,55 @@ static bool Command_Action_Write(BACNET_ACTION_LIST *pAction)
         if (status) {
             status = Write_Property_Internal_Callback(&wp_data);
         }
+    }
+
+    return status;
+}
+
+/**
+ * @brief Execute a single action entry as a local WriteProperty operation.
+ * @param pAction [in,out] Action entry.
+ * @return true when write succeeds.
+ */
+static bool Command_Action_Write(BACNET_ACTION_LIST *pAction)
+{
+    uint8_t priority;
+    bool status = false;
+    bool executed = false;
+
+    if (!pAction) {
+        return false;
+    }
+    if (Action_Entry_Empty(pAction)) {
+        pAction->Write_Successful = false;
+        return false;
+    }
+    if (!Command_Action_Target_Is_Local(pAction)) {
+        pAction->Write_Successful = false;
+        return false;
+    }
+    if (Write_Property_Queue_Callback &&
+        (pAction->Property_Value.data_len > 0)) {
+        priority = ((pAction->Priority >= BACNET_MIN_PRIORITY) &&
+                    (pAction->Priority <= BACNET_MAX_PRIORITY))
+            ? pAction->Priority
+            : BACNET_NO_PRIORITY;
+        if ((size_t)pAction->Property_Value.data_len > MAX_APDU) {
+            status = Command_Action_Write_Direct(pAction);
+        } else {
+            executed = false;
+            status = Write_Property_Queue_Callback(
+                BACNET_MAX_INSTANCE, pAction->Object_Id.type,
+                pAction->Object_Id.instance, pAction->Property_Identifier,
+                pAction->Property_Value.data,
+                (uint16_t)pAction->Property_Value.data_len, priority,
+                pAction->Property_Array_Index, &executed, NULL, NULL);
+            if (!status && !executed) {
+                status = Command_Action_Write_Direct(pAction);
+            }
+        }
+    } else {
+        status = Command_Action_Write_Direct(pAction);
     }
     pAction->Write_Successful = status;
 
@@ -1352,6 +1391,17 @@ void Command_Timer(uint32_t object_instance, uint16_t milliseconds)
 void Command_Write_Property_Internal_Callback_Set(write_property_function cb)
 {
     Write_Property_Internal_Callback = cb;
+}
+
+/**
+ * @brief Sets the callback used to queue encoded WriteProperty requests
+ *  without allocating BACNET_WRITE_PROPERTY_DATA on the C stack.
+ * @param cb - pointer to the queue callback function
+ */
+void Command_Write_Property_Queue_Callback_Set(
+    write_property_encoded_function cb)
+{
+    Write_Property_Queue_Callback = cb;
 }
 
 /**
