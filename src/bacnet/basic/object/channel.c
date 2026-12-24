@@ -1024,6 +1024,9 @@ static bool Channel_Write_Members(
                         status = write_property_bacnet_array_valid(wp_data);
                         if (status) {
                             status = Write_Property_Internal_Callback(wp_data);
+                            if (status) {
+                                wp_data->error_code = ERROR_CODE_SUCCESS;
+                            }
                         }
                     } else if (!status) {
                         wp_data->error_class = error_class;

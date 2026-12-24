@@ -66,6 +66,8 @@ extern "C" {
 BACNET_STACK_EXPORT
 void bacnet_read_write_init(void);
 BACNET_STACK_EXPORT
+void bacnet_read_write_queue_init(void);
+BACNET_STACK_EXPORT
 void bacnet_read_write_task(void);
 BACNET_STACK_EXPORT
 bool bacnet_read_write_idle(void);

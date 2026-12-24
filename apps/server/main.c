@@ -250,7 +250,7 @@ static void Init_Service_Handlers(void)
     /* Initialize the device object and its children */
     Device_Init(NULL);
     /* route object-to-object writes through bac-rw queue to reduce C-stack */
-    bacnet_read_write_init();
+    bacnet_read_write_queue_init();
     bacnet_read_write_local_write_callback_set(Device_Write_Property);
 #if (BACNET_PROTOCOL_REVISION >= 14)
     Channel_Write_Property_Queue_Callback_Set(

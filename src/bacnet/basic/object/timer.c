@@ -666,6 +666,9 @@ static bool Timer_Write_Members(
                             if (status) {
                                 status =
                                     Write_Property_Internal_Callback(wp_data);
+                                if (status) {
+                                    wp_data->error_code = ERROR_CODE_SUCCESS;
+                                }
                             }
                         } else if (!status) {
                             wp_data->error_class = error_class;

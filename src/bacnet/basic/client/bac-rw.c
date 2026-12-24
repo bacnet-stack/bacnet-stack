@@ -564,6 +564,9 @@ static bool bacnet_read_write_execute_local(
     BACNET_WRITE_PROPERTY_DATA *wp_data;
     BACNET_ERROR_CLASS result_error_class = ERROR_CLASS_PROPERTY;
     BACNET_ERROR_CODE result_error_code = ERROR_CODE_SUCCESS;
+#ifdef BAC_ROUTING
+    uint16_t saved_index = 0;
+#endif
 
     if (executed) {
         *executed = false;
@@ -590,31 +593,11 @@ static bool bacnet_read_write_execute_local(
     wp_data->error_class = ERROR_CLASS_PROPERTY;
     wp_data->error_code = ERROR_CODE_SUCCESS;
 #ifdef BAC_ROUTING
-    {
-        uint16_t saved_index = Routed_Device_Object_Index();
-
-        if (target->routed_index_valid) {
-            (void)Set_Routed_Device_Object_Index(target->routed_index);
-        }
-        device_id = (target->device_id == BACNET_MAX_INSTANCE)
-            ? Device_Object_Instance_Number()
-            : target->device_id;
-        len = bacnet_read_write_encode_local(target, wp_data);
-        if (len > 0) {
-            wp_data->application_data_len = len;
-            status = write_property_bacnet_array_valid(wp_data);
-            if (status) {
-                status = Local_Write_Callback(wp_data);
-                if (status) {
-                    wp_data->error_code = ERROR_CODE_SUCCESS;
-                }
-            }
-        } else {
-            wp_data->error_code = ERROR_CODE_INVALID_DATA_TYPE;
-        }
-        (void)Set_Routed_Device_Object_Index(saved_index);
+    saved_index = Routed_Device_Object_Index();
+    if (target->routed_index_valid) {
+        (void)Set_Routed_Device_Object_Index(target->routed_index);
     }
-#else
+#endif
     device_id = (target->device_id == BACNET_MAX_INSTANCE)
         ? Device_Object_Instance_Number()
         : target->device_id;
@@ -631,7 +614,6 @@ static bool bacnet_read_write_execute_local(
     } else {
         wp_data->error_code = ERROR_CODE_INVALID_DATA_TYPE;
     }
-#endif
     /* Local writes report completion via bacnet_read_write_result_callback.
        Keep a remote transaction error intact while that request is active. */
     if ((RW_State == BACNET_CLIENT_IDLE) ||
@@ -664,6 +646,9 @@ static bool bacnet_read_write_execute_local(
     if (error_code) {
         *error_code = result_error_code;
     }
+#ifdef BAC_ROUTING
+    (void)Set_Routed_Device_Object_Index(saved_index);
+#endif
     Local_Write_Nesting--;
 
     return status;
@@ -1399,6 +1384,11 @@ bool bacnet_write_property_encoded_queue(
         }
         return false;
     }
+    if (!Local_Write_Callback &&
+        ((device_id == BACNET_MAX_INSTANCE) ||
+         (device_id == Device_Object_Instance_Number()))) {
+        return false;
+    }
     payload_limit = bacnet_read_write_payload_limit();
     if (Local_Write_Callback) {
         /* Execute immediately so writer objects keep synchronous results
@@ -1546,14 +1536,22 @@ uint16_t bacnet_read_write_vendor_id_filter(void)
 }
 
 /**
- * @brief Initializes the ReadProperty module
+ * @brief Initializes the local write queue without client network handlers
  */
-void bacnet_read_write_init(void)
+void bacnet_read_write_queue_init(void)
 {
     Ringbuf_Initialize(
         &Target_Data_Queue, Target_Data_Buffer, sizeof(Target_Data_Buffer),
         TARGET_DATA_QUEUE_SIZE,
         sizeof(Target_Data_Buffer) / sizeof(Target_Data_Buffer[0]));
+}
+
+/**
+ * @brief Initializes the ReadProperty module
+ */
+void bacnet_read_write_init(void)
+{
+    bacnet_read_write_queue_init();
     /* handle i-am to support binding to other devices */
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM, My_I_Am_Bind);
     /* handle the data coming back from confirmed requests */

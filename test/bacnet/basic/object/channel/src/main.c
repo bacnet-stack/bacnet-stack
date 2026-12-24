@@ -661,6 +661,7 @@ static void test_Channel_Command_Busy(void)
 static uint32_t Queue_Notify_Member_Instance[8];
 static BACNET_ERROR_CODE Queue_Notify_Error_Code[8];
 static unsigned Queue_Notify_Count;
+static struct channel_write_property_notification Queue_Notification;
 static bool Channel_Queue_Write(
     uint32_t device_id,
     BACNET_OBJECT_TYPE object_type,
@@ -792,7 +793,6 @@ static void test_Channel_Queue_Callback(void)
     BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
     BACNET_APPLICATION_DATA_VALUE value = { 0 };
     BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
-    struct channel_write_property_notification notification = { 0 };
     bool status = false;
 
     Channel_Init();
@@ -801,8 +801,8 @@ static void test_Channel_Queue_Callback(void)
     Write_Property_Recursive_Count = 0;
     Write_Property_Reject_Non_Channel = true;
     Channel_Write_Property_Queue_Callback_Set(Channel_Queue_Write);
-    notification.callback = Channel_Queue_Notification_Callback;
-    Channel_Write_Property_Notification_Add(&notification);
+    Queue_Notification.callback = Channel_Queue_Notification_Callback;
+    Channel_Write_Property_Notification_Add(&Queue_Notification);
 
     member.deviceIdentifier.type = OBJECT_DEVICE;
     member.deviceIdentifier.instance = 0;

@@ -323,6 +323,9 @@ static void bac_rw_test_reset(void)
     Nested_Write_Done = false;
     Guard_From_Error_Callback = false;
     Guard_Task_Reentry_Count = 0;
+#ifdef BAC_ROUTING
+    Routed_Index = 0;
+#endif
     memset(&Remote_Address, 0, sizeof(Remote_Address));
     Remote_Address.mac_len = 6;
     Remote_Address.mac[0] = 192;
@@ -512,7 +515,63 @@ static void test_BacRW_Task_Guard(void)
     zassert_equal(Local_Write_Object_Instance, 5, NULL);
 }
 
+/**
+ * @brief A local-marker write needs a local executor
+ */
+static void test_BacRW_Reject_Local_Without_Callback(void)
+{
+    uint8_t application_data[8] = { 0 };
+    int len;
+    bool status;
+    bool executed = true;
+
+    bac_rw_test_reset();
+    bacnet_read_write_local_write_callback_set(NULL);
+    len = encode_application_real(application_data, 1.0f);
+    zassert_true(len > 0, NULL);
+    status = bacnet_write_property_encoded_queue(
+        BACNET_MAX_INSTANCE, OBJECT_ANALOG_OUTPUT, 1, PROP_PRESENT_VALUE,
+        application_data, (uint16_t)len, 16, BACNET_ARRAY_ALL, &executed, NULL,
+        NULL);
+    zassert_false(status, NULL);
+    zassert_false(executed, NULL);
+    zassert_true(bacnet_read_write_idle(), NULL);
+    zassert_equal(Local_Write_Count, 0, NULL);
+}
+
 #ifdef BAC_ROUTING
+static uint16_t Result_Callback_Routed_Index;
+
+static void test_result_route_callback(
+    uint32_t device_instance, bool status, BACNET_WRITE_PROPERTY_DATA *wp_data)
+{
+    (void)device_instance;
+    (void)status;
+    (void)wp_data;
+    Result_Callback_Routed_Index = Routed_Device_Object_Index();
+}
+
+/**
+ * @brief Result callback runs under the captured routed-device index
+ */
+static void test_BacRW_Result_Callback_Route(void)
+{
+    bac_rw_test_reset();
+    Result_Callback_Routed_Index = 0;
+    bacnet_read_write_result_callback_set(test_result_route_callback);
+    zassert_true(Set_Routed_Device_Object_Index(1), NULL);
+    zassert_true(
+        bacnet_write_property_real_queue(
+            101, OBJECT_ANALOG_OUTPUT, 3, PROP_PRESENT_VALUE, 3.0f, 16,
+            BACNET_ARRAY_ALL),
+        NULL);
+    zassert_true(Set_Routed_Device_Object_Index(0), NULL);
+    bacnet_read_write_task();
+    zassert_equal(Local_Write_Count, 1, NULL);
+    zassert_equal(Result_Callback_Routed_Index, 1, NULL);
+    zassert_equal(Routed_Device_Object_Index(), 0, NULL);
+}
+
 /**
  * @brief Locality uses the routed-device index captured at queue time
  */
@@ -547,14 +606,17 @@ void test_main(void)
         ztest_unit_test(test_BacRW_Per_Request_Result),
         ztest_unit_test(test_BacRW_Drain_After_Finished),
         ztest_unit_test(test_BacRW_Task_Guard),
-        ztest_unit_test(test_BacRW_Routed_Locality));
+        ztest_unit_test(test_BacRW_Reject_Local_Without_Callback),
+        ztest_unit_test(test_BacRW_Routed_Locality),
+        ztest_unit_test(test_BacRW_Result_Callback_Route));
 #else
     ztest_test_suite(
         bac_rw_tests, ztest_unit_test(test_BacRW_Drain_Leaves_Remote_Write),
         ztest_unit_test(test_BacRW_Preserve_Remote_Error),
         ztest_unit_test(test_BacRW_Per_Request_Result),
         ztest_unit_test(test_BacRW_Drain_After_Finished),
-        ztest_unit_test(test_BacRW_Task_Guard));
+        ztest_unit_test(test_BacRW_Task_Guard),
+        ztest_unit_test(test_BacRW_Reject_Local_Without_Callback));
 #endif
     ztest_run_test_suite(bac_rw_tests);
 }
