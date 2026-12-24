@@ -36,7 +36,7 @@
 #include "bacnet/datalink/dlenv.h"
 #include "bacnet/datalink/dlmstp.h"
 #if defined(BACDL_BSC)
-#include "bacfile-posix.h"
+#include "bacfile-init.h"
 #endif
 
 /* enable debugging */
@@ -1156,10 +1156,10 @@ void dlenv_init_no_device_registration(uint8_t port_type)
     }
 
 #if defined(BACDL_BSC)
-    /* initialize the POSIX file objects */
-    bacfile_posix_init();
+    /* initialize the stdio file objects and the host file-identity check */
+    bacfile_port_init();
     debug_log_fprintf(
-        DEBUG_LOG_DEBUG, stderr, "POSIX file services initialized.\n");
+        DEBUG_LOG_DEBUG, stderr, "stdio file services initialized.\n");
 #endif
 
     /* === Initialize the Network Port Object Here === */

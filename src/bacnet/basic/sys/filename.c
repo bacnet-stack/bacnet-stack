@@ -34,6 +34,7 @@
 static char Denied_Paths[BACNET_FILE_DENIED_PATHS_MAX]
                         [BACNET_FILE_ALLOWED_DIR_LEN_MAX];
 static size_t Denied_Path_Count;
+static filename_path_same_file_cb Path_Same_File_Callback;
 
 #if BACNET_FILE_PATH_RESTRICTED
 static char Allowed_Dirs[BACNET_FILE_ALLOWED_DIRS_MAX]
@@ -208,6 +209,161 @@ bool filename_path_lexical_valid(const char *pathname)
 #endif
 
 /**
+ * @brief Lexically normalize a file pathname by normalizing separators,
+ *  collapsing consecutive separators, removing "." segments, and folding
+ *  ".." segments where possible.
+ * @param pathname Input pathname to normalize.
+ * @param out Output buffer for normalized pathname.
+ * @param out_size Size of output buffer in bytes (including NUL).
+ * @return true if normalized successfully to a non-empty file path,
+ *  false if invalid or output buffer is too small.
+ */
+static bool
+filename_path_normalize(const char *pathname, char *out, size_t out_size)
+{
+    size_t len;
+    size_t pos = 0U;
+    size_t prefix_len = 0U;
+    size_t out_len = 0U;
+    size_t seg_begin;
+    size_t seg_len;
+    size_t prev_begin;
+    size_t prev_len;
+    size_t need;
+    size_t i;
+    bool is_absolute = false;
+
+    if (!pathname || (pathname[0] == '\0') || !out || (out_size < 2U)) {
+        return false;
+    }
+    len = strlen(pathname);
+    if (is_path_sep(pathname[len - 1U])) {
+        return false;
+    }
+    for (i = 0U; i < len; i++) {
+        if ((unsigned char)pathname[i] < 0x20U) {
+            return false;
+        }
+    }
+
+    /* Handle drive prefix (e.g. "C:/" or "C:") or root separator ("/") */
+    if ((len >= 2U) && isalpha((unsigned char)pathname[0]) &&
+        (pathname[1] == ':')) {
+        if ((2U + 1U) >= out_size) {
+            return false;
+        }
+        out[0] = pathname[0];
+        out[1] = ':';
+        prefix_len = 2U;
+        pos = 2U;
+        if ((pos < len) && is_path_sep(pathname[pos])) {
+            out[prefix_len++] = '/';
+            is_absolute = true;
+            while ((pos < len) && is_path_sep(pathname[pos])) {
+                pos++;
+            }
+        }
+    } else if (is_path_sep(pathname[0])) {
+#if defined(_WIN32)
+        if ((len >= 2U) && is_path_sep(pathname[1])) {
+            if ((2U + 1U) >= out_size) {
+                return false;
+            }
+            out[0] = '/';
+            out[1] = '/';
+            prefix_len = 2U;
+        } else
+#endif
+        {
+            out[0] = '/';
+            prefix_len = 1U;
+        }
+        is_absolute = true;
+        while ((pos < len) && is_path_sep(pathname[pos])) {
+            pos++;
+        }
+    }
+
+    out_len = prefix_len;
+    while (pos < len) {
+        while ((pos < len) && is_path_sep(pathname[pos])) {
+            pos++;
+        }
+        if (pos >= len) {
+            break;
+        }
+        seg_begin = pos;
+        while ((pos < len) && !is_path_sep(pathname[pos])) {
+            pos++;
+        }
+        seg_len = pos - seg_begin;
+        if ((seg_len == 1U) && (pathname[seg_begin] == '.')) {
+            continue;
+        }
+        if ((seg_len == 2U) && (pathname[seg_begin] == '.') &&
+            (pathname[seg_begin + 1U] == '.')) {
+            if (out_len > prefix_len) {
+                prev_begin = out_len;
+                while ((prev_begin > prefix_len) &&
+                       (out[prev_begin - 1U] != '/')) {
+                    prev_begin--;
+                }
+                prev_len = out_len - prev_begin;
+                if (!((prev_len == 2U) && (out[prev_begin] == '.') &&
+                      (out[prev_begin + 1U] == '.'))) {
+                    if (prev_begin > prefix_len) {
+                        out_len = prev_begin - 1U;
+                    } else {
+                        out_len = prefix_len;
+                    }
+                    continue;
+                }
+            }
+            if (is_absolute) {
+                continue;
+            }
+        }
+        need = seg_len + ((out_len > prefix_len) ? 1U : 0U);
+        if ((out_len + need) >= out_size) {
+            return false;
+        }
+        if (out_len > prefix_len) {
+            out[out_len++] = '/';
+        }
+        memcpy(&out[out_len], &pathname[seg_begin], seg_len);
+        out_len += seg_len;
+    }
+
+    if (out_len == prefix_len) {
+        return false;
+    }
+    /* Reject a result whose final segment is ".." (directory, not a file) */
+    prev_begin = out_len;
+    while ((prev_begin > prefix_len) && (out[prev_begin - 1U] != '/')) {
+        prev_begin--;
+    }
+    prev_len = out_len - prev_begin;
+    if ((prev_len == 2U) && (out[prev_begin] == '.') &&
+        (out[prev_begin + 1U] == '.')) {
+        return false;
+    }
+
+    out[out_len] = '\0';
+    return true;
+}
+
+/**
+ * @brief Register an optional platform callback to determine whether two
+ *  pathnames refer to the same underlying file (e.g., resolving relative vs.
+ *  absolute paths, symlinks, hardlinks, or case-insensitive filesystems).
+ * @param cb Callback function, or NULL to clear.
+ */
+void filename_path_same_file_callback_set(filename_path_same_file_cb cb)
+{
+    Path_Same_File_Callback = cb;
+}
+
+/**
  * @brief Check whether a pathname matches an explicitly denied path.
  *  Remains active even when BACNET_FILE_PATH_RESTRICTED is 0.
  * @param pathname Pathname to check.
@@ -215,20 +371,26 @@ bool filename_path_lexical_valid(const char *pathname)
  */
 bool filename_path_denied(const char *pathname)
 {
+    char normalized[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
+    bool has_normalized;
     size_t i;
     size_t j;
-    size_t path_len;
+    size_t path_len = 0U;
     bool same;
 
-    if (!pathname) {
+    if (!pathname || (pathname[0] == '\0')) {
         return false;
     }
-    path_len = strlen(pathname);
+    has_normalized =
+        filename_path_normalize(pathname, normalized, sizeof(normalized));
+    if (has_normalized) {
+        path_len = strlen(normalized);
+    }
     for (i = 0; i < Denied_Path_Count; i++) {
-        if (strlen(Denied_Paths[i]) == path_len) {
+        if (has_normalized && (strlen(Denied_Paths[i]) == path_len)) {
             same = true;
             for (j = 0; j < path_len; j++) {
-                if (!path_char_equal(pathname[j], Denied_Paths[i][j])) {
+                if (!path_char_equal(normalized[j], Denied_Paths[i][j])) {
                     same = false;
                     break;
                 }
@@ -239,6 +401,14 @@ bool filename_path_denied(const char *pathname)
                     pathname);
                 return true;
             }
+        }
+        if (Path_Same_File_Callback &&
+            Path_Same_File_Callback(
+                has_normalized ? normalized : pathname, Denied_Paths[i])) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr, "Path resolves to denied file: %s\n",
+                pathname);
+            return true;
         }
     }
 
@@ -449,20 +619,10 @@ bool filename_denied_path_add(const char *pathname)
     size_t j;
     bool same;
 
-    if (!pathname || (pathname[0] == '\0')) {
+    if (!filename_path_normalize(pathname, normalized, sizeof(normalized))) {
         return false;
     }
-    len = strlen(pathname);
-    if ((len >= sizeof(normalized)) || is_path_sep(pathname[len - 1])) {
-        return false;
-    }
-    for (i = 0; i < len; i++) {
-        if ((unsigned char)pathname[i] < 0x20U) {
-            return false;
-        }
-        normalized[i] = is_path_sep(pathname[i]) ? '/' : pathname[i];
-    }
-    normalized[len] = '\0';
+    len = strlen(normalized);
     for (i = 0; i < Denied_Path_Count; i++) {
         if (strlen(Denied_Paths[i]) == len) {
             same = true;
