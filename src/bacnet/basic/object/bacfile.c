@@ -783,7 +783,8 @@ uint32_t bacfile_read_offset(
  * @brief Report whether a stream write completed.
  *  A zero-length write at position 0 erases the file. The backend
  *  returns 0 for that write, which is also the failure value.
- *  The erase succeeded when the file size is then 0.
+ *  The size getter also returns 0 for a missing or unreadable file,
+ *  so confirm the erase with the status-bearing file-size setter.
  * @param pathname File path.
  * @param position File start position.
  * @param requested Number of octets requested.
@@ -794,7 +795,7 @@ static bool bacfile_stream_write_done(
     const char *pathname, int32_t position, size_t requested, size_t written)
 {
     if ((requested == 0) && (position == 0)) {
-        return bacfile_file_size_callback(pathname) == 0;
+        return bacfile_file_size_set_callback(pathname, 0);
     }
 
     return written > 0;
