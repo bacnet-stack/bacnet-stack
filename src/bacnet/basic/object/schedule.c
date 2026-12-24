@@ -2655,11 +2655,45 @@ static void Schedule_Write_Members_Direct(
     }
 }
 
+/**
+ * @brief Write one rejected Schedule member through the direct callback
+ * @param member [in] local object property reference
+ * @param application_data [in] encoded Present_Value
+ * @param application_data_len [in] encoded byte count
+ * @param priority [in] BACnet priority for writing
+ */
+static void Schedule_Write_Member_Direct_Fallback(
+    const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *member,
+    const uint8_t *application_data,
+    int application_data_len,
+    uint8_t priority)
+{
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+
+    if (!member || !application_data || (application_data_len <= 0) ||
+        !Write_Property_Internal_Callback) {
+        return;
+    }
+    wp_data.object_type = member->objectIdentifier.type;
+    wp_data.object_instance = member->objectIdentifier.instance;
+    wp_data.object_property = member->propertyIdentifier;
+    wp_data.array_index = (BACNET_ARRAY_INDEX)member->arrayIndex;
+    wp_data.priority = priority;
+    wp_data.error_class = ERROR_CLASS_PROPERTY;
+    wp_data.error_code = ERROR_CODE_SUCCESS;
+    wp_data.application_data_len = application_data_len;
+    memcpy(
+        wp_data.application_data, application_data,
+        (size_t)application_data_len);
+    if (write_property_bacnet_array_valid(&wp_data)) {
+        (void)Write_Property_Internal_Callback(&wp_data);
+    }
+}
+
 static void
 Schedule_Write_Members(uint32_t object_instance, struct object_data *pObject)
 {
     BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
-    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
     uint8_t application_data[16] = { 0 };
     int application_data_len;
     unsigned i, count;
@@ -2697,21 +2731,10 @@ Schedule_Write_Members(uint32_t object_instance, struct object_data *pObject)
                     application_data, (uint16_t)application_data_len,
                     pObject->Priority_For_Writing, (uint32_t)member.arrayIndex,
                     &executed, NULL, NULL);
-                if (!status && !executed && Write_Property_Internal_Callback) {
-                    wp_data.object_type = member.objectIdentifier.type;
-                    wp_data.object_instance = member.objectIdentifier.instance;
-                    wp_data.object_property = member.propertyIdentifier;
-                    wp_data.array_index = (BACNET_ARRAY_INDEX)member.arrayIndex;
-                    wp_data.priority = pObject->Priority_For_Writing;
-                    wp_data.error_class = ERROR_CLASS_PROPERTY;
-                    wp_data.error_code = ERROR_CODE_SUCCESS;
-                    wp_data.application_data_len = application_data_len;
-                    memcpy(
-                        wp_data.application_data, application_data,
-                        (size_t)application_data_len);
-                    if (write_property_bacnet_array_valid(&wp_data)) {
-                        (void)Write_Property_Internal_Callback(&wp_data);
-                    }
+                if (!status && !executed) {
+                    Schedule_Write_Member_Direct_Fallback(
+                        &member, application_data, application_data_len,
+                        pObject->Priority_For_Writing);
                 }
             }
         }

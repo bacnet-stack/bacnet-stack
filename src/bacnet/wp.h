@@ -49,6 +49,9 @@ typedef bool (*write_property_function)(BACNET_WRITE_PROPERTY_DATA *wp_data);
 /**
  * @brief API to queue an encoded WriteProperty request without allocating a
  *  BACNET_WRITE_PROPERTY_DATA buffer on the caller's C stack.
+ *  When a local write executor is installed, the request runs on the local
+ *  device even if device_id names another device. Remote queueing is
+ *  available only when no local executor is installed.
  * @param device_id - target device instance number, or BACNET_MAX_INSTANCE
  *  for the local device
  * @param object_type - target BACnet object type

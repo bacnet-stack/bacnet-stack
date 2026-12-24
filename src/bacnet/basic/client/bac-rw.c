@@ -1337,6 +1337,9 @@ bool bacnet_write_property_abstract_syntax_queue(
 /**
  * @brief Adds an encoded WriteProperty request copied inline into the queue
  *  so callers do not keep a BACNET_WRITE_PROPERTY_DATA buffer on the C stack.
+ *  When a local write callback is set, this function executes the write on
+ *  the local device and ignores a remote device_id. Remote queueing occurs
+ *  only when no local write callback is set.
  * @param device_id - ID of the destination device, or BACNET_MAX_INSTANCE
  *  for the local device
  * @param object_type - Type of the object whose property is to be written.
