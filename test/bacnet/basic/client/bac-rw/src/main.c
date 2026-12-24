@@ -516,6 +516,44 @@ static void test_BacRW_Task_Guard(void)
 }
 
 /**
+ * @brief Immediate local writes leave unrelated queued writes for drain
+ */
+static void test_BacRW_Encoded_Write_Leaves_Queued_Local_Write(void)
+{
+    uint8_t application_data[8] = { 0 };
+    int application_data_len = 0;
+    unsigned drained = 0;
+    bool status = false;
+    bool executed = false;
+
+    bac_rw_test_reset();
+
+    status = bacnet_write_property_real_queue(
+        BACNET_MAX_INSTANCE, OBJECT_ANALOG_OUTPUT, 8, PROP_PRESENT_VALUE, 8.0f,
+        BACNET_MAX_PRIORITY, BACNET_ARRAY_ALL);
+    zassert_true(status, NULL);
+    zassert_false(bacnet_read_write_idle(), NULL);
+
+    application_data_len = encode_application_real(application_data, 9.0f);
+    zassert_true(application_data_len > 0, NULL);
+    status = bacnet_write_property_encoded_queue(
+        BACNET_MAX_INSTANCE, OBJECT_ANALOG_OUTPUT, 9, PROP_PRESENT_VALUE,
+        application_data, (uint16_t)application_data_len, BACNET_MAX_PRIORITY,
+        BACNET_ARRAY_ALL, &executed, NULL, NULL);
+    zassert_true(status, NULL);
+    zassert_true(executed, NULL);
+    zassert_equal(Local_Write_Count, 1, NULL);
+    zassert_equal(Local_Write_Object_Instance, 9, NULL);
+    zassert_false(bacnet_read_write_idle(), NULL);
+
+    drained = bacnet_read_write_drain_local();
+    zassert_equal(drained, 1, NULL);
+    zassert_equal(Local_Write_Count, 2, NULL);
+    zassert_equal(Local_Write_Object_Instance, 8, NULL);
+    zassert_true(bacnet_read_write_idle(), NULL);
+}
+
+/**
  * @brief A local-marker write needs a local executor
  */
 static void test_BacRW_Reject_Local_Without_Callback(void)
@@ -606,6 +644,7 @@ void test_main(void)
         ztest_unit_test(test_BacRW_Per_Request_Result),
         ztest_unit_test(test_BacRW_Drain_After_Finished),
         ztest_unit_test(test_BacRW_Task_Guard),
+        ztest_unit_test(test_BacRW_Encoded_Write_Leaves_Queued_Local_Write),
         ztest_unit_test(test_BacRW_Reject_Local_Without_Callback),
         ztest_unit_test(test_BacRW_Routed_Locality),
         ztest_unit_test(test_BacRW_Result_Callback_Route));
@@ -616,6 +655,7 @@ void test_main(void)
         ztest_unit_test(test_BacRW_Per_Request_Result),
         ztest_unit_test(test_BacRW_Drain_After_Finished),
         ztest_unit_test(test_BacRW_Task_Guard),
+        ztest_unit_test(test_BacRW_Encoded_Write_Leaves_Queued_Local_Write),
         ztest_unit_test(test_BacRW_Reject_Local_Without_Callback));
 #endif
     ztest_run_test_suite(bac_rw_tests);

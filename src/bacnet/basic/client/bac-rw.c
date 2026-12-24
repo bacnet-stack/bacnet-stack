@@ -1430,8 +1430,9 @@ bool bacnet_write_property_encoded_queue(
         status = bacnet_read_write_execute_local(
             &target, executed, error_class, error_code);
         if (acquired_guard && (Local_Write_Nesting == 0)) {
+            /* Leave queued writes for the event loop. Draining here can
+               run while a writer object still holds Writeback_Active. */
             Local_Write_Processing = false;
-            (void)bacnet_read_write_drain_local();
         }
         return status;
     }
