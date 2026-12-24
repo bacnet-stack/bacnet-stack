@@ -677,6 +677,73 @@ static void test_BACnet_File_Description_Printable(void)
 }
 
 /**
+ * @brief Test that Object_Name rejects control characters and invalid UTF-8
+ *  scalar values and accepts printable UTF-8
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacfile_tests, test_BACnet_File_Object_Name_Printable)
+#else
+static void test_BACnet_File_Object_Name_Printable(void)
+#endif
+{
+    const char *const rejected[] = { ("a\x01"
+                                      "b"),
+                                     "two\nlines",
+                                     "del\x7F",
+                                     "c1\xC2\x80",
+                                     "c1\xC2\x9F",
+                                     "\xED\xA0\x80",
+                                     "\xF4\x90\x80\x80" };
+    const char *const printable[] = { "File-1", "B\xC3\xBCro",
+                                      "\xE6\xB8\xA9\xE5\xBA\xA6",
+                                      "\xF0\x9F\x8C\xA1" };
+    BACNET_CHARACTER_STRING cstring = { 0 };
+    BACNET_CHARACTER_STRING read_name = { 0 };
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    uint32_t object_instance = 1;
+    size_t i;
+
+    bacfile_init();
+    object_instance = bacfile_create(object_instance);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    zassert_true(bacfile_object_name_set(object_instance, "kept-name"), NULL);
+    wp_data.object_type = OBJECT_FILE;
+    wp_data.object_instance = object_instance;
+    wp_data.object_property = PROP_OBJECT_NAME;
+    wp_data.array_index = BACNET_ARRAY_ALL;
+    for (i = 0; i < ARRAY_SIZE(rejected); i++) {
+        zassert_true(
+            characterstring_init_ansi(&cstring, rejected[i]),
+            "init rejected[%u]", (unsigned)i);
+        wp_data.application_data_len = encode_application_character_string(
+            wp_data.application_data, &cstring);
+        zassert_false(
+            bacfile_write_property(&wp_data), "rejected[%u]", (unsigned)i);
+        zassert_equal(wp_data.error_class, ERROR_CLASS_PROPERTY, NULL);
+        zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+        zassert_true(bacfile_object_name(object_instance, &read_name), NULL);
+        zassert_true(
+            characterstring_ansi_same(&read_name, "kept-name"), "rejected[%u]",
+            (unsigned)i);
+    }
+    for (i = 0; i < ARRAY_SIZE(printable); i++) {
+        zassert_true(
+            characterstring_init_ansi(&cstring, printable[i]),
+            "init printable[%u]", (unsigned)i);
+        wp_data.application_data_len = encode_application_character_string(
+            wp_data.application_data, &cstring);
+        zassert_true(
+            bacfile_write_property(&wp_data), "printable[%u]", (unsigned)i);
+        zassert_true(bacfile_object_name(object_instance, &read_name), NULL);
+        zassert_true(
+            characterstring_same(&read_name, &cstring), "printable[%u]",
+            (unsigned)i);
+    }
+
+    bacfile_cleanup();
+}
+
+/**
  * @brief Test that the Description rejects a UTF-8 sequence that is not a
  *  Unicode scalar value
  */
@@ -1277,6 +1344,7 @@ void test_main(void)
         ztest_unit_test(test_BACnet_File_Description_Pathname_Split),
         ztest_unit_test(test_BACnet_File_Description_Read_Only),
         ztest_unit_test(test_BACnet_File_Description_Printable),
+        ztest_unit_test(test_BACnet_File_Object_Name_Printable),
         ztest_unit_test(test_BACnet_File_Description_Scalar),
         ztest_unit_test(test_BACnet_File_Description_Read_Bounds),
         ztest_unit_test(test_BACnet_File_Read_Record_Data_late_start),

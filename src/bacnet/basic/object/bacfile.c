@@ -338,78 +338,9 @@ const char *bacfile_description(uint32_t object_instance)
 }
 
 /**
- * @brief Check that UTF-8 text is valid for the Description.
- * @note The Description is a string of printable characters
- *  (ANSI/ASHRAE 135-2024 12.13.4). Each character is one Unicode scalar
- *  value. A surrogate (U+D800 to U+DFFF), a value above U+10FFFF, and a
- *  5-byte or 6-byte sequence are not scalar values. A control character
- *  is not printable: C0 (U+0000 to U+001F), DEL (U+007F), or C1
- *  (U+0080 to U+009F). characterstring_printable() is not used, because
- *  it accepts only ASCII.
- * @param value [in] UTF-8 string bytes.
- * @param length [in] Number of bytes in the string.
- * @return true when every character is a printable scalar value.
- */
-static bool bacfile_description_text_valid(const char *value, size_t length)
-{
-    const unsigned char *bytes = (const unsigned char *)value;
-    size_t i = 0;
-
-    if (!utf8_isvalid(value, length)) {
-        return false;
-    }
-    while (i < length) {
-        unsigned char lead = bytes[i];
-        uint32_t code_point = 0;
-        size_t width = 1;
-
-        if (lead < 0x80U) {
-            width = 1;
-        } else if ((lead & 0xE0U) == 0xC0U) {
-            width = 2;
-        } else if ((lead & 0xF0U) == 0xE0U) {
-            width = 3;
-        } else if ((lead & 0xF8U) == 0xF0U) {
-            width = 4;
-        } else {
-            /* a 5-byte or 6-byte sequence is not a Unicode scalar value */
-            return false;
-        }
-        if ((i + width) > length) {
-            return false;
-        }
-        if (width == 1) {
-            code_point = lead;
-        } else if (width == 2) {
-            code_point = ((uint32_t)(lead & 0x1FU) << 6) |
-                (uint32_t)(bytes[i + 1] & 0x3FU);
-        } else if (width == 3) {
-            code_point = ((uint32_t)(lead & 0x0FU) << 12) |
-                ((uint32_t)(bytes[i + 1] & 0x3FU) << 6) |
-                (uint32_t)(bytes[i + 2] & 0x3FU);
-        } else {
-            code_point = ((uint32_t)(lead & 0x07U) << 18) |
-                ((uint32_t)(bytes[i + 1] & 0x3FU) << 12) |
-                ((uint32_t)(bytes[i + 2] & 0x3FU) << 6) |
-                (uint32_t)(bytes[i + 3] & 0x3FU);
-        }
-        if ((code_point > 0x10FFFFU) ||
-            ((code_point >= 0xD800U) && (code_point <= 0xDFFFU))) {
-            return false;
-        }
-        /* C0, DEL, and C1 are not printable */
-        if ((code_point < 0x20U) || (code_point == 0x7FU) ||
-            ((code_point >= 0x80U) && (code_point <= 0x9FU))) {
-            return false;
-        }
-        i += width;
-    }
-
-    return true;
-}
-
-/**
  * @brief Validate an ANSI C string for the Description property.
+ * @note The Description is a string of printable characters
+ *  (ANSI/ASHRAE 135-2024 12.13.4).
  * @param value [in] ANSI C string, or NULL to clear the Description.
  * @return true if the string fits and is printable UTF-8.
  */
@@ -425,7 +356,7 @@ static bool bacfile_description_valid(const char *value)
         return false;
     }
 
-    return bacfile_description_text_valid(value, length);
+    return utf8_isprintable(value, length);
 }
 
 /**
@@ -1128,7 +1059,7 @@ static bool bacfile_object_name_write(
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Object_Name, cstring);
             if (!status) {
@@ -1165,10 +1096,7 @@ static bool bacfile_description_write(
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
-        if (cstring && (cstring->encoding == CHARACTER_UTF8) &&
-            bacfile_description_text_valid(
-                characterstring_value_const(cstring),
-                characterstring_length(cstring))) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Description, cstring);
             if (!status) {

@@ -1,8 +1,13 @@
 # Contributing to BACnet Stack
 
-Thank you for your interest in contributing to the BACnet stack!
+Thank you for your interest in contributing to the BACnet stack.
 Please review the following guidelines for contributing new code
 or documentation to the project.
+
+Read [README.md](README.md) for the project overview and the usual local
+commands. Read [test/README.md](test/README.md) before you add or change
+tests. Read [doc/code-standard.txt](doc/code-standard.txt) for the portable
+C rules that this library follows.
 
 ## GitLab Workflow and Versioning
 
@@ -34,26 +39,94 @@ pull requests.
 
 ## Contribution Workflow
 
-1. Inspect the staged and unstaged changes with `git status` and `git diff`.
-2. Check the changes against the code, platform, and naming guidance in this
+1. Start from an up-to-date `master` branch unless the maintainers name a
+   different base. Inspect the staged and unstaged changes with `git status`
+   and `git diff`.
+2. Read the nearby modules, tests, and build files that already solve a
+   similar problem. Keep the change limited to the files that the feature,
+   bug fix, or review requires.
+3. Check the changes against the code, platform, and naming guidance in this
    document. Fix any violations before you commit the change.
-3. Do not edit CHANGELOG.md with a feature or bug fix unless the maintainers
+4. Do not edit CHANGELOG.md with a feature or bug fix unless the maintainers
    request the update.
-4. Run `pre-commit run --files <changed files>`. Keep the changes consistent
+5. Run `pre-commit run --files <changed files>`. Keep the changes consistent
    with `.clang-format`. Review and stage any formatting changes, then run the
    hooks again until they pass.
-5. Build the project and run the tests that cover the change. Add or update
-   tests under `test/` when practical.
-6. Use a topic branch. If the current branch is `master` or another shared
+6. Build the project and run the tests that cover the change. Add or update
+   tests under `test/` when practical. Build every app and unit test that
+   compiles the changed source files.
+7. Use a topic branch. If the current branch is `master` or another shared
    branch, create a branch with `git switch -c <name>`. Use the branch naming
    rules below.
-7. Stage only the files that belong to the change. Do not stage unrelated or
-   generated files.
-8. Commit the staged files with a subject, body, and sign-off that follow the
+8. Stage only the files that belong to the change. Do not stage unrelated
+   files, local build directories, binaries, or other generated output.
+9. Commit the staged files with a subject, body, and sign-off that follow the
    commit message rules below.
 
 When a hook, build, or test fails, fix the failure within the scope of the
 change. Do not commit the change if the failure remains unresolved.
+
+After you open or update a pull request, inspect the CI results from the
+Makefile matrix, the CMake builds, and the unit tests.
+
+## Designing and Changing Code
+
+Match the style, data structures, and control flow of the surrounding
+modules. Keep the change small and consistent with the existing design.
+
+When the change affects protocol behavior, object properties, services, or
+encoding, check the requirement in ANSI/ASHRAE 135 and in the existing
+implementation. Keep optional features optional. Do not assume that a peer
+device supports a property or service that the standard marks as optional.
+
+Search `src/bacnet/` and `src/bacnet/basic/sys/` for an existing helper,
+configuration macro, or API before you add a new one. Use the configuration
+macros that the build already defines, such as `BACNET_ADDRESS_CACHE`,
+`BAC_ROUTING`, `INTRINSIC_REPORTING`, and `BACNET_USE_DOUBLE`.
+
+If you add a call from an object, service, or demo app to another module,
+update every Makefile and CMakeLists.txt that compiles that caller. Then
+build the apps and unit tests that use those files. A unit test that already
+links the extra module can hide a missing link in `gateway`, `server-basic`,
+or another object test.
+
+When you change a platform helper, update every backend that implements the
+same API, including the Linux, BSD, and Windows ports when those files
+exist. Keep the same behavior in each backend.
+
+Preserve the existing return values, error codes, and synchronous results
+unless the change is meant to alter that behavior. Check nested and
+re-entrant paths when a handler can call the same write, read, or queue
+path again. Give each nested call its own buffer when a shared static
+buffer would overwrite the active request.
+
+Validate lengths, indexes, NULL pointers, and buffer sizes before you copy,
+encode, or decode network data. Add a regression test for the defect or the
+new behavior when a unit test can express it.
+
+The root CMake project enables `BAC_ROUTING` by default. Most Makefile demo
+apps do not, except `gateway` and `gateway2`. A standalone server that
+compiles with `BAC_ROUTING` still has to service the local device when
+`Get_Num_Managed_Devices()` returns 0. Keep Makefile and CMake defaults in
+mind when you change routed handlers, intrinsic reporting, or demo-server
+behavior.
+
+Compile optional paths that CI or the Makefiles can disable, such as
+`BBMD6`, `BACNET_USE_DOUBLE=0`, a small `MAX_APDU`, and `-std=gnu89`. A
+default host build can hide a compile error in those configurations.
+
+## Addressing Review Comments
+
+Treat each review comment as a claim. Confirm the claim in the source, the
+tests, and the BACnet standard when the comment is about protocol behavior.
+Change the code when the claim is a real defect that fits this library.
+Reply with the evidence when the claim is not a defect, or when the
+suggested change would break the standard, the existing API, or the build.
+
+Keep review fixes inside the pull request scope. After each round of fixes,
+run the pre-commit hooks, rebuild the affected apps and tests, and inspect
+CI again. Resolve a review thread after the code and the reply address that
+comment.
 
 ## Branch Naming
 
@@ -97,18 +170,21 @@ Signed-off-by: <Real Name> <real.email@example.com>
 - Write the subject as `<area>: <summary>` in lowercase. The area is the
   path or subsystem that changes. Separate nested areas with colons and
   spaces, for example `apps: writeprop:`, `bacnet: basic:`, or `ports: linux:`.
-  Keep the subject concise and use the imperative mood.
+  Keep the subject concise and use the imperative mood. Write subjects in
+  this area form, such as `bacnet: basic: sys: days: reject out-of-range
+  day-of-year values`.
 - Write a required body that explains what the change does and why it is
   needed. Include the root cause, context, or architectural effect. Use the
   imperative present tense and ASD-STE100 Simplified Technical English.
 - Write a sign-off with a real name and a real, active email address.
-  Pseudonyms and GitHub `no-reply` addresses fail the automated CI checks.
+  Use a personal or project address. Maintainers reject a pseudonym or a
+  GitHub `no-reply` address.
 - Append a PR number as `(#<PR>)` to the subject only when the number is known.
 
 The PR title and description must match this commit message template. The PR
 title and description are used in the merge commit as the only commit
 message, so the PR title is the subject line and the PR description is the
-body and sign-off.
+body and sign-off. Write the description as that body and sign-off.
 
 For example, a driver bug fix can use:
 
@@ -172,6 +248,12 @@ for test conventions, framework details, and instructions for running tests.
 The demo apps also have integration and compliance tests, described in
 [Integration and Compliance Testing](#integration-and-compliance-testing).
 
+Build both the Makefile apps and the CMake library or tests when a change
+can affect either path. The two builds do not use the same defaults for
+every option. After a change to shared object or service code, also build
+`make gateway` and the unit tests that compile those object files, such as
+the Device test.
+
 Base each pull request on `master`. The CI workflows run for pull requests
 that have a base branch name without a slash. A pull request with a base
 branch such as `bugfix/example` does not start the CI jobs.
@@ -218,19 +300,35 @@ with `-DBAC_ROUTING` in the source folders. If you then run `make apps`, the
 link step fails with undefined `Routed_Device_*` symbols. Run `make clean`
 before you change between these targets.
 
+Use an out-of-source directory for CMake, such as `build/` or `test/build/`.
+Those directories stay out of the commit. Root directories whose names start
+with `build-` are ignored by Git, and they still do not belong in a pull
+request.
+
+To run one unit test after the test tree is configured:
+
+```bash
+mkdir -p test/build && cmake -S ./test -B test/build
+ctest --test-dir test/build --output-on-failure -R '_bacstr$'
+```
+
+`make test` builds and runs the unit tests, then generates coverage. If
+`lcov` is not installed, run the tests with CTest after the build succeeds.
+
 ## Code and Platform Guidelines
 
 Keep code compatible with the supported C standards listed above; do not
 introduce language features that break older supported standards unless
 required. Declare local variables at the start of a function or block, before
 executable statements, to follow the project's C89 style. Initialize variables
-meaningful default is available, and ensure every variable is assigned before
-it is read; do not rely on implicit initialization. Use explicit parentheses
-around each independent comparison in compound `if` conditions, even when
-operator precedence makes them optional. Prefer `if`/`else` blocks over ternary
-operators when they make the control flow clearer and easier to read. Preserve
-existing SPDX license identifiers in source and header files. Header files
-under `src/bacnet/` typically use `MIT`; most C source files use
+when a meaningful default is available, and ensure every variable is assigned
+before it is read; do not rely on implicit initialization. Use explicit
+parentheses around each independent comparison in compound `if` conditions,
+even when operator precedence makes them optional. Prefer `if`/`else` blocks
+over ternary operators when they make the control flow clearer and easier to
+read. Use `/* */` comments in C source and header files. Preserve existing
+SPDX license identifiers in source and header files. Header files under
+`src/bacnet/` typically use `MIT`; most C source files use
 `GPL-2.0-or-later WITH GCC-exception-2.0`, while some use MIT or Apache-2.0.
 Consult maintainers before changing a file's license identifier.
 
@@ -308,14 +406,14 @@ Although there is precedent for names prefixed with the BACnet defined
 name, such as `whois_request_encode`, using `bacnet_` prefix integrates
 easier into larger project namespaces.
 
-Functions in the `basic/object` and `basic/service` tree are typcially
+Functions in the `basic/object` and `basic/service` tree are typically
 named in mixed case Snake_Case to indicate that they are example user
 functions.
 
 BACnet ASN.1 types are typically defined in the standard using
 CamelCase and are likewise defined in the code enums and structs
 using the same name as used in the standard, albeit in Snake_Case.
-Most (all?) of the BACnet complex data types are typedef'd using
+Most BACnet complex data types are typedef'd using
 uppercase names in SNAKE_CASE. For example:
 ```c
 /* BACnetDate */
@@ -330,7 +428,7 @@ typedef struct BACnet_Date {
 All BACnet enumerations from the ASN.1 standard are defined in bacenum.h and
 mirror the naming convention from the BACnet standard. Enumerations always
 define and include the integer value as expressed in the standard.
-The typedef name is written in in ALL uppercase. The suffix `_MAX` is
+The typedef name is written in ALL uppercase. The suffix `_MAX` is
 appended to indicate the maximum value which is used for array sizing,
 loop bounds, or range validation. For example:
 ```c

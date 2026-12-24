@@ -420,7 +420,7 @@ bool write_property_string_valid(
                     wp_data->error_class = ERROR_CLASS_PROPERTY;
                     wp_data->error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
                 }
-            } else if (!characterstring_printable(
+            } else if (!characterstring_utf8_printable(
                            &value->type.Character_String)) {
                 /* assumption: non-empty also means must be "printable" */
                 if (wp_data) {
@@ -474,7 +474,14 @@ bool write_property_empty_string_valid(
     if (value && (value->tag == BACNET_APPLICATION_TAG_CHARACTER_STRING)) {
         if (characterstring_encoding(&value->type.Character_String) ==
             CHARACTER_UTF8) {
-            if ((len_max > 0) &&
+            if (!characterstring_utf8_printable(
+                    &value->type.Character_String)) {
+                if (wp_data) {
+                    wp_data->error_class = ERROR_CLASS_PROPERTY;
+                    wp_data->error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
+                }
+            } else if (
+                (len_max > 0) &&
                 (characterstring_length(&value->type.Character_String) >
                  len_max)) {
                 if (wp_data) {

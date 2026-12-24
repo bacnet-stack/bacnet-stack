@@ -118,25 +118,38 @@ size_t bacfile_sramfs_read_stream_data(
     size_t fileDataLen)
 {
     struct bacnet_file_sramfs_data *pFile;
+    size_t start;
+    size_t remaining;
     size_t len = 0;
 
     if (fileStartPosition < 0) {
         /* invalid file start position */
         return 0;
     }
+    if ((uintmax_t)fileStartPosition > (uintmax_t)SIZE_MAX) {
+        /* start position does not fit in size_t (16-bit targets) */
+        return 0;
+    }
+    start = (size_t)fileStartPosition;
     pFile = bacfile_sramfs_open(pathname);
-    if (pFile) {
-        if (fileStartPosition > pFile->size) {
+    if (pFile && pFile->data) {
+        if (start > pFile->size) {
             /* invalid file start position */
             return 0;
         }
-        if (fileStartPosition + fileDataLen > pFile->size) {
+        remaining = pFile->size - start;
+        if (fileDataLen > remaining) {
             /* read only up to the end of the file */
-            len = pFile->size - fileStartPosition;
+            len = remaining;
         } else {
             len = fileDataLen;
         }
-        memcpy(fileData, pFile->data + fileStartPosition, len);
+        if (len > 0) {
+            if (!fileData) {
+                return 0;
+            }
+            memcpy(fileData, pFile->data + start, len);
+        }
     }
 
     return len;
@@ -210,16 +223,26 @@ bool bacfile_sramfs_read_record_data(
     if (fileStartRecord < 0) {
         return false; /* invalid file start record */
     }
+    if ((uintmax_t)fileStartRecord > (uintmax_t)SIZE_MAX) {
+        return false;
+    }
+    if (fileIndexRecord > SIZE_MAX - (size_t)fileStartRecord) {
+        return false;
+    }
     pFile = bacfile_sramfs_open(pathname);
     if (pFile) {
-        fileSeekRecord = fileStartRecord + fileIndexRecord;
+        fileSeekRecord = (size_t)fileStartRecord + fileIndexRecord;
         /* seek to the start record */
         record = record_by_index(
             pFile->data, fileSeekRecord, pFile->size, &record_len);
         if (record) {
             if (record_len <= fileDataLen) {
-                /* copy the record data, which can be empty */
-                memcpy(fileData, record, record_len);
+                if (record_len > 0) {
+                    if (!fileData) {
+                        return false;
+                    }
+                    memcpy(fileData, record, record_len);
+                }
                 status = true;
             }
         }
