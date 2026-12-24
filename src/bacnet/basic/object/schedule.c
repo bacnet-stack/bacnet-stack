@@ -2659,9 +2659,12 @@ static void
 Schedule_Write_Members(uint32_t object_instance, struct object_data *pObject)
 {
     BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
     uint8_t application_data[16] = { 0 };
     int application_data_len;
     unsigned i, count;
+    bool status = false;
+    bool executed = false;
 
     if (!pObject ||
         (!Write_Property_Internal_Callback && !Write_Property_Queue_Callback)) {
@@ -2687,12 +2690,29 @@ Schedule_Write_Members(uint32_t object_instance, struct object_data *pObject)
                 if (!Schedule_Member_Target_Is_Local(&member)) {
                     continue;
                 }
-                (void)Write_Property_Queue_Callback(
+                executed = false;
+                status = Write_Property_Queue_Callback(
                     BACNET_MAX_INSTANCE, member.objectIdentifier.type,
                     member.objectIdentifier.instance, member.propertyIdentifier,
                     application_data, (uint16_t)application_data_len,
                     pObject->Priority_For_Writing, (uint32_t)member.arrayIndex,
-                    NULL, NULL, NULL);
+                    &executed, NULL, NULL);
+                if (!status && !executed && Write_Property_Internal_Callback) {
+                    wp_data.object_type = member.objectIdentifier.type;
+                    wp_data.object_instance = member.objectIdentifier.instance;
+                    wp_data.object_property = member.propertyIdentifier;
+                    wp_data.array_index = (BACNET_ARRAY_INDEX)member.arrayIndex;
+                    wp_data.priority = pObject->Priority_For_Writing;
+                    wp_data.error_class = ERROR_CLASS_PROPERTY;
+                    wp_data.error_code = ERROR_CODE_SUCCESS;
+                    wp_data.application_data_len = application_data_len;
+                    memcpy(
+                        wp_data.application_data, application_data,
+                        (size_t)application_data_len);
+                    if (write_property_bacnet_array_valid(&wp_data)) {
+                        (void)Write_Property_Internal_Callback(&wp_data);
+                    }
+                }
             }
         }
     } else {

@@ -493,6 +493,39 @@ testSchedule_Write_Property_Stub(BACNET_WRITE_PROPERTY_DATA *wp_data)
 
     return true;
 }
+
+static unsigned testSchedule_Queue_Write_Call_Count;
+
+static bool testSchedule_Queue_Write_Reject(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    const uint8_t *application_data,
+    uint16_t application_data_len,
+    uint8_t priority,
+    uint32_t array_index,
+    bool *executed,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code)
+{
+    (void)device_id;
+    (void)object_type;
+    (void)object_instance;
+    (void)object_property;
+    (void)application_data;
+    (void)application_data_len;
+    (void)priority;
+    (void)array_index;
+    (void)error_class;
+    (void)error_code;
+    testSchedule_Queue_Write_Call_Count++;
+    if (executed) {
+        *executed = false;
+    }
+
+    return false;
+}
 #endif
 
 /**
@@ -1164,6 +1197,64 @@ static void testScheduleWriteMembersRemoteDevice(void)
 }
 
 /**
+ * @brief Test Schedule falls back when a queued member write is rejected
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(schedule_tests, testScheduleWriteMembersQueueRejectFallback)
+#else
+static void testScheduleWriteMembersQueueRejectFallback(void)
+#endif
+{
+#if BACNET_EXCEPTION_SCHEDULE_SIZE
+    uint32_t object_instance;
+    BACNET_DAILY_SCHEDULE_ENTRY entry = { 0 };
+    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
+    BACNET_DATE test_date = { 2024, 6, 15, BACNET_WEEKDAY_SATURDAY };
+    BACNET_TIME test_time = { 0 };
+    bool status;
+
+    object_instance = Schedule_Create(BACNET_MAX_INSTANCE);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    testSchedule_Set_Default_Real(object_instance, 0.0f);
+
+    member.objectIdentifier.type = OBJECT_ANALOG_VALUE;
+    member.objectIdentifier.instance = 1;
+    member.propertyIdentifier = PROP_PRESENT_VALUE;
+    member.arrayIndex = BACNET_ARRAY_ALL;
+    status = Schedule_List_Of_Object_Property_References_Add(
+        object_instance, &member);
+    zassert_true(status, NULL);
+
+    datetime_set_time(&entry.Time_Value.Time, 8, 0, 0, 0);
+    entry.Time_Value.Value.tag = BACNET_APPLICATION_TAG_REAL;
+    entry.Time_Value.Value.type.Real = 10.0f;
+    entry.next = NULL;
+    status = Schedule_Weekly_Schedule_Set(
+        object_instance, BACNET_WEEKDAY_SATURDAY - 1, &entry);
+    zassert_true(status, NULL);
+    datetime_set_time(&test_time, 8, 15, 0, 0);
+
+    Schedule_Write_Property_Internal_Callback_Set(
+        testSchedule_Write_Property_Stub);
+    Schedule_Write_Property_Queue_Callback_Set(testSchedule_Queue_Write_Reject);
+    testSchedule_Write_Property_Call_Count = 0;
+    testSchedule_Queue_Write_Call_Count = 0;
+
+    Schedule_Calendar_Present_Value_Update(
+        object_instance, &test_date, &test_time);
+    zassert_equal(testSchedule_Queue_Write_Call_Count, 1, NULL);
+    zassert_equal(testSchedule_Write_Property_Call_Count, 1, NULL);
+    zassert_equal(
+        testSchedule_Write_Property_Last_Data.object_instance, 1, NULL);
+
+    Schedule_Write_Property_Queue_Callback_Set(NULL);
+    Schedule_Write_Property_Internal_Callback_Set(NULL);
+    status = Schedule_Delete(object_instance);
+    zassert_true(status, NULL);
+#endif
+}
+
+/**
  * @brief Test that List_Of_Object_Property_References members naming this
  *  same Schedule object's Present_Value or Schedule_Default are rejected,
  *  since writing to them could re-enter Schedule_Write_Members()
@@ -1456,6 +1547,7 @@ void test_main(void)
         ztest_unit_test(testScheduleTimerSkipsWhenClockReadFails),
         ztest_unit_test(testScheduleTimerEffectivePeriod),
         ztest_unit_test(testScheduleWriteMembersOnValueChange),
+        ztest_unit_test(testScheduleWriteMembersQueueRejectFallback),
         ztest_unit_test(testScheduleWriteEveryScheduledAction),
         ztest_unit_test(testScheduleWriteMembersRemoteDevice),
         ztest_unit_test(
