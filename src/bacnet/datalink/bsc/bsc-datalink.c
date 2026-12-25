@@ -176,7 +176,16 @@ bool bsc_init(const char *ifname)
         }
     }
     if (bsc_node) {
-        (void)bsc_node_deinit(bsc_node);
+        /* A partial start can leave the hub connector, hub function, or
+           node switch stopping. Keep the node slot and certificate
+           buffers until those components emit STOPPED. */
+        if (bsc_node_deinit(bsc_node) != BSC_SC_SUCCESS) {
+            bsc_datalink_state = BSC_DATALINK_STATE_STOPPING;
+            bws_dispatch_unlock();
+            bsc_event_wait(bsc_event);
+            bws_dispatch_lock();
+            (void)bsc_node_deinit(bsc_node);
+        }
         bsc_node = NULL;
     }
     bsc_deinit_resources();

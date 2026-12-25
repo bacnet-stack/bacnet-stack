@@ -17,6 +17,7 @@
 #include <bacnet/datalink/bsc/bsc-socket.h>
 #include <bacnet/datalink/bsc/bsc-node-switch.h>
 #include <bacnet/datalink/bsc/bsc-hub-connector.h>
+#include <bacnet/datalink/bsc/bsc-hub-function.h>
 #include <bacnet/datalink/bsc/bsc-event.h>
 #include <bacnet/datalink/bsc/bsc-util.h>
 #include <bacnet/datalink/bsc/bsc-retcodes.h>
@@ -4168,6 +4169,128 @@ static void test_node_failed_request_null_vmac_uuid(void)
     deinit_node_ev(&node_ev);
 }
 
+static void hub_function_event_ignore(
+    BSC_HUB_FUNCTION_EVENT ev, BSC_HUB_FUNCTION_HANDLE h, void *user_arg)
+{
+    (void)ev;
+    (void)h;
+    (void)user_arg;
+}
+
+static void wait_hub_function_stopped(BSC_HUB_FUNCTION_HANDLE h)
+{
+    int waits = 0;
+
+    while (!bsc_hub_function_stopped(h) && (waits < 50)) {
+        bsc_wait(1);
+        waits++;
+    }
+    zassert_true(bsc_hub_function_stopped(h), NULL);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(node_test_11, test_node_partial_start_failure_waits_for_stopped)
+#else
+static void test_node_partial_start_failure_waits_for_stopped(void)
+#endif
+{
+    BACNET_SC_UUID node_uuid;
+    BACNET_SC_VMAC_ADDRESS node_vmac;
+    BACNET_SC_UUID hub_uuid[BSC_CONF_HUB_FUNCTIONS_NUM];
+    BACNET_SC_VMAC_ADDRESS hub_vmac[BSC_CONF_HUB_FUNCTIONS_NUM];
+    BSC_NODE_CONF conf;
+    BSC_SC_RET ret;
+    BSC_NODE *node = NULL;
+    BSC_HUB_FUNCTION_HANDLE hubf[BSC_CONF_HUB_FUNCTIONS_NUM];
+    char primary_url[128] = { 0 };
+    int i = 0;
+    int port = 0;
+
+    memset(hubf, 0, sizeof(hubf));
+
+    memset(&node_uuid, 0x41, sizeof(node_uuid));
+    memset(&node_vmac, 0x42, sizeof(node_vmac));
+    snprintf(
+        primary_url, sizeof(primary_url), "wss://%s:%d", BACNET_LOCALHOST,
+        BACNET_CLOSED_PORT);
+
+    conf.ca_cert_chain = ca_cert;
+    conf.ca_cert_chain_size = sizeof(ca_cert);
+    conf.cert_chain = node_cert;
+    conf.cert_chain_size = sizeof(node_cert);
+    conf.key = NODE_KEY;
+    conf.key_size = sizeof(NODE_KEY);
+    conf.local_uuid = &node_uuid;
+    conf.local_vmac = node_vmac;
+    conf.max_local_bvlc_len = MAX_BVLC_LEN;
+    conf.max_local_npdu_len = MAX_NDPU_LEN;
+    conf.connect_timeout_s = BACNET_TIMEOUT;
+    conf.heartbeat_timeout_s = BACNET_TIMEOUT;
+    conf.disconnect_timeout_s = BACNET_TIMEOUT;
+    conf.reconnnect_timeout_s = BACNET_TIMEOUT;
+    conf.address_resolution_timeout_s = BACNET_TIMEOUT;
+    conf.address_resolution_freshness_timeout_s = BACNET_TIMEOUT;
+    conf.primaryURL = primary_url;
+    conf.failoverURL = primary_url;
+    conf.hub_server_port = BACNET_NODE_LOCAL_HUB_PORT;
+    conf.direct_server_port = BACNET_NODE_LOCAL_DIRECT_PORT;
+    conf.hub_iface = BSC_NETWORK_IFACE;
+    conf.direct_iface = BSC_NETWORK_IFACE;
+    conf.direct_connect_accept_enable = false;
+    conf.direct_connect_initiate_enable = false;
+    conf.hub_function_enabled = true;
+    conf.direct_connection_accept_uris = NULL;
+    conf.direct_connection_accept_uris_len = 0;
+    conf.event_func = node_event;
+
+    init_node_ev(&node_ev);
+    for (i = 0; i < BSC_CONF_HUB_FUNCTIONS_NUM; i++) {
+        memset(&hub_uuid[i], 0x50 + i, sizeof(hub_uuid[i]));
+        memset(&hub_vmac[i], 0x60 + i, sizeof(hub_vmac[i]));
+        port = 39101 + i;
+        ret = bsc_hub_function_start(
+            ca_cert, sizeof(ca_cert), node_cert, sizeof(node_cert), NODE_KEY,
+            sizeof(NODE_KEY), port, BSC_NETWORK_IFACE, &hub_uuid[i],
+            &hub_vmac[i], MAX_BVLC_LEN, MAX_NDPU_LEN, BACNET_TIMEOUT,
+            BACNET_TIMEOUT, BACNET_TIMEOUT, hub_function_event_ignore, NULL,
+            &hubf[i]);
+        zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+    }
+
+    ret = bsc_node_init(&conf, &node);
+    zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+    ret = bsc_node_start(node);
+    zassert_equal(ret, BSC_SC_NO_RESOURCES, NULL);
+    /* The hub connector is still stopping. The node must emit STOPPED
+       before the slot can be reused. */
+    zassert_equal(
+        wait_node_ev(&node_ev, BSC_NODE_EVENT_STOPPED, node), true, NULL);
+    ret = bsc_node_deinit(node);
+    zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+
+    bsc_hub_function_stop(hubf[0]);
+    wait_hub_function_stopped(hubf[0]);
+    hubf[0] = NULL;
+
+    ret = bsc_node_init(&conf, &node);
+    zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+    ret = bsc_node_start(node);
+    zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+    zassert_equal(
+        wait_node_ev(&node_ev, BSC_NODE_EVENT_STARTED, node), true, NULL);
+    bsc_node_stop(node);
+    zassert_equal(
+        wait_node_ev(&node_ev, BSC_NODE_EVENT_STOPPED, node), true, NULL);
+    ret = bsc_node_deinit(node);
+    zassert_equal(ret, BSC_SC_SUCCESS, NULL);
+
+    for (i = 1; i < BSC_CONF_HUB_FUNCTIONS_NUM; i++) {
+        bsc_hub_function_stop(hubf[i]);
+        wait_hub_function_stopped(hubf[i]);
+    }
+    deinit_node_ev(&node_ev);
+}
+
 #if defined(CONFIG_ZTEST_NEW_API)
 static void *suite_setup(void)
 {
@@ -4186,6 +4309,7 @@ ZTEST_SUITE(node_test_7, NULL, suite_setup, NULL, NULL, NULL);
 ZTEST_SUITE(node_test_8, NULL, suite_setup, NULL, NULL, NULL);
 ZTEST_SUITE(node_test_9, NULL, suite_setup, NULL, NULL, NULL);
 ZTEST_SUITE(node_test_10, NULL, suite_setup, NULL, NULL, NULL);
+ZTEST_SUITE(node_test_11, NULL, suite_setup, NULL, NULL, NULL);
 #else
 void test_main(void)
 {
@@ -4211,6 +4335,9 @@ void test_main(void)
         ztest_unit_test(test_node_failed_request_null_vmac_uuid),
         ztest_unit_test(test_node_switch_connect_accept_vmac),
         ztest_unit_test(test_node_switch_initiator_handshake_vmac));
+    ztest_test_suite(
+        node_test_11,
+        ztest_unit_test(test_node_partial_start_failure_waits_for_stopped));
     ztest_run_test_suite(node_test_1);
     ztest_run_test_suite(node_test_2);
     ztest_run_test_suite(node_test_3);
@@ -4221,5 +4348,6 @@ void test_main(void)
     ztest_run_test_suite(node_test_8);
     ztest_run_test_suite(node_test_9);
     ztest_run_test_suite(node_test_10);
+    ztest_run_test_suite(node_test_11);
 }
 #endif

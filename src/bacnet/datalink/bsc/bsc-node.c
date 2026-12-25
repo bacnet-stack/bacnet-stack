@@ -76,6 +76,7 @@ static BSC_ADDRESS_RESOLUTION
 static BSC_NODE_CONF bsc_conf[BSC_CONF_NODES_NUM];
 
 static BSC_SC_RET bsc_node_start_state(BSC_NODE *node, BSC_NODE_STATE state);
+static void bsc_node_abort_start(BSC_NODE *node);
 
 /**
  * @brief Initialize direct connection status
@@ -664,14 +665,15 @@ static void bsc_hub_connector_event(
 {
     BSC_NODE *node = (BSC_NODE *)user_arg;
 
-    (void)h;
     bws_dispatch_lock();
     DEBUG_PRINTF(
         "bsc_hub_connector_event() >>> ev = %d, h = %p, node = %p\n", ev, h,
         user_arg);
     if (ev == BSC_HUBC_EVENT_STOPPED) {
-        node->hub_connector = NULL;
-        bsc_node_process_stop_event(node);
+        if (h == node->hub_connector) {
+            node->hub_connector = NULL;
+            bsc_node_process_stop_event(node);
+        }
     } else if (ev == BSC_HUBC_EVENT_ERROR_DUPLICATED_VMAC) {
         if (node->state != BSC_NODE_STATE_STOPPING &&
             node->state != BSC_NODE_STATE_RESTARTING) {
@@ -695,7 +697,6 @@ static void bsc_hub_function_event(
 {
     BSC_NODE *node = (BSC_NODE *)user_arg;
 
-    (void)h;
     bws_dispatch_lock();
     DEBUG_PRINTF(
         "bsc_hub_function_event() >>> ev = %d, h = %p, node = %p\n", ev, h,
@@ -703,8 +704,10 @@ static void bsc_hub_function_event(
     if (ev == BSC_HUBF_EVENT_STARTED) {
         bsc_node_process_start_event(node);
     } else if (ev == BSC_HUBF_EVENT_STOPPED) {
-        node->hub_function = NULL;
-        bsc_node_process_stop_event(node);
+        if (h == node->hub_function) {
+            node->hub_function = NULL;
+            bsc_node_process_stop_event(node);
+        }
     } else if (ev == BSC_HUBF_EVENT_ERROR_DUPLICATED_VMAC) {
         if (node->state != BSC_NODE_STATE_STOPPING &&
             node->state != BSC_NODE_STATE_RESTARTING &&
@@ -737,7 +740,6 @@ static void bsc_node_switch_event(
 {
     BSC_NODE *node = (BSC_NODE *)user_arg;
 
-    (void)h;
     bws_dispatch_lock();
     DEBUG_PRINTF(
         "bsc_node_switch_event() >>> ev = %d, h = %p, node = %p\n", ev, h,
@@ -745,8 +747,10 @@ static void bsc_node_switch_event(
     if (ev == BSC_NODE_SWITCH_EVENT_STARTED) {
         bsc_node_process_start_event(node);
     } else if (ev == BSC_NODE_SWITCH_EVENT_STOPPED) {
-        node->node_switch = NULL;
-        bsc_node_process_stop_event(node);
+        if (h == node->node_switch) {
+            node->node_switch = NULL;
+            bsc_node_process_stop_event(node);
+        }
     } else if (ev == BSC_NODE_SWITCH_EVENT_DUPLICATED_VMAC) {
         if (node->state != BSC_NODE_STATE_STOPPING &&
             node->state != BSC_NODE_STATE_RESTARTING &&
@@ -828,6 +832,28 @@ BSC_SC_RET bsc_node_deinit(BSC_NODE *node)
 }
 
 /**
+ * @brief Stop components that started before a later start step failed.
+ *  The node stays STOPPING until those components emit STOPPED.
+ * @param node - pointer to the BACnet/SC node
+ */
+static void bsc_node_abort_start(BSC_NODE *node)
+{
+    node->state = BSC_NODE_STATE_STOPPING;
+    if (node->hub_connector) {
+        bsc_hub_connector_stop(node->hub_connector);
+    }
+    if (node->hub_function) {
+        bsc_hub_function_stop(node->hub_function);
+    }
+    if (node->node_switch) {
+        bsc_node_switch_stop(node->node_switch);
+    }
+    /* A stop can finish before this function returns. Complete the node
+       stop when every started component is already idle. */
+    bsc_node_process_stop_event(node);
+}
+
+/**
  * @brief Handle the BACnet/SC node start state
  * @param node - pointer to the BACnet/SC node
  * @param state - node state
@@ -888,8 +914,7 @@ static BSC_SC_RET bsc_node_start_state(BSC_NODE *node, BSC_NODE_STATE state)
             node->conf->heartbeat_timeout_s, node->conf->disconnect_timeout_s,
             bsc_hub_function_event, node, &node->hub_function);
         if (ret != BSC_SC_SUCCESS) {
-            node->state = BSC_NODE_STATE_IDLE;
-            bsc_hub_connector_stop(node->hub_connector);
+            bsc_node_abort_start(node);
             bws_dispatch_unlock();
             DEBUG_PRINTF("bsc_node_start_state() <<< ret = %d\n", ret);
             return ret;
@@ -911,9 +936,7 @@ static BSC_SC_RET bsc_node_start_state(BSC_NODE *node, BSC_NODE_STATE state)
             node->conf->direct_connect_initiate_enable, bsc_node_switch_event,
             node, &node->node_switch);
         if (ret != BSC_SC_SUCCESS) {
-            node->state = BSC_NODE_STATE_IDLE;
-            bsc_hub_connector_stop(node->hub_connector);
-            bsc_hub_function_stop(node->hub_function);
+            bsc_node_abort_start(node);
             bws_dispatch_unlock();
             DEBUG_PRINTF("bsc_node_start_state() <<< ret = %d\n", ret);
             return ret;
