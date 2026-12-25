@@ -600,12 +600,10 @@ static bool Timer_Write_Members(
     const BACNET_TIMER_STATE_CHANGE_VALUE *value,
     uint8_t priority)
 {
-    int application_data_len = 0;
     bool status = false;
     unsigned i = 0;
     uint8_t nest = 0;
     const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *pMember = NULL;
-    uint8_t *application_data = NULL;
     BACNET_WRITE_PROPERTY_DATA *wp_data = NULL;
     bool executed = false;
     BACNET_ERROR_CLASS error_class = ERROR_CLASS_PROPERTY;
@@ -617,73 +615,66 @@ static bool Timer_Write_Members(
             return false;
         }
         pObject->Writeback_Active = true;
-        if (Write_Property_Queue_Callback) {
-            if (Timer_Queue_Nesting >= BACNET_WRITE_PROPERTY_NESTING_MAX) {
-                pObject->Writeback_Active = false;
-                return false;
-            }
+        if (Write_Property_Queue_Callback &&
+            (Timer_Queue_Nesting < BACNET_WRITE_PROPERTY_NESTING_MAX)) {
             nest = Timer_Queue_Nesting;
             Timer_Queue_Nesting++;
             wp_data = &Timer_Queue_Write_Data[nest];
-            memset(wp_data, 0, sizeof(*wp_data));
-            application_data = wp_data->application_data;
-            application_data_len =
-                bacnet_timer_value_encode(application_data, MAX_APDU, value);
-            if (application_data_len > 0) {
-                for (i = 0; i < BACNET_TIMER_MANIPULATED_PROPERTIES_MAX; i++) {
-                    pMember = &pObject->Manipulated_Properties[i];
-                    if (Timer_Reference_List_Member_Empty(pMember)) {
-                        continue;
-                    }
-                    if ((pMember->deviceIdentifier.type == OBJECT_DEVICE) &&
-                        (pMember->deviceIdentifier.instance !=
-                         BACNET_MAX_INSTANCE) &&
-                        (pMember->objectIdentifier.instance !=
-                         BACNET_MAX_INSTANCE)) {
-                        wp_data->object_type = pMember->objectIdentifier.type;
-                        wp_data->object_instance =
-                            pMember->objectIdentifier.instance;
-                        wp_data->object_property = pMember->propertyIdentifier;
-                        wp_data->array_index = pMember->arrayIndex;
-                        wp_data->priority = priority;
-                        wp_data->error_class = ERROR_CLASS_PROPERTY;
-                        wp_data->error_code = ERROR_CODE_SUCCESS;
-                        wp_data->application_data_len = application_data_len;
-                        executed = false;
-                        error_class = ERROR_CLASS_PROPERTY;
-                        error_code = ERROR_CODE_SUCCESS;
-                        status = Write_Property_Queue_Callback(
-                            pMember->deviceIdentifier.instance,
-                            pMember->objectIdentifier.type,
-                            pMember->objectIdentifier.instance,
-                            pMember->propertyIdentifier, application_data,
-                            (uint16_t)application_data_len, priority,
-                            pMember->arrayIndex, &executed, &error_class,
-                            &error_code);
-                        if (!status && !executed &&
-                            Write_Property_Internal_Callback) {
-                            status = write_property_bacnet_array_valid(wp_data);
-                            if (status) {
-                                status =
-                                    Write_Property_Internal_Callback(wp_data);
-                                if (status) {
-                                    wp_data->error_code = ERROR_CODE_SUCCESS;
-                                }
-                            }
-                        } else if (!status) {
-                            wp_data->error_class = error_class;
-                            wp_data->error_code = error_code;
-                        }
-                        Timer_Write_Property_Notify(
-                            object_instance, status, wp_data);
-                    }
+            for (i = 0; i < BACNET_TIMER_MANIPULATED_PROPERTIES_MAX; i++) {
+                pMember = &pObject->Manipulated_Properties[i];
+                if (Timer_Reference_List_Member_Empty(pMember)) {
+                    continue;
                 }
-            } else {
-                status = Timer_Write_Members_Direct(
-                    object_instance, pObject, value, priority);
+                if ((pMember->deviceIdentifier.type == OBJECT_DEVICE) &&
+                    (pMember->deviceIdentifier.instance !=
+                     BACNET_MAX_INSTANCE) &&
+                    (pMember->objectIdentifier.instance !=
+                     BACNET_MAX_INSTANCE)) {
+                    memset(wp_data, 0, sizeof(*wp_data));
+                    wp_data->object_type = pMember->objectIdentifier.type;
+                    wp_data->object_instance =
+                        pMember->objectIdentifier.instance;
+                    wp_data->object_property = pMember->propertyIdentifier;
+                    wp_data->array_index = pMember->arrayIndex;
+                    wp_data->priority = priority;
+                    wp_data->error_class = ERROR_CLASS_PROPERTY;
+                    wp_data->error_code = ERROR_CODE_SUCCESS;
+                    /* encode for each member, because a callback for the
+                       previous member can modify the request record */
+                    wp_data->application_data_len = bacnet_timer_value_encode(
+                        wp_data->application_data,
+                        sizeof(wp_data->application_data), value);
+                    executed = false;
+                    error_class = ERROR_CLASS_PROPERTY;
+                    error_code = ERROR_CODE_SUCCESS;
+                    status = Write_Property_Queue_Callback(
+                        pMember->deviceIdentifier.instance,
+                        pMember->objectIdentifier.type,
+                        pMember->objectIdentifier.instance,
+                        pMember->propertyIdentifier, wp_data->application_data,
+                        (uint16_t)wp_data->application_data_len, priority,
+                        pMember->arrayIndex, &executed, &error_class,
+                        &error_code);
+                    if (!status && !executed &&
+                        Write_Property_Internal_Callback) {
+                        status = write_property_bacnet_array_valid(wp_data);
+                        if (status) {
+                            status = Write_Property_Internal_Callback(wp_data);
+                            if (status) {
+                                wp_data->error_code = ERROR_CODE_SUCCESS;
+                            }
+                        }
+                    } else if (!status) {
+                        wp_data->error_class = error_class;
+                        wp_data->error_code = error_code;
+                    }
+                    Timer_Write_Property_Notify(
+                        object_instance, status, wp_data);
+                }
             }
             Timer_Queue_Nesting--;
         } else {
+            /* no queue, or no request record is free at this depth */
             status = Timer_Write_Members_Direct(
                 object_instance, pObject, value, priority);
         }

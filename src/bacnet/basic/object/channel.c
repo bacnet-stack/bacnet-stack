@@ -746,13 +746,15 @@ static int Channel_Control_Groups_Element_Encode(
 }
 
 /**
- * For a given object instance-number, sets the present-value at a given
- * priority 1..16.
- *
- * @param  wp_data - all of the WriteProperty data structure
+ * @brief Encode a Channel value for a member, with coercion to the datatype
+ *  of the member property when the property is a known commandable property
+ * @param object_type - object type of the member
+ * @param object_property - property identifier of the member
+ * @param array_index - array index of the member, or BACNET_ARRAY_ALL
  * @param value - BACnetChannelValue
- *
- * @return  true if values are within range and present-value is sent.
+ * @param application_data [out] buffer for the encoded value
+ * @param application_data_size - size of the buffer
+ * @return number of bytes encoded, or BACNET_STATUS_ERROR
  */
 static int Channel_Write_Member_Value_Encode(
     BACNET_OBJECT_TYPE object_type,
@@ -821,6 +823,15 @@ static int Channel_Write_Member_Value_Encode(
     return apdu_len;
 }
 
+/**
+ * For a given object instance-number, sets the present-value at a given
+ * priority 1..16.
+ *
+ * @param  wp_data - all of the WriteProperty data structure
+ * @param value - BACnetChannelValue
+ *
+ * @return  true if values are within range and present-value is sent.
+ */
 bool Channel_Write_Member_Value(
     BACNET_WRITE_PROPERTY_DATA *wp_data, const BACNET_CHANNEL_VALUE *value)
 {
@@ -841,6 +852,16 @@ bool Channel_Write_Member_Value(
     return status;
 }
 
+/**
+ * @brief Write the Channel value to each member with the direct callback.
+ *  Separate from the queued path to keep the request record off its C stack.
+ * @param pObject - object instance data
+ * @param object_instance - object-instance number of the object
+ * @param value - application value
+ * @param priority - BACnet priority 0=none,1..16
+ * @param member_busy [out] set to true when a member Channel reports BUSY
+ * @return true if the last member write is successful
+ */
 static bool Channel_Write_Members_Direct(
     struct object_data *pObject,
     uint32_t object_instance,
@@ -855,6 +876,11 @@ static bool Channel_Write_Members_Direct(
 
     for (m = 0; m < (unsigned)Keylist_Count(pObject->Members); m++) {
         pMember = Keylist_Data_Index(pObject->Members, (int)m);
+        /* NOTE: our implementation is for internal objects only */
+        /* NOTE: we could check to match our Device ID, but then
+            we would need to update all channels when our device ID
+            changed.  Instead, we'll just screen when members are
+            set. */
         if (pMember && (pMember->deviceIdentifier.type == OBJECT_DEVICE) &&
             (pMember->deviceIdentifier.instance != BACNET_MAX_INSTANCE) &&
             (pMember->objectIdentifier.instance != BACNET_MAX_INSTANCE)) {
@@ -902,19 +928,40 @@ static bool Channel_Write_Members_Direct(
                               ERROR_CODE_REJECT_INVALID_PARAMETER_DATA_TYPE) ||
                              (wp_data.error_code ==
                               ERROR_CODE_INVALID_DATA_TYPE))) {
-                            /* Null exception for mixed member lists */
+                            /* A special exception shall be the writing of
+                            a Null value. If a Null value is written and
+                            WriteProperty or WritePropertyMultiple services
+                            subsequently receive an ERROR_INVALID_DATATYPE or
+                            REJECT_INVALID_PARAMETER_DATA_TYPE,
+                            it shall not be treated as a FAILED value.
+                            This is specifically to allow Channel objects
+                            to point to both commandable and non-commandable
+                            properties with the same channel.*/
                         } else {
+                            /* The FAILED value indicates that the Channel
+                               object has processed a property in and received
+                               an error, reject, or abort for at least one
+                               of the writes. */
                             pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
                         }
                     }
+                } else {
+                    /* NOTE: internal callback not valid,
+                       so ignore the writes and report no error */
                 }
             } else {
+                /* coercion failed */
                 wp_data.error_code = ERROR_CODE_PARAMETER_OUT_OF_RANGE;
                 debug_log_fprintf(
                     DEBUG_LOG_DEBUG, stderr,
                     "channel[%lu].Channel_Write_Member[%u] "
                     "coercion failed!\n",
                     (unsigned long)object_instance, m);
+                /* The FAILED value indicates that the Channel object
+                   has processed all of the properties in
+                   List_Of_Object_Property_References and
+                   encountered a coercion failure, or received an error,
+                   reject, or abort for at least one of the writes.*/
                 pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
             }
             Channel_Write_Property_Notify(object_instance, status, &wp_data);
@@ -1044,7 +1091,15 @@ static bool Channel_Write_Members(
                               ERROR_CODE_REJECT_INVALID_PARAMETER_DATA_TYPE) ||
                              (wp_data->error_code ==
                               ERROR_CODE_INVALID_DATA_TYPE))) {
-                            /* Null exception for mixed member lists */
+                            /* A special exception shall be the writing of
+                            a Null value. If a Null value is written and
+                            WriteProperty or WritePropertyMultiple services
+                            subsequently receive an ERROR_INVALID_DATATYPE or
+                            REJECT_INVALID_PARAMETER_DATA_TYPE,
+                            it shall not be treated as a FAILED value.
+                            This is specifically to allow Channel objects
+                            to point to both commandable and non-commandable
+                            properties with the same channel.*/
                         } else {
                             pObject->Write_Status = BACNET_WRITE_STATUS_FAILED;
                         }

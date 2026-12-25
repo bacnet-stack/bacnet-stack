@@ -526,6 +526,56 @@ static bool testSchedule_Queue_Write_Reject(
 
     return false;
 }
+
+static uint32_t testSchedule_Queue_Reentrant_Instance;
+static float testSchedule_Queue_Reentrant_Value[2];
+
+/* the first member write changes the Present_Value of the Schedule */
+static bool testSchedule_Queue_Write_Reentrant(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    const uint8_t *application_data,
+    uint16_t application_data_len,
+    uint8_t priority,
+    uint32_t array_index,
+    bool *executed,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code)
+{
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+
+    (void)device_id;
+    (void)object_type;
+    (void)object_instance;
+    (void)object_property;
+    (void)priority;
+    (void)array_index;
+    (void)error_class;
+    (void)error_code;
+    if (testSchedule_Queue_Write_Call_Count < 2) {
+        (void)bacnet_real_application_decode(
+            application_data, application_data_len,
+            &testSchedule_Queue_Reentrant_Value
+                [testSchedule_Queue_Write_Call_Count]);
+    }
+    testSchedule_Queue_Write_Call_Count++;
+    if (testSchedule_Queue_Write_Call_Count == 1) {
+        wp_data.object_type = OBJECT_SCHEDULE;
+        wp_data.object_instance = testSchedule_Queue_Reentrant_Instance;
+        wp_data.object_property = PROP_PRESENT_VALUE;
+        wp_data.array_index = BACNET_ARRAY_ALL;
+        wp_data.application_data_len =
+            encode_application_real(wp_data.application_data, 30.0f);
+        zassert_true(Schedule_Write_Property(&wp_data), NULL);
+    }
+    if (executed) {
+        *executed = true;
+    }
+
+    return true;
+}
 #endif
 
 /**
@@ -1255,6 +1305,58 @@ static void testScheduleWriteMembersQueueRejectFallback(void)
 }
 
 /**
+ * @brief Test a member write that changes the Present_Value of the Schedule
+ *  gives the new value to the remaining members
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(schedule_tests, testScheduleWriteMembersQueueReentrant)
+#else
+static void testScheduleWriteMembersQueueReentrant(void)
+#endif
+{
+#if BACNET_EXCEPTION_SCHEDULE_SIZE
+    uint32_t object_instance;
+    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE member = { 0 };
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+
+    object_instance = Schedule_Create(BACNET_MAX_INSTANCE);
+    zassert_not_equal(object_instance, BACNET_MAX_INSTANCE, NULL);
+    testSchedule_Set_Default_Real(object_instance, 0.0f);
+    member.objectIdentifier.type = OBJECT_ANALOG_VALUE;
+    member.objectIdentifier.instance = 1;
+    member.propertyIdentifier = PROP_PRESENT_VALUE;
+    member.arrayIndex = BACNET_ARRAY_ALL;
+    zassert_true(
+        Schedule_List_Of_Object_Property_References_Add(
+            object_instance, &member),
+        NULL);
+    member.objectIdentifier.instance = 2;
+    zassert_true(
+        Schedule_List_Of_Object_Property_References_Add(
+            object_instance, &member),
+        NULL);
+    Schedule_Out_Of_Service_Set(object_instance, true);
+    testSchedule_Queue_Reentrant_Instance = object_instance;
+    testSchedule_Queue_Write_Call_Count = 0;
+    Schedule_Write_Property_Queue_Callback_Set(
+        testSchedule_Queue_Write_Reentrant);
+    wp_data.object_type = OBJECT_SCHEDULE;
+    wp_data.object_instance = object_instance;
+    wp_data.object_property = PROP_PRESENT_VALUE;
+    wp_data.array_index = BACNET_ARRAY_ALL;
+    wp_data.application_data_len =
+        encode_application_real(wp_data.application_data, 20.0f);
+    zassert_true(Schedule_Write_Property(&wp_data), NULL);
+    zassert_equal(testSchedule_Queue_Write_Call_Count, 2, NULL);
+    zassert_within(testSchedule_Queue_Reentrant_Value[0], 20.0f, 0.001f, NULL);
+    zassert_within(testSchedule_Queue_Reentrant_Value[1], 30.0f, 0.001f, NULL);
+
+    Schedule_Write_Property_Queue_Callback_Set(NULL);
+    zassert_true(Schedule_Delete(object_instance), NULL);
+#endif
+}
+
+/**
  * @brief Test that List_Of_Object_Property_References members naming this
  *  same Schedule object's Present_Value or Schedule_Default are rejected,
  *  since writing to them could re-enter Schedule_Write_Members()
@@ -1548,6 +1650,7 @@ void test_main(void)
         ztest_unit_test(testScheduleTimerEffectivePeriod),
         ztest_unit_test(testScheduleWriteMembersOnValueChange),
         ztest_unit_test(testScheduleWriteMembersQueueRejectFallback),
+        ztest_unit_test(testScheduleWriteMembersQueueReentrant),
         ztest_unit_test(testScheduleWriteEveryScheduledAction),
         ztest_unit_test(testScheduleWriteMembersRemoteDevice),
         ztest_unit_test(

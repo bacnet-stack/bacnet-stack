@@ -2611,11 +2611,9 @@ static bool Schedule_Special_Event_In_Effect(
 #endif
 
 /**
- * @brief Write the current Present_Value to every member of
- *  List_Of_Object_Property_References, using the Priority_For_Writing
- *  property. Per 135-2024 12.24.11: "An error writing to any member of
- *  the list shall not stop the Schedule object from writing to the
- *  remaining members."
+ * @brief Write the Present_Value to the local members of the
+ *  List_Of_Object_Property_References with the direct callback.
+ *  Separate from the queued path to keep the request record off its C stack.
  * @param object_instance - object-instance number of the object
  * @param pObject - object instance data
  */
@@ -2690,6 +2688,15 @@ static void Schedule_Write_Member_Direct_Fallback(
     }
 }
 
+/**
+ * @brief Write the current Present_Value to every member of
+ *  List_Of_Object_Property_References, using the Priority_For_Writing
+ *  property. Per 135-2024 12.24.11: "An error writing to any member of
+ *  the list shall not stop the Schedule object from writing to the
+ *  remaining members."
+ * @param object_instance - object-instance number of the object
+ * @param pObject - object instance data
+ */
 static void
 Schedule_Write_Members(uint32_t object_instance, struct object_data *pObject)
 {
@@ -2711,31 +2718,34 @@ Schedule_Write_Members(uint32_t object_instance, struct object_data *pObject)
     }
     pObject->Writeback_Active = true;
     if (Write_Property_Queue_Callback) {
-        application_data_len = bacnet_primitive_value_encode(
-            application_data, &pObject->Present_Value);
-        if (application_data_len > 0) {
-            count = Schedule_List_Of_Object_Property_References_Count(
-                object_instance);
-            for (i = 0; i < count; i++) {
-                if (!Schedule_List_Of_Object_Property_References(
-                        object_instance, i, &member)) {
-                    continue;
-                }
-                if (!Schedule_Member_Target_Is_Local(&member)) {
-                    continue;
-                }
-                executed = false;
-                status = Write_Property_Queue_Callback(
-                    BACNET_MAX_INSTANCE, member.objectIdentifier.type,
-                    member.objectIdentifier.instance, member.propertyIdentifier,
-                    application_data, (uint16_t)application_data_len,
-                    pObject->Priority_For_Writing, (uint32_t)member.arrayIndex,
-                    &executed, NULL, NULL);
-                if (!status && !executed) {
-                    Schedule_Write_Member_Direct_Fallback(
-                        &member, application_data, application_data_len,
-                        pObject->Priority_For_Writing);
-                }
+        count =
+            Schedule_List_Of_Object_Property_References_Count(object_instance);
+        for (i = 0; i < count; i++) {
+            if (!Schedule_List_Of_Object_Property_References(
+                    object_instance, i, &member)) {
+                continue;
+            }
+            if (!Schedule_Member_Target_Is_Local(&member)) {
+                continue;
+            }
+            /* encode for each member, because the write to the previous
+               member can change the Present_Value of this object */
+            application_data_len = bacnet_primitive_value_encode(
+                application_data, &pObject->Present_Value);
+            if (application_data_len <= 0) {
+                continue;
+            }
+            executed = false;
+            status = Write_Property_Queue_Callback(
+                BACNET_MAX_INSTANCE, member.objectIdentifier.type,
+                member.objectIdentifier.instance, member.propertyIdentifier,
+                application_data, (uint16_t)application_data_len,
+                pObject->Priority_For_Writing, (uint32_t)member.arrayIndex,
+                &executed, NULL, NULL);
+            if (!status && !executed) {
+                Schedule_Write_Member_Direct_Fallback(
+                    &member, application_data, application_data_len,
+                    pObject->Priority_For_Writing);
             }
         }
     } else {

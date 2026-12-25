@@ -2212,9 +2212,10 @@ void Loop_Write_Property_Notify(
 }
 
 /**
- * @brief For a given object, writes to the manipulated-variable-reference
- * @param pObject - object instance data
+ * @brief Write a member of the Loop object with the direct callback.
+ *  Separate from the queued path to keep the request record off its C stack.
  * @param object_instance - object-instance number of the object
+ * @param member - object property reference to write
  * @param value - application value
  * @param priority - BACnet priority 0=none,1..16
  * @return  true if values are within range and value is written.
@@ -2251,6 +2252,14 @@ static bool Loop_Write_Manipulated_Variable_Direct(
     return status;
 }
 
+/**
+ * @brief For a given object, writes to the manipulated-variable-reference
+ * @param pObject - object instance data
+ * @param object_instance - object-instance number of the object
+ * @param value - application value
+ * @param priority - BACnet priority 0=none,1..16
+ * @return  true if values are within range and value is written.
+ */
 static bool Loop_Write_Manipulated_Variable(
     struct object_data *pObject,
     uint32_t object_instance,
@@ -2273,10 +2282,8 @@ static bool Loop_Write_Manipulated_Variable(
             /* self - perform simulation by setting the controlled variable */
             pObject->Controlled_Variable_Value = value;
         } else if (!Object_Property_Reference_Empty(member)) {
-            if (Write_Property_Queue_Callback) {
-                if (Loop_Queue_Nesting >= BACNET_WRITE_PROPERTY_NESTING_MAX) {
-                    return false;
-                }
+            if (Write_Property_Queue_Callback &&
+                (Loop_Queue_Nesting < BACNET_WRITE_PROPERTY_NESTING_MAX)) {
                 nest = Loop_Queue_Nesting;
                 Loop_Queue_Nesting++;
                 wp_data = &Loop_Queue_Write_Data[nest];
@@ -2321,6 +2328,7 @@ static bool Loop_Write_Manipulated_Variable(
                 }
                 Loop_Queue_Nesting--;
             } else {
+                /* no queue, or no request record is free at this depth */
                 status = Loop_Write_Manipulated_Variable_Direct(
                     object_instance, member, value, priority);
             }
