@@ -19,6 +19,7 @@
 /* BACnet Stack API */
 #include "bacnet/bacenum.h"
 #include "bacnet/bacstr.h"
+#include "bacnet/bacerror.h"
 #include "bacnet/apdu.h"
 #include "bacnet/npdu.h"
 #include "bacnet/awf.h"
@@ -28,6 +29,7 @@
 /* Stub control variables defined in bacfile_stub.c */
 extern bool Bacfile_Valid_Instance_Result;
 extern bool Bacfile_Write_Stream_Data_Result;
+extern bool Bacfile_Stream_Capacity_Exceeded_Result;
 extern bool Bacfile_Write_Record_Data_Result;
 extern bool Bacfile_File_Access_Stream_Result;
 extern bool Bacfile_Record_Count_Known;
@@ -668,6 +670,56 @@ static void testHandlerAWF_BackupFailureTimeout(void)
 #endif
 
 /**
+ * @brief A stream write past the designed limit returns FILE_FULL.
+ *  135-2024 Clause 14.2.
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(h_awf_tests, testHandlerAWF_StreamFileFull)
+#else
+static void testHandlerAWF_StreamFileFull(void)
+#endif
+{
+    uint8_t payload[] = { "x" };
+    uint8_t service_request[480] = { 0 };
+    uint8_t transmit_buffer[480] = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    BACNET_CONFIRMED_SERVICE_DATA service_data = { 0 };
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    BACNET_ERROR_CLASS error_class = ERROR_CLASS_DEVICE;
+    BACNET_ERROR_CODE error_code = ERROR_CODE_OTHER;
+    uint8_t invoke_id = 0;
+    BACNET_CONFIRMED_SERVICE service = SERVICE_CONFIRMED_ACKNOWLEDGE_ALARM;
+    int apdu_offset = 0;
+    int len = 0;
+    int service_len = 0;
+    int decoded = 0;
+
+    service_len =
+        make_stream_request(service_request, 0, payload, sizeof(payload));
+    zassert_true(service_len > 0, "encoding failed: len=%d", service_len);
+    make_service_data(&service_data, 11);
+    Bacfile_Valid_Instance_Result = true;
+    Bacfile_File_Access_Stream_Result = true;
+    Bacfile_Write_Stream_Data_Result = true;
+    Bacfile_Stream_Capacity_Exceeded_Result = true;
+    len = handler_atomic_write_file_encode(
+        transmit_buffer, service_request, (uint16_t)service_len, &src,
+        &npdu_data, &service_data);
+    Bacfile_Stream_Capacity_Exceeded_Result = false;
+    zassert_true(len > 0, "encoding failed: len=%d", len);
+    apdu_offset = bacnet_npdu_decode(
+        transmit_buffer, (uint16_t)len, NULL, NULL, &npdu_data);
+    zassert_true(apdu_offset >= 0, NULL);
+    zassert_equal(transmit_buffer[apdu_offset], (uint8_t)PDU_TYPE_ERROR, NULL);
+    decoded = bacerror_decode_service_request(
+        &transmit_buffer[apdu_offset + 1], (unsigned)(len - apdu_offset - 1),
+        &invoke_id, &service, &error_class, &error_code);
+    zassert_true(decoded > 0, NULL);
+    zassert_equal(error_class, ERROR_CLASS_OBJECT, NULL);
+    zassert_equal(error_code, ERROR_CODE_FILE_FULL, NULL);
+}
+
+/**
  * @}
  */
 
@@ -690,6 +742,7 @@ void test_main(void)
         ztest_unit_test(testHandlerAWF_RecordWriteFailure),
         ztest_unit_test(testHandlerAWF_StreamRequestOnRecordFile),
         ztest_unit_test(testHandlerAWF_RecordRequestOnStreamFile),
+        ztest_unit_test(testHandlerAWF_StreamFileFull),
         ztest_unit_test(testHandlerAWF_BackupFailureTimeout));
 #else
     ztest_test_suite(
@@ -704,7 +757,8 @@ void test_main(void)
         ztest_unit_test(testHandlerAWF_RecordAppendCountUnavailable),
         ztest_unit_test(testHandlerAWF_RecordWriteFailure),
         ztest_unit_test(testHandlerAWF_StreamRequestOnRecordFile),
-        ztest_unit_test(testHandlerAWF_RecordRequestOnStreamFile));
+        ztest_unit_test(testHandlerAWF_RecordRequestOnStreamFile),
+        ztest_unit_test(testHandlerAWF_StreamFileFull));
 #endif
 
     ztest_run_test_suite(h_awf_tests);

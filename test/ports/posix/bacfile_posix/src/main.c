@@ -406,6 +406,7 @@ static void test_local_isolated_from_allowlist(void)
     const char *local_file = "bacfile_posix_local_key.tmp";
     const uint8_t key_bytes[] = "PRIVATE-KEY";
     uint8_t buffer[32] = { 0 };
+    size_t file_size = 0;
 
     (void)unlink(local_file);
     /* local_file is outside the allowed "files" directory */
@@ -419,8 +420,8 @@ static void test_local_isolated_from_allowlist(void)
         bacfile_posix_local_write_stream_data(
             local_file, 0, key_bytes, sizeof(key_bytes) - 1),
         sizeof(key_bytes) - 1, NULL);
-    zassert_equal(
-        bacfile_posix_local_file_size(local_file), sizeof(key_bytes) - 1, NULL);
+    zassert_true(bacfile_posix_local_file_size(local_file, &file_size), NULL);
+    zassert_equal(file_size, sizeof(key_bytes) - 1, NULL);
     zassert_equal(
         bacfile_posix_local_read_stream_data(
             local_file, 0, buffer, sizeof(buffer)),
@@ -542,8 +543,28 @@ static void test_local_record_and_size_set(void)
     zassert_equal(bacfile_posix_local_record_count(NULL), 0U, NULL);
     zassert_equal(bacfile_posix_local_record_count(""), 0U, NULL);
 
+    /* local file-size distinguishes missing from existing empty */
+    zassert_true(
+        bacfile_posix_local_file_size(local_file, &current_size), NULL);
+    zassert_true(current_size > 0U, NULL);
+    zassert_false(bacfile_posix_local_file_size(NULL, &current_size), NULL);
+    zassert_false(bacfile_posix_local_file_size("", &current_size), NULL);
+    zassert_true(bacfile_posix_local_file_exists(local_file), NULL);
+    zassert_false(bacfile_posix_local_file_exists(NULL), NULL);
+    zassert_false(bacfile_posix_local_file_exists(""), NULL);
+    zassert_false(
+        bacfile_posix_local_file_exists("bacfile_posix_missing.tmp"), NULL);
+    /* a write-only file still exists when size cannot open it for reading */
+    if (chmod(local_file, 0) == 0) {
+        if (!bacfile_posix_local_file_size(local_file, &current_size)) {
+            zassert_true(bacfile_posix_local_file_exists(local_file), NULL);
+        }
+        zassert_true(chmod(local_file, 0600) == 0, NULL);
+    }
+
     /* local file-size-set: error cases and success cases */
-    current_size = bacfile_posix_local_file_size(local_file);
+    zassert_true(
+        bacfile_posix_local_file_size(local_file, &current_size), NULL);
     zassert_true(current_size > 0U, NULL);
     zassert_false(bacfile_posix_local_file_size_set(NULL, 0U), NULL);
     zassert_false(bacfile_posix_local_file_size_set("", 0U), NULL);
@@ -556,13 +577,19 @@ static void test_local_record_and_size_set(void)
     /* same size succeeds as no-op, zero truncates */
     zassert_true(
         bacfile_posix_local_file_size_set(local_file, current_size), NULL);
-    zassert_equal(
-        bacfile_posix_local_file_size(local_file), current_size, NULL);
+    zassert_true(
+        bacfile_posix_local_file_size(local_file, &current_size), NULL);
+    zassert_true(current_size > 0U, NULL);
     zassert_true(bacfile_posix_local_file_size_set(local_file, 0U), NULL);
-    zassert_equal(bacfile_posix_local_file_size(local_file), 0U, NULL);
+    zassert_true(
+        bacfile_posix_local_file_size(local_file, &current_size), NULL);
+    zassert_equal(current_size, 0U, NULL);
     zassert_equal(bacfile_posix_local_record_count(local_file), 0U, NULL);
 
     (void)unlink(local_file);
+    zassert_false(
+        bacfile_posix_local_file_size(local_file, &current_size), NULL);
+    zassert_false(bacfile_posix_local_file_exists(local_file), NULL);
     zassert_true(filename_allowed_dir_add(test_dir), NULL);
 }
 

@@ -49,6 +49,21 @@ bool bacfile_write_stream_data(BACNET_ATOMIC_WRITE_FILE_DATA *data)
     return Bacfile_Write_Stream_Data_Result;
 }
 
+/** Control variable: set true when the stream write would fill the file */
+bool Bacfile_Stream_Capacity_Exceeded_Result = false;
+
+/**
+ * @brief Stub: report whether a stream write passes the designed limit
+ */
+bool bacfile_stream_capacity_exceeded(
+    uint32_t object_instance, int32_t position, size_t octet_count)
+{
+    (void)object_instance;
+    (void)position;
+    (void)octet_count;
+    return Bacfile_Stream_Capacity_Exceeded_Result;
+}
+
 /** Control variable: set true to make bacfile_write_record_data() succeed */
 bool Bacfile_Write_Record_Data_Result = false;
 

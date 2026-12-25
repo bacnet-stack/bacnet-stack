@@ -1816,10 +1816,11 @@ static void test_sc_parameters(void)
     bsc_node_conf_fill_from_netport(&bsc_conf, &node_event);
 
     // check
+    /* A file-supplied trailing NUL is not PEM. The chain keeps one
+       terminator, so the size is the fixture size. */
     zassert_equal(
-        bsc_conf.ca_cert_chain_size, sizeof(ca_cert) + ZERO_BYTE,
-        "ca_cert=%zu actual=%zu", bsc_conf.ca_cert_chain_size,
-        sizeof(ca_cert) + ZERO_BYTE);
+        bsc_conf.ca_cert_chain_size, sizeof(ca_cert), "ca_cert=%zu actual=%zu",
+        bsc_conf.ca_cert_chain_size, sizeof(ca_cert));
     zassert_mem_equal(bsc_conf.ca_cert_chain, ca_cert, sizeof(ca_cert), NULL);
     zassert_equal(
         bsc_conf.cert_chain_size, sizeof(server_cert) + ZERO_BYTE, NULL);
@@ -1878,8 +1879,62 @@ static void test_sc_parameters(void)
 #endif
 
     zassert_equal(bsc_conf.event_func, &node_event, NULL);
-
     bsc_node_conf_cleanup(&bsc_conf);
+
+    /* An unset issuer slot is 4194303, not File 0 (135-2024 Clause 12).
+       File 0 data must not enter the trust chain. */
+    zassert_equal(
+        Network_Port_Issuer_Certificate_File(SC_DATALINK_INSTANCE, 1),
+        BACNET_MAX_INSTANCE, NULL);
+    zassert_equal(bacfile_create(0), 0, NULL);
+    bacfile_pathname_set(0, FILE_PREFIX "not-ca.pem");
+    bacfile_write(0, (uint8_t *)"NOT-A-CA", 8);
+    zassert_true(bsc_node_conf_fill_from_netport(&bsc_conf, &node_event), NULL);
+    zassert_equal(bsc_conf.ca_cert_chain_size, sizeof(ca_cert), NULL);
+    zassert_mem_equal(bsc_conf.ca_cert_chain, ca_cert, sizeof(ca_cert), NULL);
+    bsc_node_conf_cleanup(&bsc_conf);
+
+    /* an empty issuer slot 0 holds no certificate (135-2024 12.56.101),
+       so the certificate in slot 1 alone forms the trust chain */
+    bacfile_create(BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE);
+    bacfile_pathname_set(
+        BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, FILE_PREFIX "ca_cert2.pem");
+    bacfile_write(
+        BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, ca_cert, sizeof(ca_cert));
+    Network_Port_Issuer_Certificate_File_Set(
+        SC_DATALINK_INSTANCE, 1, BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE);
+    /* both issuer slots hold the same PEM. A trailing NUL must not
+       sit between the two certificates. */
+    zassert_true(bsc_node_conf_fill_from_netport(&bsc_conf, &node_event), NULL);
+    {
+        size_t pem_len = sizeof(ca_cert);
+
+        while ((pem_len > 0) && (ca_cert[pem_len - 1] == 0)) {
+            pem_len--;
+        }
+        zassert_equal(
+            bsc_conf.ca_cert_chain_size, (2U * pem_len) + ZERO_BYTE, NULL);
+        zassert_mem_equal(bsc_conf.ca_cert_chain, ca_cert, pem_len, NULL);
+        zassert_mem_equal(
+            &bsc_conf.ca_cert_chain[pem_len], ca_cert, pem_len, NULL);
+        zassert_not_equal(bsc_conf.ca_cert_chain[pem_len], 0, NULL);
+    }
+    bsc_node_conf_cleanup(&bsc_conf);
+    zassert_true(
+        bacfile_file_size_set(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, 0), NULL);
+    zassert_true(bsc_cert_files_check(SC_DATALINK_INSTANCE), NULL);
+    zassert_true(bsc_node_conf_fill_from_netport(&bsc_conf, &node_event), NULL);
+    zassert_equal(bsc_conf.ca_cert_chain_size, sizeof(ca_cert), NULL);
+    zassert_mem_equal(bsc_conf.ca_cert_chain, ca_cert, sizeof(ca_cert), NULL);
+    bsc_node_conf_cleanup(&bsc_conf);
+
+    /* without any issuer certificate there is no trust chain */
+    zassert_true(
+        bacfile_file_size_set(BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, 0), NULL);
+    zassert_false(bsc_cert_files_check(SC_DATALINK_INSTANCE), NULL);
+    zassert_false(
+        bsc_node_conf_fill_from_netport(&bsc_conf, &node_event), NULL);
+
     Network_Port_Cleanup();
     bacfile_cleanup();
 }
