@@ -45,6 +45,10 @@
    copy at most this many octets. A larger AtomicWriteFile is FILE_FULL
    (135-2024 Clause 14.2). */
 #define SC_CERT_FILE_COPY_MAX 65536U
+/* Discard can restore a leftover dirty file past the designed copy
+   limit. Keep that backup bounded so a huge leftover cannot exhaust
+   memory. A larger leftover fails discard before any write. */
+#define SC_CERT_FILE_BACKUP_MAX 1048576U
 
 static void sc_binding_parse(char *str, uint16_t *port, char **ifname)
 {
@@ -2039,6 +2043,7 @@ static void sc_cert_copy_free(struct sc_cert_copy *copy, unsigned count)
  * @param length Receives the number of bytes read.
  * @param exists Optional flag set to true when the file was opened and read.
  * @param allow_missing When false, a missing or unreadable file fails.
+ * @param max_size Maximum number of octets that this load accepts.
  * @return false when the file cannot be read completely.
  */
 static bool sc_local_file_load(
@@ -2046,7 +2051,8 @@ static bool sc_local_file_load(
     uint8_t **buffer,
     size_t *length,
     bool *exists,
-    bool allow_missing)
+    bool allow_missing,
+    size_t max_size)
 {
     BACNET_UNSIGNED_INTEGER size = 0;
     uint8_t *buf = NULL;
@@ -2059,7 +2065,7 @@ static bool sc_local_file_load(
     if (!bacfile_pathname_file_size(pathname, &size)) {
         return allow_missing;
     }
-    if (size > SC_CERT_FILE_COPY_MAX) {
+    if (size > (BACNET_UNSIGNED_INTEGER)max_size) {
         return false;
     }
     if (size == 0) {
@@ -2108,7 +2114,9 @@ sc_local_file_store(const char *pathname, const uint8_t *buf, size_t len)
     if (bacfile_pathname_write(pathname, buf, (uint32_t)len) != (uint32_t)len) {
         return false;
     }
-    if (sc_local_file_load(pathname, &check, &check_len, NULL, false)) {
+    if (sc_local_file_load(
+            pathname, &check, &check_len, NULL, false,
+            SC_CERT_FILE_BACKUP_MAX)) {
         status = (check_len == len) && (memcmp(check, buf, len) == 0);
     }
     free(check);
@@ -2142,27 +2150,25 @@ static bool sc_local_files_copy(
     bool dst_exists = false;
     bool same_bytes = false;
     bool ok = true;
-    BACNET_UNSIGNED_INTEGER dst_size = 0;
+    size_t dest_max = SC_CERT_FILE_COPY_MAX;
 
     *changed = false;
+    if (allow_missing_dst) {
+        dest_max = SC_CERT_FILE_BACKUP_MAX;
+    }
     for (i = 0; ok && (i < count); i++) {
         if (strcmp(copy[i].src, copy[i].dst) == 0) {
             continue;
         }
         ok = sc_local_file_load(
-            copy[i].src, &copy[i].new_buf, &copy[i].new_len, NULL, false);
+            copy[i].src, &copy[i].new_buf, &copy[i].new_len, NULL, false,
+            SC_CERT_FILE_COPY_MAX);
         if (ok) {
-            if (allow_missing_dst &&
-                bacfile_pathname_file_size(copy[i].dst, &dst_size) &&
-                (dst_size > SC_CERT_FILE_COPY_MAX)) {
-                /* Discard replaces a dirty file past the designed limit.
-                   Do not load those bytes into the copy buffer. */
-                dst_exists = false;
-            } else {
-                ok = sc_local_file_load(
-                    copy[i].dst, &copy[i].old_buf, &copy[i].old_len,
-                    &dst_exists, allow_missing_dst);
-            }
+            /* Discard keeps an oversized dirty file in the backup so a
+               later write failure can restore those staged bytes. */
+            ok = sc_local_file_load(
+                copy[i].dst, &copy[i].old_buf, &copy[i].old_len, &dst_exists,
+                allow_missing_dst, dest_max);
         }
         if (ok) {
             same_bytes = (copy[i].new_len == copy[i].old_len) &&

@@ -1209,9 +1209,10 @@ static void test_network_port_sc_certificates(void)
     return;
 }
 
+#define TEST_CERT_OVERSIZE 70000
 struct test_cert_mem {
     const char *name;
-    uint8_t data[64];
+    uint8_t data[TEST_CERT_OVERSIZE];
     size_t len;
     bool exists;
 };
@@ -1569,7 +1570,8 @@ static void test_network_port_sc_certificate_dirty_file(void)
     }
     /* An already oversized dirty file cannot be activated.
        Discard replaces it with the active PEM. */
-    Test_Cert_Mem[1].len = 70000;
+    memset(Test_Cert_Mem[1].data, 0x5A, TEST_CERT_OVERSIZE);
+    Test_Cert_Mem[1].len = TEST_CERT_OVERSIZE;
     Test_Cert_Mem[1].exists = true;
     zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
     Network_Port_SC_Certificate_File_Reload_Set(instance, false);
@@ -1577,6 +1579,16 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_true(Network_Port_Changes_Pending(instance), NULL);
     zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
     zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    /* A failed discard restores the oversized dirty bytes. */
+    n = bacfile_write(ca_instance, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    Test_Cert_Write_Fail = ca_dirty;
+    Network_Port_Changes_Pending_Discard(instance);
+    Test_Cert_Write_Fail = NULL;
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[1].len, TEST_CERT_OVERSIZE, NULL);
+    zassert_equal(Test_Cert_Mem[1].data[0], 0x5A, NULL);
+    zassert_equal(Test_Cert_Mem[1].data[TEST_CERT_OVERSIZE - 1], 0x5A, NULL);
     Network_Port_Changes_Pending_Discard(instance);
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[1].len, sizeof(new_cert) - 1, NULL);
