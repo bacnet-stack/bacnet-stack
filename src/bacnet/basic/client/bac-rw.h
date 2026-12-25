@@ -25,7 +25,8 @@ typedef void (*bacnet_read_write_success_callback_t)(uint32_t device_instance);
 /**
  * Callback for completed local WriteProperty execution
  *
- * @param device_instance [in] device instance number where write executed
+ * @param device_instance [in] instance number of the local device
+ *  that executed the write
  * @param status [in] true if the local write succeeded
  * @param wp_data [in] pointer to the shared WriteProperty data structure
  */

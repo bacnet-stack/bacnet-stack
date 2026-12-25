@@ -577,6 +577,100 @@ static void test_BacRW_Reject_Local_Without_Callback(void)
     zassert_equal(Local_Write_Count, 0, NULL);
 }
 
+static uint32_t Result_Callback_Device_Instance;
+
+static void test_result_device_callback(
+    uint32_t device_instance, bool status, BACNET_WRITE_PROPERTY_DATA *wp_data)
+{
+    (void)status;
+    (void)wp_data;
+    Result_Callback_Device_Instance = device_instance;
+}
+
+/**
+ * @brief The result callback reports the device that executed the write
+ */
+static void test_BacRW_Result_Callback_Device(void)
+{
+    uint8_t application_data[8] = { 0 };
+    int len;
+    bool executed = false;
+
+    bac_rw_test_reset();
+    Result_Callback_Device_Instance = 0;
+    bacnet_read_write_result_callback_set(test_result_device_callback);
+    len = encode_application_real(application_data, 1.0f);
+    zassert_true(
+        bacnet_write_property_encoded_queue(
+            200, OBJECT_ANALOG_OUTPUT, 1, PROP_PRESENT_VALUE, application_data,
+            (uint16_t)len, 16, BACNET_ARRAY_ALL, &executed, NULL, NULL),
+        NULL);
+    zassert_true(executed, NULL);
+    zassert_equal(
+        Result_Callback_Device_Instance, Device_Object_Instance_Number(), NULL);
+}
+
+/**
+ * @brief A local Abstract Syntax write can carry an empty list
+ */
+static void test_BacRW_Local_Empty_List(void)
+{
+    uint8_t application_data[1] = { 0 };
+
+    bac_rw_test_reset();
+    zassert_true(
+        bacnet_write_property_abstract_syntax_queue(
+            BACNET_MAX_INSTANCE, OBJECT_NOTIFICATION_CLASS, 6,
+            PROP_RECIPIENT_LIST, application_data, 0, 16, BACNET_ARRAY_ALL),
+        NULL);
+    zassert_equal(bacnet_read_write_drain_local(), 1, NULL);
+    zassert_equal(Local_Write_Count, 1, NULL);
+    zassert_equal(Local_Write_Object_Instance, 6, NULL);
+    /* a missing payload with a length is not an empty list */
+    zassert_true(
+        bacnet_write_property_abstract_syntax_queue(
+            BACNET_MAX_INSTANCE, OBJECT_NOTIFICATION_CLASS, 6,
+            PROP_RECIPIENT_LIST, NULL, 1, 16, BACNET_ARRAY_ALL),
+        NULL);
+    zassert_equal(bacnet_read_write_drain_local(), 1, NULL);
+    zassert_equal(Local_Write_Count, 1, NULL);
+}
+
+/**
+ * @brief A local-marker request must not report an earlier remote error
+ */
+static void test_BacRW_Stale_Remote_Error(void)
+{
+    unsigned i;
+
+    bac_rw_test_reset();
+    bacnet_read_write_local_write_callback_set(NULL);
+    Bind_Remote = true;
+    zassert_true(
+        bacnet_write_property_real_queue(
+            22, OBJECT_ANALOG_OUTPUT, 1, PROP_PRESENT_VALUE, 1.0f, 16,
+            BACNET_ARRAY_ALL),
+        NULL);
+    bac_rw_run_until_waiting();
+    zassert_not_null(Write_Error_Handler, NULL);
+    Write_Error_Handler(
+        &Remote_Address, 1, ERROR_CLASS_PROPERTY,
+        ERROR_CODE_WRITE_ACCESS_DENIED);
+    Invoke_Free = true;
+    bacnet_read_write_task();
+    zassert_equal(Error_Callback_Count, 1, NULL);
+    zassert_true(
+        bacnet_write_property_real_queue(
+            BACNET_MAX_INSTANCE, OBJECT_ANALOG_OUTPUT, 2, PROP_PRESENT_VALUE,
+            2.0f, 16, BACNET_ARRAY_ALL),
+        NULL);
+    for (i = 0; (i < 8) && !bacnet_read_write_idle(); i++) {
+        bacnet_read_write_task();
+    }
+    zassert_true(bacnet_read_write_idle(), NULL);
+    zassert_equal(Error_Callback_Count, 1, NULL);
+}
+
 #ifdef BAC_ROUTING
 static uint16_t Result_Callback_Routed_Index;
 
@@ -646,6 +740,9 @@ void test_main(void)
         ztest_unit_test(test_BacRW_Task_Guard),
         ztest_unit_test(test_BacRW_Encoded_Write_Leaves_Queued_Local_Write),
         ztest_unit_test(test_BacRW_Reject_Local_Without_Callback),
+        ztest_unit_test(test_BacRW_Result_Callback_Device),
+        ztest_unit_test(test_BacRW_Local_Empty_List),
+        ztest_unit_test(test_BacRW_Stale_Remote_Error),
         ztest_unit_test(test_BacRW_Routed_Locality),
         ztest_unit_test(test_BacRW_Result_Callback_Route));
 #else
@@ -656,7 +753,10 @@ void test_main(void)
         ztest_unit_test(test_BacRW_Drain_After_Finished),
         ztest_unit_test(test_BacRW_Task_Guard),
         ztest_unit_test(test_BacRW_Encoded_Write_Leaves_Queued_Local_Write),
-        ztest_unit_test(test_BacRW_Reject_Local_Without_Callback));
+        ztest_unit_test(test_BacRW_Reject_Local_Without_Callback),
+        ztest_unit_test(test_BacRW_Result_Callback_Device),
+        ztest_unit_test(test_BacRW_Local_Empty_List),
+        ztest_unit_test(test_BacRW_Stale_Remote_Error));
 #endif
     ztest_run_test_suite(bac_rw_tests);
 }

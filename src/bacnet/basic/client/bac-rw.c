@@ -470,18 +470,20 @@ static uint8_t Send_RPM_All_Request(
 }
 
 /**
- * @brief Encode a queued TARGET_DATA write payload into Local_Write_Data
+ * @brief Encode a queued TARGET_DATA write payload into a request record
  * @param target [in] queued write request
- * @return encoded byte length, or 0 if unsupported/invalid
+ * @param wp_data [out] request record that holds the encoded payload
+ * @return encoded byte length, or BACNET_STATUS_ERROR if unsupported/invalid.
+ *  An Abstract Syntax payload can have a length of 0, such as an empty list.
  */
 static int bacnet_read_write_encode_local(
     volatile const TARGET_DATA *target, BACNET_WRITE_PROPERTY_DATA *wp_data)
 {
-    int len = 0;
+    int len = BACNET_STATUS_ERROR;
     uint16_t i;
 
     if (!target || !wp_data) {
-        return 0;
+        return BACNET_STATUS_ERROR;
     }
     if (target->encoded_data) {
         if ((target->type.Encoded.length > 0) &&
@@ -525,8 +527,11 @@ static int bacnet_read_write_encode_local(
                 wp_data->application_data, target->type.Enumerated);
             break;
         case BACNET_APPLICATION_TAG_ABSTRACT_SYNTAX:
-            if (target->type.Abstract_Syntax.value &&
-                (target->type.Abstract_Syntax.length > 0) &&
+            if (target->type.Abstract_Syntax.length == 0) {
+                /* an empty list has no payload */
+                len = 0;
+            } else if (
+                target->type.Abstract_Syntax.value &&
                 (target->type.Abstract_Syntax.length <=
                  sizeof(wp_data->application_data))) {
                 memcpy(
@@ -598,11 +603,10 @@ static bool bacnet_read_write_execute_local(
         (void)Set_Routed_Device_Object_Index(target->routed_index);
     }
 #endif
-    device_id = (target->device_id == BACNET_MAX_INSTANCE)
-        ? Device_Object_Instance_Number()
-        : target->device_id;
+    /* the write runs on this device, even if the request names another */
+    device_id = Device_Object_Instance_Number();
     len = bacnet_read_write_encode_local(target, wp_data);
-    if (len > 0) {
+    if (len >= 0) {
         wp_data->application_data_len = len;
         status = write_property_bacnet_array_valid(wp_data);
         if (status) {
@@ -706,8 +710,9 @@ static bool bacnet_read_write_process(volatile const TARGET_DATA *target)
                 (void)bacnet_read_write_execute_local(target, NULL, NULL, NULL);
                 return true;
             }
+            /* do not report the error of a previous request */
+            Error_Detected = false;
             if (target->device_id < BACNET_MAX_INSTANCE) {
-                Error_Detected = false;
                 RW_State = BACNET_CLIENT_BIND;
             } else {
                 RW_State = BACNET_CLIENT_FINISHED;
