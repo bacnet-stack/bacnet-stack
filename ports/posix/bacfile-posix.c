@@ -82,7 +82,7 @@ bool bacfile_posix_local_file_size(const char *pathname, size_t *file_size)
  * @brief Reports whether a device-local file exists.
  *  A write-only file exists even when it cannot be opened for reading.
  * @param pathname - name of the file to test
- * @return true if the path names a regular file
+ * @return true if the path exists
  */
 bool bacfile_posix_local_file_exists(const char *pathname)
 {
@@ -91,8 +91,15 @@ bool bacfile_posix_local_file_exists(const char *pathname)
     if (!pathname || (pathname[0] == '\0')) {
         return false;
     }
-
-    return (stat(pathname, &file_stat) == 0) && S_ISREG(file_stat.st_mode);
+    if (stat(pathname, &file_stat) != 0) {
+        return false;
+    }
+#ifdef S_ISREG
+    return S_ISREG(file_stat.st_mode);
+#else
+    /* MSVC provides stat() without S_ISREG. */
+    return true;
+#endif
 }
 
 /**
