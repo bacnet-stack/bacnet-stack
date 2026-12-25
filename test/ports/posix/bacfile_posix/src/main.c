@@ -549,6 +549,18 @@ static void test_local_record_and_size_set(void)
     zassert_true(current_size > 0U, NULL);
     zassert_false(bacfile_posix_local_file_size(NULL, &current_size), NULL);
     zassert_false(bacfile_posix_local_file_size("", &current_size), NULL);
+    zassert_true(bacfile_posix_local_file_exists(local_file), NULL);
+    zassert_false(bacfile_posix_local_file_exists(NULL), NULL);
+    zassert_false(bacfile_posix_local_file_exists(""), NULL);
+    zassert_false(
+        bacfile_posix_local_file_exists("bacfile_posix_missing.tmp"), NULL);
+    /* a write-only file still exists when size cannot open it for reading */
+    if (chmod(local_file, 0) == 0) {
+        if (!bacfile_posix_local_file_size(local_file, &current_size)) {
+            zassert_true(bacfile_posix_local_file_exists(local_file), NULL);
+        }
+        zassert_true(chmod(local_file, 0600) == 0, NULL);
+    }
 
     /* local file-size-set: error cases and success cases */
     zassert_true(
@@ -577,6 +589,7 @@ static void test_local_record_and_size_set(void)
     (void)unlink(local_file);
     zassert_false(
         bacfile_posix_local_file_size(local_file, &current_size), NULL);
+    zassert_false(bacfile_posix_local_file_exists(local_file), NULL);
     zassert_true(filename_allowed_dir_add(test_dir), NULL);
 }
 

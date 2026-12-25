@@ -867,6 +867,7 @@ uint32_t bacfile_write_offset(
 /* Optional device-local storage callbacks for non-BACnet files (such as
    private keys) that are isolated from the remote BACnet File allowlist. */
 static bool (*bacfile_local_file_size_cb)(const char *, size_t *) = NULL;
+static bool (*bacfile_local_file_exists_cb)(const char *) = NULL;
 static bool (*bacfile_local_file_size_set_cb)(const char *, size_t) = NULL;
 static size_t (*bacfile_local_read_stream_data_cb)(
     const char *, int32_t, uint8_t *, size_t) = NULL;
@@ -882,6 +883,15 @@ void bacfile_local_file_size_callback_set(
     bool (*callback)(const char *, size_t *))
 {
     bacfile_local_file_size_cb = callback;
+}
+
+/**
+ * @brief Sets the device-local callback function for file existence
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_file_exists_callback_set(bool (*callback)(const char *))
+{
+    bacfile_local_file_exists_cb = callback;
 }
 
 /**
@@ -948,6 +958,29 @@ bool bacfile_pathname_file_size(
     }
 
     return status;
+}
+
+/**
+ * @brief Reports whether a device-local file exists.
+ *  The size callback returns false for a missing file and for an
+ *  unreadable file. This helper separates those two cases.
+ * @param pathname - internal file system path and name
+ * @return true if the file exists
+ */
+bool bacfile_pathname_file_exists(const char *pathname)
+{
+    BACNET_UNSIGNED_INTEGER file_size = 0;
+
+    if (!pathname) {
+        return false;
+    }
+    if (bacfile_local_file_exists_cb) {
+        return bacfile_local_file_exists_cb(pathname);
+    }
+
+    /* Without an existence callback, a readable file exists.
+       A missing file and an unreadable file both look absent. */
+    return bacfile_pathname_file_size(pathname, &file_size);
 }
 
 /**

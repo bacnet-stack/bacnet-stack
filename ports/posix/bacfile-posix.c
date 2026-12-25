@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
 #include "bacnet/basic/object/bacfile.h"
@@ -75,6 +76,23 @@ bool bacfile_posix_local_file_size(const char *pathname, size_t *file_size)
     }
 
     return status;
+}
+
+/**
+ * @brief Reports whether a device-local file exists.
+ *  A write-only file exists even when it cannot be opened for reading.
+ * @param pathname - name of the file to test
+ * @return true if the path names a regular file
+ */
+bool bacfile_posix_local_file_exists(const char *pathname)
+{
+    struct stat file_stat;
+
+    if (!pathname || (pathname[0] == '\0')) {
+        return false;
+    }
+
+    return (stat(pathname, &file_stat) == 0) && S_ISREG(file_stat.st_mode);
 }
 
 /**
@@ -882,6 +900,7 @@ void bacfile_posix_init(void)
     bacfile_record_count_callback_set(bacfile_posix_record_count);
     bacfile_file_size_set_callback_set(bacfile_posix_file_size_set);
     bacfile_local_file_size_callback_set(bacfile_posix_local_file_size);
+    bacfile_local_file_exists_callback_set(bacfile_posix_local_file_exists);
     bacfile_local_file_size_set_callback_set(bacfile_posix_local_file_size_set);
     bacfile_local_read_stream_data_callback_set(
         bacfile_posix_local_read_stream_data);

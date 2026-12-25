@@ -1215,6 +1215,7 @@ struct test_cert_mem {
     uint8_t data[TEST_CERT_OVERSIZE];
     size_t len;
     bool exists;
+    bool unreadable;
 };
 
 #define TEST_CERT_MEM_MAX 4
@@ -1245,7 +1246,7 @@ static bool test_cert_size_get(const char *pathname, size_t *file_size)
     if (file_size) {
         *file_size = 0;
     }
-    if (!file || !file->exists) {
+    if (!file || !file->exists || file->unreadable) {
         return false;
     }
     if (file_size) {
@@ -1253,6 +1254,13 @@ static bool test_cert_size_get(const char *pathname, size_t *file_size)
     }
 
     return true;
+}
+
+static bool test_cert_exists(const char *pathname)
+{
+    struct test_cert_mem *file = test_cert_mem_find(pathname);
+
+    return file && file->exists;
 }
 
 static size_t test_cert_size(const char *pathname)
@@ -1270,8 +1278,8 @@ test_cert_read(const char *pathname, int32_t pos, uint8_t *buffer, size_t len)
     struct test_cert_mem *file = test_cert_mem_find(pathname);
     size_t avail = 0;
 
-    if (!file || !file->exists || (pos < 0) || ((size_t)pos > file->len) ||
-        !buffer) {
+    if (!file || !file->exists || file->unreadable || (pos < 0) ||
+        ((size_t)pos > file->len) || !buffer) {
         return 0;
     }
     avail = file->len - (size_t)pos;
@@ -1369,6 +1377,7 @@ static void test_network_port_sc_certificate_dirty_file(void)
     bacfile_write_stream_data_callback_set(test_cert_write);
     bacfile_file_size_set_callback_set(test_cert_remote_size_set);
     bacfile_local_file_size_callback_set(test_cert_size_get);
+    bacfile_local_file_exists_callback_set(test_cert_exists);
     bacfile_local_file_size_set_callback_set(test_cert_local_size_set);
     bacfile_local_read_stream_data_callback_set(test_cert_read);
     bacfile_local_write_stream_data_callback_set(test_cert_write);
@@ -1591,6 +1600,29 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_equal(Test_Cert_Mem[1].data[TEST_CERT_OVERSIZE - 1], 0x5A, NULL);
     Network_Port_Changes_Pending_Discard(instance);
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[1].len, sizeof(new_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[1].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
+
+    /* A write-only dirty file is not a missing file. Discard fails
+       before it overwrites the staged bytes. */
+    n = bacfile_write(0, old_cert, sizeof(old_cert) - 1);
+    zassert_equal(n, sizeof(old_cert) - 1, NULL);
+    zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
+    Test_Cert_Mem[1].unreadable = true;
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[1].len, sizeof(old_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[1].data, old_cert, sizeof(old_cert) - 1), 0, NULL);
+    Test_Cert_Mem[1].unreadable = false;
+
+    /* Discard still creates a missing dirty file from the active PEM. */
+    Test_Cert_Mem[1].exists = false;
+    Test_Cert_Mem[1].len = 0;
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_true(Test_Cert_Mem[1].exists, NULL);
     zassert_equal(Test_Cert_Mem[1].len, sizeof(new_cert) - 1, NULL);
     zassert_equal(
         memcmp(Test_Cert_Mem[1].data, new_cert, sizeof(new_cert) - 1), 0, NULL);

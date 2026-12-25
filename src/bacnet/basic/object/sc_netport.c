@@ -2043,6 +2043,8 @@ static void sc_cert_copy_free(struct sc_cert_copy *copy, unsigned count)
  * @param length Receives the number of bytes read.
  * @param exists Optional flag set to true when the file was opened and read.
  * @param allow_missing When false, a missing or unreadable file fails.
+ *  When true, only a missing file is accepted as empty. An existing
+ *  unreadable file still fails so discard can keep the staged bytes.
  * @param max_size Maximum number of octets that this load accepts.
  * @return false when the file cannot be read completely.
  */
@@ -2063,7 +2065,13 @@ static bool sc_local_file_load(
         *exists = false;
     }
     if (!bacfile_pathname_file_size(pathname, &size)) {
-        return allow_missing;
+        /* The size callback returns false for a missing file and for an
+           existing unreadable file. Discard may create a missing dirty
+           file. It must not treat an unreadable dirty file as empty. */
+        if (allow_missing && !bacfile_pathname_file_exists(pathname)) {
+            return true;
+        }
+        return false;
     }
     if (size > (BACNET_UNSIGNED_INTEGER)max_size) {
         return false;
@@ -2132,10 +2140,10 @@ sc_local_file_store(const char *pathname, const uint8_t *buf, size_t len)
  *  and the File changed callback is not invoked.
  * @param copy Array of source and destination pairs.
  * @param count Number of entries in copy.
- * @param allow_missing_dst true when a destination that cannot be opened
- *  is a file that does not exist yet. false when the destination is a live
- *  file that must be backed up before it is replaced, so an unreadable
- *  destination fails the copy before anything is written.
+ * @param allow_missing_dst true when a missing destination is a dirty
+ *  file that discard can create. An existing unreadable destination
+ *  still fails before any write. false when the destination is a live
+ *  file that must be backed up before it is replaced.
  * @param changed Set when at least one destination's bytes changed.
  * @return false when the copy cannot be completed. The destinations are
  *  restored when this happens.

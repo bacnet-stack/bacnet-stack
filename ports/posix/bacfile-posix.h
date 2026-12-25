@@ -69,6 +69,8 @@ bool bacfile_posix_read_record_data(
 BACNET_STACK_EXPORT
 bool bacfile_posix_local_file_size(const char *pathname, size_t *file_size);
 BACNET_STACK_EXPORT
+bool bacfile_posix_local_file_exists(const char *pathname);
+BACNET_STACK_EXPORT
 size_t bacfile_posix_local_record_count(const char *pathname);
 BACNET_STACK_EXPORT
 bool bacfile_posix_local_file_size_set(const char *pathname, size_t file_size);
