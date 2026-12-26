@@ -519,8 +519,10 @@ static int bacnet_read_write_encode_local(
                 wp_data->application_data, target->type.Unsigned_Int);
             break;
         case BACNET_APPLICATION_TAG_SIGNED_INT:
+#if BACNET_USE_SIGNED
             len = encode_application_signed(
                 wp_data->application_data, target->type.Signed_Int);
+#endif
             break;
         case BACNET_APPLICATION_TAG_ENUMERATED:
             len = encode_application_enumerated(
@@ -792,9 +794,11 @@ static bool bacnet_read_write_process(volatile const TARGET_DATA *target)
                             send_write_request = true;
                             break;
                         case BACNET_APPLICATION_TAG_SIGNED_INT:
+#if BACNET_USE_SIGNED
                             application_data_len = encode_application_signed(
                                 &application_data[0], target->type.Signed_Int);
                             send_write_request = true;
+#endif
                             break;
                         case BACNET_APPLICATION_TAG_ENUMERATED:
                             application_data_len =
@@ -1235,6 +1239,8 @@ bool bacnet_write_property_signed_queue(
     uint32_t array_index)
 {
     bool status = false;
+
+#if BACNET_USE_SIGNED
     TARGET_DATA target = { 0 };
 
     target.write_property = true;
@@ -1247,6 +1253,15 @@ bool bacnet_write_property_signed_queue(
     target.priority = priority;
     target.array_index = array_index;
     status = bacnet_read_write_queue_put(&target);
+#else
+    (void)device_id;
+    (void)object_type;
+    (void)object_instance;
+    (void)object_property;
+    (void)value;
+    (void)priority;
+    (void)array_index;
+#endif
 
     return status;
 }

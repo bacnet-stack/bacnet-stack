@@ -611,6 +611,28 @@ static void test_BacRW_Result_Callback_Device(void)
 }
 
 /**
+ * @brief A signed write queues only when signed support is enabled
+ */
+static void test_BacRW_Signed_Queue(void)
+{
+    bool status = false;
+
+    bac_rw_test_reset();
+    status = bacnet_write_property_signed_queue(
+        BACNET_MAX_INSTANCE, OBJECT_ANALOG_OUTPUT, 8, PROP_PRESENT_VALUE, -12,
+        16, BACNET_ARRAY_ALL);
+#if BACNET_USE_SIGNED
+    zassert_true(status, NULL);
+    zassert_equal(bacnet_read_write_drain_local(), 1, NULL);
+    zassert_equal(Local_Write_Count, 1, NULL);
+    zassert_equal(Local_Write_Object_Instance, 8, NULL);
+#else
+    zassert_false(status, NULL);
+    zassert_equal(Local_Write_Count, 0, NULL);
+#endif
+}
+
+/**
  * @brief A local Abstract Syntax write can carry an empty list
  */
 static void test_BacRW_Local_Empty_List(void)
@@ -741,6 +763,7 @@ void test_main(void)
         ztest_unit_test(test_BacRW_Encoded_Write_Leaves_Queued_Local_Write),
         ztest_unit_test(test_BacRW_Reject_Local_Without_Callback),
         ztest_unit_test(test_BacRW_Result_Callback_Device),
+        ztest_unit_test(test_BacRW_Signed_Queue),
         ztest_unit_test(test_BacRW_Local_Empty_List),
         ztest_unit_test(test_BacRW_Stale_Remote_Error),
         ztest_unit_test(test_BacRW_Routed_Locality),
@@ -755,6 +778,7 @@ void test_main(void)
         ztest_unit_test(test_BacRW_Encoded_Write_Leaves_Queued_Local_Write),
         ztest_unit_test(test_BacRW_Reject_Local_Without_Callback),
         ztest_unit_test(test_BacRW_Result_Callback_Device),
+        ztest_unit_test(test_BacRW_Signed_Queue),
         ztest_unit_test(test_BacRW_Local_Empty_List),
         ztest_unit_test(test_BacRW_Stale_Remote_Error));
 #endif

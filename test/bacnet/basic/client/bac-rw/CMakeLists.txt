@@ -97,3 +97,42 @@ set_tests_properties(test_${basename}_bac_routing PROPERTIES
     FIXTURES_REQUIRED fixture_${basename}_bac_routing)
 set_tests_properties(build_${basename}_bac_routing PROPERTIES
     FIXTURES_SETUP fixture_${basename}_bac_routing)
+
+# Link bac-rw without signed codec support. bacapp.c does not compile in
+# that configuration, so this target uses stubs and checks the linker.
+set(BAC_RW_NO_SIGNED_SOURCES
+    ${SRC_DIR}/bacnet/basic/client/bac-rw.c
+    ${SRC_DIR}/bacnet/abort.c
+    ${SRC_DIR}/bacnet/bacaddr.c
+    ${SRC_DIR}/bacnet/bacdcode.c
+    ${SRC_DIR}/bacnet/bacint.c
+    ${SRC_DIR}/bacnet/bacreal.c
+    ${SRC_DIR}/bacnet/bacstr.c
+    ${SRC_DIR}/bacnet/bactext.c
+    ${SRC_DIR}/bacnet/basic/sys/bigend.c
+    ${SRC_DIR}/bacnet/basic/sys/days.c
+    ${SRC_DIR}/bacnet/basic/sys/debug.c
+    ${SRC_DIR}/bacnet/basic/sys/mstimer.c
+    ${SRC_DIR}/bacnet/basic/sys/ringbuf.c
+    ${SRC_DIR}/bacnet/datetime.c
+    ${SRC_DIR}/bacnet/iam.c
+    ${SRC_DIR}/bacnet/indtext.c
+    ${SRC_DIR}/bacnet/property.c
+    ${SRC_DIR}/bacnet/proplist.c
+    ${SRC_DIR}/bacnet/reject.c
+    ${SRC_DIR}/bacnet/rp.c
+    ${SRC_DIR}/bacnet/rpm.c
+    ${SRC_DIR}/bacnet/wp.c
+    ./src/no_signed_link.c
+    )
+add_executable(${PROJECT_NAME}_no_signed ${BAC_RW_NO_SIGNED_SOURCES})
+target_compile_definitions(${PROJECT_NAME}_no_signed PRIVATE BACNET_USE_SIGNED=0)
+add_test(NAME build_${basename}_no_signed
+    COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --config $<CONFIG>
+            --target ${PROJECT_NAME}_no_signed)
+add_test(NAME test_${basename}_no_signed
+    COMMAND $<TARGET_FILE:${PROJECT_NAME}_no_signed>)
+set_tests_properties(test_${basename}_no_signed PROPERTIES
+    FIXTURES_REQUIRED fixture_${basename}_no_signed)
+set_tests_properties(build_${basename}_no_signed PROPERTIES
+    FIXTURES_SETUP fixture_${basename}_no_signed)
