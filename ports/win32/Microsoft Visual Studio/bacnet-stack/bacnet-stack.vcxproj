@@ -45,6 +45,7 @@
     <ClCompile Include="..\..\..\..\src\bacnet\bactimevalue.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\basic\bbmd\h_bbmd.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\basic\binding\address.c" />
+    <ClCompile Include="..\..\..\..\src\bacnet\basic\client\bac-rw.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\basic\npdu\h_npdu.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\basic\object\acc.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\basic\object\access_credential.c" />
@@ -261,6 +262,7 @@
     <ClInclude Include="..\..\..\..\src\bacnet\bactimevalue.h" />
     <ClInclude Include="..\..\..\..\src\bacnet\basic\bbmd\h_bbmd.h" />
     <ClInclude Include="..\..\..\..\src\bacnet\basic\binding\address.h" />
+    <ClInclude Include="..\..\..\..\src\bacnet\basic\client\bac-rw.h" />
     <ClInclude Include="..\..\..\..\src\bacnet\basic\npdu\h_npdu.h" />
     <ClInclude Include="..\..\..\..\src\bacnet\basic\object\acc.h" />
     <ClInclude Include="..\..\..\..\src\bacnet\basic\object\access_credential.h" />

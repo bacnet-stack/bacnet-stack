@@ -153,6 +153,7 @@ list(APPEND testdirs
 # bacnet/basic/*
 list(APPEND testdirs
   bacnet/basic/binding/address
+  bacnet/basic/client/bac-rw
   bacnet/basic/bbmd
   bacnet/basic/bbmd6
   bacnet/basic/bzll

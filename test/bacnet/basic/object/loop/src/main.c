@@ -458,6 +458,211 @@ static void test_Loop_Operation(void)
     /* cleanup all */
     Loop_Cleanup();
 }
+
+static bool Loop_Queue_Write_Fail(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    const uint8_t *application_data,
+    uint16_t application_data_len,
+    uint8_t priority,
+    uint32_t array_index,
+    bool *executed,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code)
+{
+    (void)device_id;
+    (void)object_type;
+    (void)object_instance;
+    (void)object_property;
+    (void)application_data;
+    (void)application_data_len;
+    (void)priority;
+    (void)array_index;
+    if (executed) {
+        *executed = true;
+    }
+    if (error_class) {
+        *error_class = ERROR_CLASS_PROPERTY;
+    }
+    if (error_code) {
+        *error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
+    }
+
+    return false;
+}
+
+/**
+ * @brief Test queued Loop writes notify observers with the callback error
+ */
+static void test_Loop_Queue_Callback_Error(void)
+{
+    const uint32_t instance = 124;
+    BACNET_OBJECT_PROPERTY_REFERENCE reference = { 0 };
+    uint32_t elapsed_time = 0;
+
+    Loop_Init();
+    Loop_Create(instance);
+    zassert_true(Loop_Valid_Instance(instance), NULL);
+    Loop_Read_Property_Internal_Callback_Set(Read_Property_Internal);
+    Loop_Write_Property_Queue_Callback_Set(Loop_Queue_Write_Fail);
+    Write_Property_Notification.callback =
+        Loop_Write_Property_Notification_Callback;
+    Write_Property_Notification.next = NULL;
+    Loop_Write_Property_Notification_Add(&Write_Property_Notification);
+    Loop_Update_Interval_Set(instance, 100);
+    reference.object_identifier.type = OBJECT_ANALOG_OUTPUT;
+    reference.object_identifier.instance = 1;
+    reference.property_identifier = PROP_PRESENT_VALUE;
+    reference.property_array_index = BACNET_ARRAY_ALL;
+    Loop_Manipulated_Variable_Reference_Set(instance, &reference);
+    Write_Property_Notification_Status = true;
+    Write_Property_Notification_Data.error_code = ERROR_CODE_SUCCESS;
+    elapsed_time = 100;
+    Loop_Timer(instance, elapsed_time);
+    zassert_false(Write_Property_Notification_Status, NULL);
+    zassert_equal(
+        Write_Property_Notification_Data.error_class, ERROR_CLASS_PROPERTY,
+        NULL);
+    zassert_equal(
+        Write_Property_Notification_Data.error_code,
+        ERROR_CODE_WRITE_ACCESS_DENIED, NULL);
+
+    Loop_Write_Property_Queue_Callback_Set(NULL);
+    zassert_true(Loop_Delete(instance), NULL);
+    Loop_Cleanup();
+}
+
+static unsigned Chain_Queue_Write_Count;
+static unsigned Chain_Internal_Write_Count;
+static uint32_t Chain_Last_Instance;
+static unsigned Chain_Last_Notify_Count;
+static bool Chain_Last_Notify_Status;
+static struct loop_write_property_notification Chain_Notification;
+
+static bool Chain_Write_Property_Internal(BACNET_WRITE_PROPERTY_DATA *wp_data)
+{
+    Chain_Internal_Write_Count++;
+
+    return Write_Property_Internal(wp_data);
+}
+
+/* each queued member write runs the next Loop in the chain */
+static bool Chain_Queue_Write(
+    uint32_t device_id,
+    BACNET_OBJECT_TYPE object_type,
+    uint32_t object_instance,
+    BACNET_PROPERTY_ID object_property,
+    const uint8_t *application_data,
+    uint16_t application_data_len,
+    uint8_t priority,
+    uint32_t array_index,
+    bool *executed,
+    BACNET_ERROR_CLASS *error_class,
+    BACNET_ERROR_CODE *error_code)
+{
+    (void)device_id;
+    (void)object_type;
+    (void)object_property;
+    (void)application_data;
+    (void)application_data_len;
+    (void)priority;
+    (void)array_index;
+    (void)error_class;
+    (void)error_code;
+    Chain_Queue_Write_Count++;
+    Loop_Timer(object_instance, 100);
+    if (executed) {
+        *executed = true;
+    }
+
+    return true;
+}
+
+static void Chain_Notification_Callback(
+    uint32_t instance, bool status, BACNET_WRITE_PROPERTY_DATA *wp_data)
+{
+    (void)wp_data;
+    if (instance == Chain_Last_Instance) {
+        Chain_Last_Notify_Count++;
+        Chain_Last_Notify_Status = status;
+    }
+}
+
+/**
+ * @brief Test the Loop past the nesting limit still writes its member and
+ *  notifies its observers
+ */
+static void test_Loop_Queue_Nesting_Limit(void)
+{
+    const uint32_t first = 200;
+    const uint32_t last = first + BACNET_WRITE_PROPERTY_NESTING_MAX;
+    const float output = 5.0f;
+    uint32_t instance;
+    unsigned pass;
+    float value = 0.0f;
+    BACNET_OBJECT_PROPERTY_REFERENCE reference = { 0 };
+
+    Loop_Init();
+    Loop_Read_Property_Internal_Callback_Set(Read_Property_Internal);
+    Loop_Write_Property_Internal_Callback_Set(Chain_Write_Property_Internal);
+    Loop_Write_Property_Queue_Callback_Set(Chain_Queue_Write);
+    Chain_Notification.callback = Chain_Notification_Callback;
+    Loop_Write_Property_Notification_Add(&Chain_Notification);
+    reference.property_identifier = PROP_PRESENT_VALUE;
+    reference.property_array_index = BACNET_ARRAY_ALL;
+    for (instance = first; instance <= last; instance++) {
+        zassert_equal(Loop_Create(instance), instance, NULL);
+        zassert_true(Loop_Update_Interval_Set(instance, 100), NULL);
+        if (instance < last) {
+            reference.object_identifier.type = OBJECT_LOOP;
+            reference.object_identifier.instance = instance + 1;
+        } else {
+            reference.object_identifier.type = OBJECT_ANALOG_OUTPUT;
+            reference.object_identifier.instance = 7;
+        }
+        zassert_true(
+            Loop_Manipulated_Variable_Reference_Set(instance, &reference),
+            NULL);
+    }
+    /* a fixed output identifies the value from the last Loop */
+    Loop_Out_Of_Service_Set(last, true);
+    zassert_true(Loop_Present_Value_Set(last, output), NULL);
+    Chain_Last_Instance = last;
+    Chain_Queue_Write_Count = 0;
+    Chain_Internal_Write_Count = 0;
+    Chain_Last_Notify_Count = 0;
+    /* the second pass checks that the first pass released its records */
+    for (pass = 1; pass <= 2; pass++) {
+        memset(
+            &Write_Property_Internal_Data, 0,
+            sizeof(Write_Property_Internal_Data));
+        Chain_Last_Notify_Status = false;
+        Loop_Timer(first, 100);
+        zassert_equal(
+            Chain_Queue_Write_Count, pass * BACNET_WRITE_PROPERTY_NESTING_MAX,
+            NULL);
+        /* the last Loop has no free request record: use the direct callback */
+        zassert_equal(Chain_Internal_Write_Count, pass, NULL);
+        zassert_equal(
+            Write_Property_Internal_Data.object_type, OBJECT_ANALOG_OUTPUT,
+            NULL);
+        zassert_equal(Write_Property_Internal_Data.object_instance, 7, NULL);
+        zassert_true(
+            bacnet_real_application_decode(
+                Write_Property_Internal_Data.application_data,
+                Write_Property_Internal_Data.application_data_len, &value) > 0,
+            NULL);
+        zassert_within(value, output, 0.001f, NULL);
+        zassert_equal(Chain_Last_Notify_Count, pass, NULL);
+        zassert_true(Chain_Last_Notify_Status, NULL);
+    }
+
+    Loop_Write_Property_Queue_Callback_Set(NULL);
+    Loop_Write_Property_Internal_Callback_Set(NULL);
+    Loop_Cleanup();
+}
 /**
  * @}
  */
@@ -466,7 +671,9 @@ void test_main(void)
 {
     ztest_test_suite(
         loop_tests, ztest_unit_test(test_Loop_Read_Write),
-        ztest_unit_test(test_Loop_Operation));
+        ztest_unit_test(test_Loop_Operation),
+        ztest_unit_test(test_Loop_Queue_Callback_Error),
+        ztest_unit_test(test_Loop_Queue_Nesting_Limit));
 
     ztest_run_test_suite(loop_tests);
 }
