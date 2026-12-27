@@ -38,6 +38,22 @@ installed libwebsocket library is compiled with LWS_MAX_SMP > 1.
 A good example how to use vcpkg packet manager with custom build of
 libwebsocket can be found in .github/workflows/bsc-tests-windows.yml.
 
+## Hello compatibility
+
+This stack sends the Hello destination option in both Connect-Request and
+Connect-Accept, as required by ANSI/ASHRAE 135-2024, AB.2.3.1.2. A peer
+that omits Hello can still connect if it accepts or skips the option
+received from this stack. In this case, the stack assumes that the peer
+has no Hello capabilities.
+
+Unpatched bacnet-stack releases such as 1.6.1 and 1.7.0 reject Hello with
+HEADER_ENCODING_ERROR even though its Must Understand flag is clear.
+Connection setup can therefore time out with an older hub or node.
+Before deploying a peer that sends Hello, upgrade the other peers to
+bacnet-stack 1.8.0 or later, or backport the option handling from #1655.
+
+## Implementation limitations
+
 One moment is still needed to be improved. The current implementation processes
 dataflow between BACNET/SC nodes ignoring max_bvlc_size and max_npdu_size
 params in connect request and connect accept packets as that is not

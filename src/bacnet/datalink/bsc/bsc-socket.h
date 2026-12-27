@@ -88,6 +88,8 @@ struct BSC_Socket {
     struct mstimer heartbeat;
     BACNET_SC_VMAC_ADDRESS vmac; /* VMAC address of the requesting node. */
     BACNET_SC_UUID uuid;
+    bool peer_hello_received;
+    uint8_t peer_hello_capabilities;
 
     /* Regarding max_bvlc_len and max_npdu_len: */
     /* These are the datalink limits and are passed up the stack to let */
