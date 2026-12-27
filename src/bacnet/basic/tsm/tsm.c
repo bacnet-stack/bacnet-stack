@@ -574,6 +574,30 @@ static uint8_t *tsm_blob_data_segment_get(
 }
 
 /**
+ * @brief Find the invoke ID that a peer gave to its request
+ * @param InternalInvokeID [in] The internal invoke ID
+ * @param PeerInvokeID [out] The invoke ID that the peer sent
+ * @return true if a peer request uses the internal invoke ID
+ */
+static bool tsm_peer_invoke_id(uint8_t InternalInvokeID, uint8_t *PeerInvokeID)
+{
+    int ix;
+
+    /* zero is an unused slot */
+    if (InternalInvokeID == 0) {
+        return false;
+    }
+    for (ix = 0; ix < BACNET_SEGMENTATION_TSM_PEERS_MAX; ix++) {
+        if (TSM_Peer_Ids[ix].InternalInvokeID == InternalInvokeID) {
+            *PeerInvokeID = TSM_Peer_Ids[ix].PeerInvokeID;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
  * @brief Clear TSM Peer data
  * @param InternalInvokeID [in] The internal invoke ID
  */
@@ -793,7 +817,7 @@ void tsm_abort_pdu_send(
  * @param internal_invoke_id [out] Internal invoke ID
  * @param pservice_request [in/out] Service request buffer
  * @param pservice_request_len [in/out] Service request length
- * @return true if the segment was received and processed
+ * @return true if the request is complete, and is ready for the handler
  */
 bool tsm_set_confirmed_service_received(
     BACNET_ADDRESS *src,
@@ -810,6 +834,11 @@ bool tsm_set_confirmed_service_received(
     uint8_t internal_service_id = tsm_get_peer_id(src, service_data->invoke_id);
     *internal_invoke_id = internal_service_id;
     if (!internal_service_id) {
+        if (!service_data->segmented_message) {
+            /* This PDU holds the whole request, so the application can
+               process it without a slot. */
+            return true;
+        }
         /* failed : could not allocate enough slot for this transaction */
         tsm_abort_pdu_send(
             service_data->invoke_id, src,
@@ -883,15 +912,20 @@ bool tsm_set_confirmed_service_received(
                 /* We must free invoke_id ! */
                 tsm_free_invoke_id_check(internal_service_id, NULL, true);
             } else {
-                /* Okay : memorize data */
-                tsm_blob_data_add(
-                    &TSM_List[index], service_request, service_request_len);
                 if (service_data->segmented_message) {
+                    /* Okay : memorize data */
+                    tsm_blob_data_add(
+                        &TSM_List[index], service_request, service_request_len);
                     /* We ACK the first segment of the segmented message */
                     tsm_segmentack_pdu_send(
                         src, false, true, service_data->invoke_id,
                         TSM_List[index].LastSequenceNumber,
                         TSM_List[index].ActualWindowSize);
+                } else {
+                    /* ConfirmedUnsegmentedReceived */
+                    /* This PDU holds the whole request, so the caller
+                       uses the request data where it is. */
+                    result = true;
                 }
             }
             break;
@@ -1479,6 +1513,9 @@ void tsm_timer_milliseconds(uint16_t milliseconds)
 {
     unsigned i = 0; /* counter */
     BACNET_TSM_DATA *plist = &TSM_List[0];
+#if BACNET_SEGMENTATION_ENABLED
+    uint8_t peer_invoke_id = 0;
+#endif
 
     for (i = 0; i < MAX_TSM_TRANSACTIONS; i++, plist++) {
         if (plist->state == TSM_STATE_AWAIT_CONFIRMATION) {
@@ -1536,9 +1573,14 @@ void tsm_timer_milliseconds(uint16_t milliseconds)
             }
             /* timeout.  retry? */
             if (plist->SegmentTimer == 0) {
-                tsm_abort_pdu_send(
-                    plist->InvokeID, &plist->dest,
-                    ABORT_REASON_APPLICATION_EXCEEDED_REPLY_TIME, true);
+                /* the peer only knows the invoke ID that it sent */
+                if (tsm_peer_invoke_id(plist->InvokeID, &peer_invoke_id)) {
+                    tsm_abort_pdu_send(
+                        peer_invoke_id, &plist->dest,
+                        ABORT_REASON_APPLICATION_EXCEEDED_REPLY_TIME, true);
+                }
+                /* enter the IDLE state, and free the slot */
+                tsm_free_invoke_id_check(plist->InvokeID, NULL, true);
             }
         }
         if (plist->state == TSM_STATE_SEGMENTED_RESPONSE_SERVER) {

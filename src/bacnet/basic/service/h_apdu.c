@@ -612,12 +612,18 @@ static void apdu_handler_confirmed_service_segment(
         /* service data unable to be decoded - simply drop */
         return;
     }
+    /* UnexpectedPDU_Received: an unsegmented request is not valid while
+       a segmented request or response with the same invoke ID is active */
+    if (!service_data.segmented_message &&
+        tsm_is_invalid_apdu_in_this_state(src, &service_data)) {
+        return;
+    }
     /* new segment : memorize it */
     segment_ok = tsm_set_confirmed_service_received(
         src, &service_data, &internal_service_id, &service_request,
         &service_request_len);
-    /* last segment  */
-    if (segment_ok && !service_data.more_follows) {
+    /* the request is complete: unsegmented, or the last segment */
+    if (segment_ok) {
         /* Clear peer information */
         tsm_clear_peer_id(internal_service_id);
         /* Invoke service handler */
