@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <poll.h>
+#include <ifaddrs.h>
 /* BACnet specific */
 #include "bacnet/bacdcode.h"
 #include "bacnet/bacint.h"
@@ -867,6 +868,46 @@ static void bip_set_gateway(const char *ifname)
     close(sock);
 }
 
+/**
+ * @brief Get the IPv4 address and netmask of an interface, preferring
+ *  an address that is not link-local (169.254.0.0/16). SIOCGIFADDR
+ *  returns only the interface's first IPv4 address, which may be a
+ *  link-local one assigned before the DHCP or static address.
+ *  A link-local address is used only when the interface has no other.
+ * @param ifname [in] The named interface, e.g. eth0
+ * @param addr [out] The address
+ * @param netmask [out] The netmask of that address
+ * @return 0 on success, or -1 when the interface has no IPv4 address
+ */
+static int bip_get_interface_address(
+    const char *ifname, struct in_addr *addr, struct in_addr *netmask)
+{
+    struct ifaddrs *list = NULL;
+    struct ifaddrs *a;
+    int found = 0; /* 1: a link-local address, 2: a routable one */
+
+    if (getifaddrs(&list) != 0) {
+        return -1;
+    }
+    for (a = list; a && found < 2; a = a->ifa_next) {
+        const struct sockaddr_in *sin;
+        int routable;
+        if (!a->ifa_name || strcmp(a->ifa_name, ifname) != 0 || !a->ifa_addr ||
+            a->ifa_addr->sa_family != AF_INET || !a->ifa_netmask) {
+            continue;
+        }
+        sin = (const struct sockaddr_in *)a->ifa_addr;
+        routable = (ntohl(sin->sin_addr.s_addr) & 0xFFFF0000UL) != 0xA9FE0000UL;
+        if (found == 0 || routable) {
+            *addr = sin->sin_addr;
+            *netmask = ((const struct sockaddr_in *)a->ifa_netmask)->sin_addr;
+            found = routable ? 2 : 1;
+        }
+    }
+    freeifaddrs(list);
+    return found ? 0 : -1;
+}
+
 /** Gets the local IP address and local broadcast address from the system,
  *  and saves it into the BACnet/IP data structures.
  *
@@ -879,8 +920,8 @@ void bip_set_interface(const char *ifname)
     struct in_addr netmask;
     int rv = 0;
 
-    /* setup local address */
-    rv = bip_get_local_address_ioctl(ifname, &local_address, SIOCGIFADDR);
+    /* setup local address, preferring one that is not link-local */
+    rv = bip_get_interface_address(ifname, &local_address, &netmask);
     if (rv < 0) {
         local_address.s_addr = 0;
     }
@@ -890,8 +931,7 @@ void bip_set_interface(const char *ifname)
         debug_fprintf(stderr, "BIP: Address: %s\n", inet_ntoa(local_address));
         fflush(stderr);
     }
-    /* cache interface netmask */
-    rv = bip_get_local_address_ioctl(ifname, &netmask, SIOCGIFNETMASK);
+    /* cache interface netmask: the one of that address */
     if (rv < 0) {
         BIP_Netmask.s_addr = 0;
     } else {
