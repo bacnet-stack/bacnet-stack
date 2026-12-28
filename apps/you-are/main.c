@@ -302,15 +302,7 @@ int main(int argc, char *argv[])
         }
     }
     if (specific_address) {
-        if ((dnet < 0) || (dnet > BACNET_BROADCAST_NETWORK)) {
-            if (adr.len && mac.len) {
-                dnet = BACNET_BROADCAST_NETWORK;
-            } else if (mac.len) {
-                dnet = 0;
-            } else {
-                dest.net = BACNET_BROADCAST_NETWORK;
-            }
-        }
+        dnet = bacnet_address_dnet_select(dnet, &mac, &adr);
         bacnet_address_init(&dest, &mac, dnet, &adr);
     } else {
         datalink_get_broadcast_address(&dest);

@@ -288,15 +288,7 @@ int main(int argc, char *argv[])
     if (global_broadcast) {
         datalink_get_broadcast_address(&dest);
     } else {
-        if ((dnet < 0) || (dnet > BACNET_BROADCAST_NETWORK)) {
-            if (adr.len && mac.len) {
-                dnet = BACNET_BROADCAST_NETWORK;
-            } else if (mac.len) {
-                dnet = 0;
-            } else {
-                dest.net = BACNET_BROADCAST_NETWORK;
-            }
-        }
+        dnet = bacnet_address_dnet_select(dnet, &mac, &adr);
         bacnet_address_init(&dest, &mac, dnet, &adr);
     }
     if (Source_Vendor_ID > UINT16_MAX) {

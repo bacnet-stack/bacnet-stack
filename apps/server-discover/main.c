@@ -233,7 +233,7 @@ int main(int argc, char *argv[])
     /* data from the command line */
     unsigned long print_seconds = 60;
     unsigned long discover_seconds = 60;
-    uint16_t dnet = BACNET_BROADCAST_NETWORK;
+    long dnet = -1;
     BACNET_MAC_ADDRESS mac = { 0 };
     BACNET_MAC_ADDRESS adr = { 0 };
     BACNET_ADDRESS dest = { 0 };
@@ -270,7 +270,7 @@ int main(int argc, char *argv[])
                 long_value = strtol(argv[argi], NULL, 0);
                 if ((long_value >= 0) &&
                     (long_value <= BACNET_BROADCAST_NETWORK)) {
-                    dnet = (uint16_t)long_value;
+                    dnet = long_value;
                     specific_address = true;
                 }
             }
@@ -308,6 +308,7 @@ int main(int argc, char *argv[])
         return 1;
     }
     if (specific_address) {
+        dnet = bacnet_address_dnet_select(dnet, &mac, &adr);
         bacnet_address_init(&dest, &mac, dnet, &adr);
     }
     Device_Set_Object_Instance_Number(device_id);

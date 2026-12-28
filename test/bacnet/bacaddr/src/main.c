@@ -506,6 +506,41 @@ static void test_BACNET_ADDRESS_BINDING(void)
 }
 
 /**
+ * @brief Test the selection of the DNET from the given address parts
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacnet_address_tests, test_bacnet_address_dnet_select)
+#else
+static void test_bacnet_address_dnet_select(void)
+#endif
+{
+    const BACNET_MAC_ADDRESS mac = { .len = 1, .adr = { 1 } };
+    const BACNET_MAC_ADDRESS adr = { .len = 1, .adr = { 2 } };
+    const BACNET_MAC_ADDRESS none = { 0 };
+
+    /* a given network number is always used */
+    zassert_equal(bacnet_address_dnet_select(0, &mac, &adr), 0, NULL);
+    zassert_equal(bacnet_address_dnet_select(123, &mac, &none), 123, NULL);
+    zassert_equal(
+        bacnet_address_dnet_select(BACNET_BROADCAST_NETWORK, &mac, &none),
+        BACNET_BROADCAST_NETWORK, NULL);
+    /* a MAC address alone is on the local network */
+    zassert_equal(bacnet_address_dnet_select(-1, &mac, &none), 0, NULL);
+    zassert_equal(bacnet_address_dnet_select(-1, &mac, NULL), 0, NULL);
+    zassert_equal(bacnet_address_dnet_select(65536L, &mac, &none), 0, NULL);
+    /* all else is a broadcast to all networks */
+    zassert_equal(
+        bacnet_address_dnet_select(-1, &mac, &adr), BACNET_BROADCAST_NETWORK,
+        NULL);
+    zassert_equal(
+        bacnet_address_dnet_select(-1, &none, &adr), BACNET_BROADCAST_NETWORK,
+        NULL);
+    zassert_equal(
+        bacnet_address_dnet_select(-1, NULL, NULL), BACNET_BROADCAST_NETWORK,
+        NULL);
+}
+
+/**
  * @}
  */
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -519,7 +554,8 @@ void test_main(void)
         ztest_unit_test(test_BACnetAddress_Codec),
         ztest_unit_test(test_bacnet_vmac_entry_codec),
         ztest_unit_test(test_bacnet_address_ascii),
-        ztest_unit_test(test_BACNET_ADDRESS_BINDING));
+        ztest_unit_test(test_BACNET_ADDRESS_BINDING),
+        ztest_unit_test(test_bacnet_address_dnet_select));
     ztest_run_test_suite(bacnet_address_tests);
 }
 #endif
