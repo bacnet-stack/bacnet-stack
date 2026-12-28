@@ -4169,14 +4169,43 @@ void Device_Delete_Objects(void)
     }
 }
 
+#if defined BACNET_BACKUP_RESTORE
+struct device_backup_write_context {
+    uint32_t file_instance;
+    int32_t offset;
+};
+
+static bool
+device_backup_record_write(const uint8_t *apdu, size_t apdu_len, void *context)
+{
+    struct device_backup_write_context *ctx =
+        (struct device_backup_write_context *)context;
+    uint32_t bytes_written = 0;
+
+    if (!ctx || !apdu || (apdu_len == 0)) {
+        return false;
+    }
+    bytes_written = bacfile_write_offset(
+        ctx->file_instance, ctx->offset, apdu, (uint32_t)apdu_len);
+    if (bytes_written != (uint32_t)apdu_len) {
+        return false;
+    }
+    ctx->offset += (int32_t)bytes_written;
+
+    return true;
+}
+#endif
+
 /**
  * @brief Loop through the Device object-list property and export to
  *  a file as BACnet CreateObject services with List of Initial Values
  *  for every writable property
- * @note The backup state is BACKUP_FAILURE when the record of an object does
- *  not fit in the APDU, or when the backup file does not store every byte
- *  of that record. A backup does not report success with an incomplete
- *  image (ANSI/ASHRAE 135-2024 Clause 19, Preparation for Backup).
+ * @note An object whose writable properties exceed one APDU is written as
+ *  multiple CreateObject records. The backup state is BACKUP_FAILURE when a
+ *  single property value does not fit in one APDU record, or when the backup
+ *  file does not store every byte of a record. A backup does not report
+ *  success with an incomplete image (ANSI/ASHRAE 135-2024 Clause 19,
+ *  Preparation for Backup).
  */
 void Device_Start_Backup(void)
 {
@@ -4189,10 +4218,11 @@ void Device_Start_Backup(void)
     struct special_property_list_t property_list = { 0 };
     uint8_t object_apdu[MAX_APDU] = { 0 };
     BACNET_CREATE_OBJECT_DATA create_data = { 0 };
+    struct device_backup_write_context write_ctx = { 0 };
     bool status = false;
-    int32_t len = 0, offset = 0;
-    uint32_t bytes_written = 0;
 
+    write_ctx.file_instance = Configuration_Files[0];
+    write_ctx.offset = 0;
     object_count = Device_Object_List_Count();
     for (i = 0; i < object_count; i++) {
         /* get the object type and instance from the device object list */
@@ -4206,21 +4236,12 @@ void Device_Start_Backup(void)
             create_data.object_type = object_type;
             create_data.object_instance = object_instance;
             create_data.application_data_len = 0;
-            len = create_object_writable_properties_encode(
-                object_apdu, sizeof(object_apdu), &create_data,
-                property_list.Required.pList, property_list.Optional.pList,
-                property_list.Proprietary.pList, writable_properties,
-                Device_Read_Property);
-            if (len > 0) {
-                bytes_written = bacfile_write_offset(
-                    Configuration_Files[0], offset, &object_apdu[0],
-                    (uint32_t)len);
-                if (bytes_written != (uint32_t)len) {
-                    Backup_State = BACKUP_STATE_BACKUP_FAILURE;
-                    return;
-                }
-                offset += len;
-            } else {
+            if (!create_object_writable_properties_records_encode(
+                    object_apdu, sizeof(object_apdu), &create_data,
+                    property_list.Required.pList, property_list.Optional.pList,
+                    property_list.Proprietary.pList, writable_properties,
+                    Device_Read_Property, device_backup_record_write,
+                    &write_ctx)) {
                 Backup_State = BACKUP_STATE_BACKUP_FAILURE;
                 return;
             }
