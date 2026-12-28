@@ -626,6 +626,10 @@ void tsm_free_invoke_id_check(
 {
     uint8_t index;
 
+    /* zero is an unused slot */
+    if (invokeID == 0) {
+        return;
+    }
     index = tsm_find_invokeID_index(invokeID);
 
     if ((index < MAX_TSM_TRANSACTIONS) &&
@@ -1369,6 +1373,8 @@ void tsm_segmentack_received(
     uint8_t window;
     bool some_segment_remains;
     BACNET_TSM_INDIRECT_DATA *peer_data;
+    /* the peer only knows the invoke ID that it sent */
+    const uint8_t peer_invoke_id = invoke_id;
 
     (void)nak;
 
@@ -1443,7 +1449,7 @@ void tsm_segmentack_received(
         tsm_blob_free(&TSM_List[index]);
         /* Abort */
         tsm_abort_pdu_send(
-            invoke_id, src, ABORT_REASON_INVALID_APDU_IN_THIS_STATE, true);
+            peer_invoke_id, src, ABORT_REASON_INVALID_APDU_IN_THIS_STATE, true);
         /* We must free invoke_id ! */
         tsm_free_invoke_id_check(invoke_id, NULL, true);
     }
@@ -1467,8 +1473,11 @@ bool tsm_is_invalid_apdu_in_this_state(
         index = tsm_find_invokeID_index(peer_data->InternalInvokeID);
         if (index < MAX_TSM_TRANSACTIONS) {
             BACNET_TSM_DATA *plist = &TSM_List[index];
+            /* A request is not valid while a segmented response is active.
+               Only a segment is valid while a segmented request is active. */
             if ((plist->state == TSM_STATE_SEGMENTED_RESPONSE_SERVER) ||
-                (plist->state == TSM_STATE_SEGMENTED_REQUEST_SERVER)) {
+                (!service_data->segmented_message &&
+                 (plist->state == TSM_STATE_SEGMENTED_REQUEST_SERVER))) {
                 tsm_abort_pdu_send(
                     service_data->invoke_id, src,
                     ABORT_REASON_INVALID_APDU_IN_THIS_STATE, true);

@@ -612,10 +612,8 @@ static void apdu_handler_confirmed_service_segment(
         /* service data unable to be decoded - simply drop */
         return;
     }
-    /* UnexpectedPDU_Received: an unsegmented request is not valid while
-       a segmented request or response with the same invoke ID is active */
-    if (!service_data.segmented_message &&
-        tsm_is_invalid_apdu_in_this_state(src, &service_data)) {
+    /* UnexpectedPDU_Received */
+    if (tsm_is_invalid_apdu_in_this_state(src, &service_data)) {
         return;
     }
     /* new segment : memorize it */

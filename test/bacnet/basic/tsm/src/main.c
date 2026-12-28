@@ -293,6 +293,53 @@ static void test_unsegmented_during_segmented_response(void)
 }
 
 /**
+ * @brief A segmented request aborts a segmented response that is active
+ *  with the same invoke ID (135-2020, 5.4.5.4, UnexpectedPDU_Received)
+ */
+static void test_segmented_during_segmented_response(void)
+{
+    BACNET_ADDRESS src;
+    const uint8_t request[] = { 1, 2, 3, 4 };
+    uint8_t sequence_number;
+
+    /* the first segment of a request, and then a later segment */
+    for (sequence_number = 0; sequence_number < 2; sequence_number++) {
+        test_setup(&src);
+        Handler_Segmented_Reply = true;
+        receive_unsegmented(&src, request, sizeof(request));
+        zassert_equal(Handler_Count, 1, NULL);
+        zassert_equal(Sent_Count, 1, NULL);
+        zassert_equal(
+            tsm_transaction_idle_count(), MAX_TSM_TRANSACTIONS - 1, NULL);
+        receive_segment(&src, sequence_number, true, request, sizeof(request));
+        zassert_equal(Handler_Count, 1, NULL);
+        zassert_equal(Sent_Count, 2, NULL);
+        verify_abort(1, ABORT_REASON_INVALID_APDU_IN_THIS_STATE);
+        zassert_equal(tsm_transaction_idle_count(), MAX_TSM_TRANSACTIONS, NULL);
+    }
+}
+
+/**
+ * @brief A SegmentACK from the client aborts a segmented request that is
+ *  active (135-2020, 5.4.5.2, UnexpectedPDU_Received)
+ */
+static void test_segmentack_during_segmented_request(void)
+{
+    BACNET_ADDRESS src;
+    const uint8_t request[] = { 1, 2, 3, 4 };
+    uint8_t segmentack[] = { PDU_TYPE_SEGMENT_ACK, PEER_INVOKE_ID, 0, 2 };
+
+    test_setup(&src);
+    receive_segment(&src, 0, true, request, sizeof(request));
+    zassert_equal(Sent_Count, 1, NULL);
+    apdu_handler(&src, segmentack, sizeof(segmentack));
+    zassert_equal(Handler_Count, 0, NULL);
+    zassert_equal(Sent_Count, 2, NULL);
+    verify_abort(1, ABORT_REASON_INVALID_APDU_IN_THIS_STATE);
+    zassert_equal(tsm_transaction_idle_count(), MAX_TSM_TRANSACTIONS, NULL);
+}
+
+/**
  * @brief An unsegmented request arrives in the service handler while
  *  segmented requests from other peers use all of the peer slots
  */
@@ -383,6 +430,8 @@ void test_main(void)
         ztest_unit_test(test_segmented_request),
         ztest_unit_test(test_unsegmented_during_segmented_request),
         ztest_unit_test(test_unsegmented_during_segmented_response),
+        ztest_unit_test(test_segmented_during_segmented_response),
+        ztest_unit_test(test_segmentack_during_segmented_request),
         ztest_unit_test(test_unsegmented_without_free_slot),
         ztest_unit_test(test_await_response_timeout));
 
