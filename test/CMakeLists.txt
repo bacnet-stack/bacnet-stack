@@ -208,6 +208,8 @@ list(APPEND testdirs
   bacnet/basic/sys/linear
   bacnet/basic/sys/ringbuf
   bacnet/basic/sys/sbuf
+  # basic/tsm
+  bacnet/basic/tsm
   )
 
 # bacnet/datalink/*
