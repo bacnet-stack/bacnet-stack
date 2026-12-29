@@ -500,16 +500,15 @@ int bacnet_npdu_decode(
                  */
                 /* DLEN > 0 specifies length of DADR field */
                 dlen = npdu[len++];
+                if ((dlen > MAX_MAC_LEN) || (pdu_len < (len + dlen))) {
+                    /* address is too large could be a malformed message */
+                    return -1;
+                }
                 if (dest) {
                     dest->net = dest_net;
                     dest->len = dlen;
                 }
                 if (dlen) {
-                    if ((dlen > MAX_MAC_LEN) || (pdu_len < (len + dlen))) {
-                        /* address is too large could be a malformed message */
-                        return -1;
-                    }
-
                     for (i = 0; i < dlen; i++) {
                         mac_octet = npdu[len++];
                         if (dest) {
@@ -540,16 +539,15 @@ int bacnet_npdu_decode(
                  */
                 /* SLEN > 0 specifies length of SADR field */
                 slen = npdu[len++];
+                if ((slen > MAX_MAC_LEN) || (pdu_len < (len + slen))) {
+                    /* address is too large could be a malformed message */
+                    return -1;
+                }
                 if (src) {
                     src->net = src_net;
                     src->len = slen;
                 }
                 if (slen) {
-                    if ((slen > MAX_MAC_LEN) || (pdu_len < (len + slen))) {
-                        /* address is too large could be a malformed message */
-                        return -1;
-                    }
-
                     for (i = 0; i < slen; i++) {
                         mac_octet = npdu[len++];
                         if (src) {
