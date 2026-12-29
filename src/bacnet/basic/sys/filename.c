@@ -504,12 +504,20 @@ void filename_denied_path_clear(void)
 const char *filename_remove_path(const char *filename_in)
 {
     const char *filename_out = filename_in;
+    const char *last_bslash = NULL;
+    const char *last_fslash = NULL;
 
     /* allow the device ID to be set */
     if (filename_in) {
-        filename_out = strrchr(filename_in, '\\');
-        if (!filename_out) {
-            filename_out = strrchr(filename_in, '/');
+        last_bslash = strrchr(filename_in, '\\');
+        last_fslash = strrchr(filename_in, '/');
+        if (last_bslash && last_fslash) {
+            filename_out =
+                (last_bslash > last_fslash) ? last_bslash : last_fslash;
+        } else if (last_bslash) {
+            filename_out = last_bslash;
+        } else {
+            filename_out = last_fslash;
         }
         /* go beyond the slash */
         if (filename_out) {

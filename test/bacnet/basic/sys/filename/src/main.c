@@ -28,6 +28,9 @@ static void testFilename(void)
     const char *data4 = "//Mary/data/run";
     const char *data5 = "bin\\run";
     const char *data6 = "run.exe";
+    const char *data7 = "c:\\Program Files/Christopher/run.exe";
+    const char *data8 = "/home/Anna\\run";
+    const char *data9 = "dir\\sub/file.txt";
     const char *filename = NULL;
 
     filename = filename_remove_path(data1);
@@ -42,6 +45,12 @@ static void testFilename(void)
     zassert_equal(strcmp("run", filename), 0, NULL);
     filename = filename_remove_path(data6);
     zassert_equal(strcmp("run.exe", filename), 0, NULL);
+    filename = filename_remove_path(data7);
+    zassert_equal(strcmp("run.exe", filename), 0, NULL);
+    filename = filename_remove_path(data8);
+    zassert_equal(strcmp("run", filename), 0, NULL);
+    filename = filename_remove_path(data9);
+    zassert_equal(strcmp("file.txt", filename), 0, NULL);
 
     return;
 }
