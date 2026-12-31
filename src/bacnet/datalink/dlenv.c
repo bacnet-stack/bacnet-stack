@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
 /* BACnet Stack API */
@@ -747,6 +748,7 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     char *direct_connect_initiate;
     char *direct_connect_accept_urls;
     char *selfsigned_enabled;
+    char *verify_hostname;
     uint32_t file_instance;
     char c;
 
@@ -761,9 +763,10 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     direct_connect_initiate = getenv("BACNET_SC_DIRECT_CONNECT_INITIATE");
     direct_connect_accept_urls = getenv("BACNET_SC_DIRECT_CONNECT_ACCEPT_URLS");
     selfsigned_enabled = getenv("BACNET_SC_SELFSIGNED_ENABLED");
-    /* Local-only runtime toggle: never exposed as a Network_Port
-       property, since that would allow a remote WriteProperty to
-       weaken TLS certificate validation. */
+    verify_hostname = getenv("BACNET_SC_VERIFY_HOSTNAME");
+    /* Keep TLS policy local so a remote WriteProperty cannot change it. */
+    bws_cli_set_verify_hostname(
+        verify_hostname && (strcmp(verify_hostname, "1") == 0));
     c = selfsigned_enabled ? selfsigned_enabled[0] : '0';
     bws_cli_set_selfsigned_enabled((c != '0') && (c != 'n') && (c != 'N'));
 #endif
@@ -1310,6 +1313,8 @@ bool dlenv_register_device(uint8_t port_type, bool wait_until_connected)
  * - BACDL_BSC: (BACnet Secure Connect)
  *   - BACNET_SC_PRIMARY_HUB_URI
  *   - BACNET_SC_FAILOVER_HUB_URI
+ *   - BACNET_SC_VERIFY_HOSTNAME - set to "1" to require a server certificate
+ *       matching the URI hostname or IP address (disabled by default)
  *   - BACNET_SC_ISSUER_1_CERTIFICATE_FILE
  *   - BACNET_SC_ISSUER_2_CERTIFICATE_FILE
  *   - BACNET_SC_OPERATIONAL_CERTIFICATE_FILE

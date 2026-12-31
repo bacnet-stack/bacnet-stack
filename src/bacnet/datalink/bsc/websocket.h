@@ -189,19 +189,18 @@ BSC_WEBSOCKET_RET bws_cli_connect(
     BSC_WEBSOCKET_HANDLE *out_handle);
 
 /**
- * @brief bws_cli_set_selfsigned_enabled() sets, at runtime, whether
- * subsequent bws_cli_connect() calls accept self-signed server
- * certificates and skip server certificate hostname validation.
- * Disabled (false) by default for secure-by-default TLS validation.
- * This setting is process-wide and affects all client connections
- * established after it is changed; it is intended to be set once
- * during application startup, before any connections are made.
- *
- * @param enabled - true to accept self-signed certificates and skip
- *                  hostname validation, false for strict validation.
+ * @brief Allow self-signed server certificates for subsequent connections.
+ * @param enabled - true to allow self-signed certificates (default false).
+ * Set once at startup. This does not control hostname validation.
  */
-
 void bws_cli_set_selfsigned_enabled(bool enabled);
+
+/**
+ * @brief Require the server certificate to match the URI hostname or IP.
+ * @param enabled - true to require a match (default false per AB.7.4).
+ * Set once at startup. Both settings apply to all WebSocket clients.
+ */
+void bws_cli_set_verify_hostname(bool enabled);
 
 /**
  * @brief Asynchronous  bws_cli_disconnnect() function starts process of

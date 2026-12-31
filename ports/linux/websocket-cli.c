@@ -88,16 +88,21 @@ static BSC_WEBSOCKET_CONNECTION bws_cli_conn[BSC_CLIENT_WEBSOCKETS_MAX_NUM] = {
     0
 };
 
-/* Runtime toggle for accepting self-signed server certificates and
-   skipping server certificate hostname validation. Disabled (false) by
-   default for secure-by-default TLS validation. Set once at startup via
-   bws_cli_set_selfsigned_enabled(), before any connections are made. */
+/* Local TLS policy for subsequent connections, guarded by bws_cli_mutex. */
+static bool bws_cli_verify_hostname = false;
 static bool bws_cli_selfsigned_enabled = false;
 
 void bws_cli_set_selfsigned_enabled(bool enabled)
 {
     pthread_mutex_lock(&bws_cli_mutex);
     bws_cli_selfsigned_enabled = enabled;
+    pthread_mutex_unlock(&bws_cli_mutex);
+}
+
+void bws_cli_set_verify_hostname(bool enabled)
+{
+    pthread_mutex_lock(&bws_cli_mutex);
+    bws_cli_verify_hostname = enabled;
     pthread_mutex_unlock(&bws_cli_mutex);
 }
 
@@ -627,6 +632,8 @@ BSC_WEBSOCKET_RET bws_cli_connect(
     info.client_ssl_key_mem = key;
     info.client_ssl_key_mem_len = key_size;
     info.options |= LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT;
+    /* Limit trust to the configured BACnet/SC issuer certificates. */
+    info.options |= LWS_SERVER_OPTION_DISABLE_OS_CA_CERTS;
     info.options |= LWS_SERVER_OPTION_FAIL_UPON_UNABLE_TO_BIND;
     info.timeout_secs = timeout_s;
     info.connect_timeout_secs = timeout_s;
@@ -660,11 +667,13 @@ BSC_WEBSOCKET_RET bws_cli_connect(
     bws_retry.secs_since_valid_ping = 3;
     bws_retry.secs_since_valid_hangup = 10;
     cinfo.retry_and_idle_policy = &bws_retry;
+    cinfo.ssl_connection = LCCSCF_USE_SSL;
+    /* AB.7.4 makes matching the URI host to the certificate opt-in. */
+    if (!bws_cli_verify_hostname) {
+        cinfo.ssl_connection |= LCCSCF_SKIP_SERVER_CERT_HOSTNAME_CHECK;
+    }
     if (bws_cli_selfsigned_enabled) {
-        cinfo.ssl_connection = LCCSCF_USE_SSL |
-            LCCSCF_SKIP_SERVER_CERT_HOSTNAME_CHECK | LCCSCF_ALLOW_SELFSIGNED;
-    } else {
-        cinfo.ssl_connection = LCCSCF_USE_SSL;
+        cinfo.ssl_connection |= LCCSCF_ALLOW_SELFSIGNED;
     }
 
     if (proto == BSC_WEBSOCKET_HUB_PROTOCOL) {

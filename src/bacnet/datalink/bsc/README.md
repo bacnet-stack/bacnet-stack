@@ -38,6 +38,15 @@ installed libwebsocket library is compiled with LWS_MAX_SMP > 1.
 A good example how to use vcpkg packet manager with custom build of
 libwebsocket can be found in .github/workflows/bsc-tests-windows.yml.
 
+## Server certificate validation
+
+BACnet/SC clients validate the server certificate against the configured
+issuer without requiring the URI hostname or IP address to match the
+certificate (AB.7.4). The operating system CA store is excluded.
+To require a name or IP match, set BACNET_SC_VERIFY_HOSTNAME=1 before
+startup. This is independent of BACNET_SC_SELFSIGNED_ENABLED, which
+remains disabled by default.
+
 ## Hello compatibility
 
 This stack sends the Hello destination option in both Connect-Request and
