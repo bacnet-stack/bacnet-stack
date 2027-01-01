@@ -817,7 +817,8 @@ static void test_denied_path_hidden(void)
 {
     const char *key = "files/private/key.tmp";
     const char *alias = "files/bacfile_stdio_hard_alias.tmp";
-    const char *other = "files/bacfile_stdio_single.tmp";
+    const char *target = "files/bacfile_stdio_single.tmp";
+    const char *missing = "files/bacfile_stdio_missing.tmp";
     const uint8_t data[] = "DATA";
     uint8_t buffer[8] = { 0 };
     struct stat st;
@@ -825,17 +826,19 @@ static void test_denied_path_hidden(void)
     (void)mkdir("files/private", 0755);
     (void)unlink(key);
     (void)unlink(alias);
-    (void)unlink(other);
+    (void)unlink(target);
     bacfile_port_init();
     zassert_equal(
         bacfile_stdio_local_write_stream_data(key, 0, data, sizeof(data)),
         sizeof(data), NULL);
     zassert_equal(
-        bacfile_stdio_local_write_stream_data(other, 0, data, sizeof(data)),
+        bacfile_stdio_local_write_stream_data(target, 0, data, sizeof(data)),
         sizeof(data), NULL);
     zassert_equal(link(key, alias), 0, NULL);
     filename_denied_path_clear();
     zassert_true(filename_denied_path_add(key), NULL);
+
+    zassert_false(filename_path_denied(target), NULL);
 
     /* the denied path cannot be identified, but its hard link can be opened.
        A superuser can still identify it, which gives the same result. */
@@ -848,14 +851,29 @@ static void test_denied_path_hidden(void)
     zassert_equal(
         bacfile_stdio_read_stream_data(alias, 0, buffer, sizeof(buffer)), 0U,
         NULL);
-    /* a file with one name is not a hard link to the denied file */
-    zassert_false(filename_path_denied(other), NULL);
+
+    /* the denied path is a hidden symbolic link to a file with one name */
+    zassert_equal(chmod("files/private", 0755), 0, NULL);
+    (void)unlink(key);
+    zassert_equal(symlink("../bacfile_stdio_single.tmp", key), 0, NULL);
+    zassert_equal(chmod("files/private", 0), 0, NULL);
+    zassert_true(filename_path_denied(target), NULL);
+    zassert_equal(
+        bacfile_stdio_read_stream_data(target, 0, buffer, sizeof(buffer)), 0U,
+        NULL);
+    zassert_equal(
+        bacfile_stdio_write_stream_data(target, 0, data, sizeof(data)), 0U,
+        NULL);
+    /* the hidden link could also lead to a file that does not exist */
+    if (stat(key, &st) != 0) {
+        zassert_true(filename_path_denied(missing), NULL);
+    }
 
     filename_denied_path_clear();
     (void)chmod("files/private", 0755);
     (void)unlink(key);
     (void)unlink(alias);
-    (void)unlink(other);
+    (void)unlink(target);
     (void)rmdir("files/private");
 }
 

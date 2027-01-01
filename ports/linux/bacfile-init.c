@@ -188,8 +188,8 @@ static bool identity_hidden(int error)
  * @brief Determine whether two pathnames refer to the same underlying file.
  *  Resolves relative vs. absolute paths, redundant segments, symlinks,
  *  and hard links. Fails closed when neither file exists and the names
- *  are ambiguous, or when a file that cannot be identified could be a hard
- *  link to the other file.
+ *  are ambiguous, or when the host does not allow a path to be identified,
+ *  since a hidden path could be a link to any file.
  * @param path1 First pathname.
  * @param path2 Second pathname.
  * @return whether both paths resolve to the same file.
@@ -226,9 +226,9 @@ FILENAME_IDENTITY bacfile_path_identity(const char *path1, const char *path2)
         }
         return FILENAME_IDENTITY_DIFFERENT;
     }
-    if ((hidden1 && exists2 && (st2.st_nlink > 1)) ||
-        (hidden2 && exists1 && (st1.st_nlink > 1))) {
-        /* the other name of this file could be the one that is hidden */
+    if (hidden1 || hidden2) {
+        /* the hidden path could be a hard link or a symbolic link to the
+           other file */
         return FILENAME_IDENTITY_SAME;
     }
     /* One or both files may not exist yet. Compare the parent directory

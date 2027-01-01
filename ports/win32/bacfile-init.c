@@ -25,25 +25,22 @@
 /**
  * @brief Read the volume and index that identify an open file or directory.
  * @param pathname Pathname of the file or directory.
- * @param flags CreateFile() flags and attributes.
  * @param info Receives the file information.
  * @param hidden Receives true if the pathname could not be identified, but a
  *  file could exist.
  * @return true if the pathname exists and was identified, false otherwise.
  */
 static bool file_identity(
-    const char *pathname,
-    DWORD flags,
-    BY_HANDLE_FILE_INFORMATION *info,
-    bool *hidden)
+    const char *pathname, BY_HANDLE_FILE_INFORMATION *info, bool *hidden)
 {
     DWORD error;
     HANDLE handle;
     bool status;
 
+    /* the flag allows a directory to be opened */
     handle = CreateFileA(
         pathname, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        NULL, OPEN_EXISTING, flags, NULL);
+        NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     if (handle == INVALID_HANDLE_VALUE) {
         error = GetLastError();
         *hidden =
@@ -131,8 +128,8 @@ full_path_get(const char *pathname, char *out, DWORD out_size, char **base)
  * @brief Determine whether two pathnames refer to the same underlying file.
  *  Resolves relative vs. absolute paths, case-insensitive names, links,
  *  directory junctions, and alternate data streams. Fails closed when neither
- *  file exists and the names are ambiguous, or when a file that cannot be
- *  identified could be a hard link to the other file.
+ *  file exists and the names are ambiguous, or when the host does not allow a
+ *  path to be identified, since a hidden path could be a link to any file.
  * @param path1 First pathname.
  * @param path2 Second pathname.
  * @return whether both paths resolve to the same file.
@@ -167,15 +164,15 @@ FILENAME_IDENTITY bacfile_path_identity(const char *path1, const char *path2)
     if ((len1 == 0) || (len2 == 0)) {
         return FILENAME_IDENTITY_UNKNOWN;
     }
-    exists1 = file_identity(full1, FILE_ATTRIBUTE_NORMAL, &info1, &hidden1);
-    exists2 = file_identity(full2, FILE_ATTRIBUTE_NORMAL, &info2, &hidden2);
+    exists1 = file_identity(full1, &info1, &hidden1);
+    exists2 = file_identity(full2, &info2, &hidden2);
     if (exists1 && exists2) {
         return file_identity_same(&info1, &info2) ? FILENAME_IDENTITY_SAME
                                                   : FILENAME_IDENTITY_DIFFERENT;
     }
-    if ((hidden1 && exists2 && (info2.nNumberOfLinks > 1)) ||
-        (hidden2 && exists1 && (info1.nNumberOfLinks > 1))) {
-        /* the other name of this file could be the one that is hidden */
+    if (hidden1 || hidden2) {
+        /* the hidden path could be a hard link or a symbolic link to the
+           other file */
         return FILENAME_IDENTITY_SAME;
     }
     if (!exists1 && !exists2 &&
@@ -196,9 +193,8 @@ FILENAME_IDENTITY bacfile_path_identity(const char *path1, const char *path2)
         saved2 = *base2;
         *base1 = '\0';
         *base2 = '\0';
-        dirs_exist = file_identity(
-                         full1, FILE_FLAG_BACKUP_SEMANTICS, &info1, &hidden1) &&
-            file_identity(full2, FILE_FLAG_BACKUP_SEMANTICS, &info2, &hidden2);
+        dirs_exist = file_identity(full1, &info1, &hidden1) &&
+            file_identity(full2, &info2, &hidden2);
         *base1 = saved1;
         *base2 = saved2;
         if (dirs_exist) {
