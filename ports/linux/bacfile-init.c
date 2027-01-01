@@ -297,7 +297,17 @@ FILENAME_IDENTITY bacfile_path_identity(const char *path1, const char *path2)
         } else {
             same_name = missing_name_equal(base1, base2);
         }
-        if (same_name && (stat(dir1, &st1) == 0) && (stat(dir2, &st2) == 0)) {
+        if (same_name) {
+            exists1 = (stat(dir1, &st1) == 0);
+            hidden1 = !exists1 && identity_hidden(errno);
+            exists2 = (stat(dir2, &st2) == 0);
+            hidden2 = !exists2 && identity_hidden(errno);
+            if (hidden1 || hidden2) {
+                /* the directories could be the same */
+                return FILENAME_IDENTITY_SAME;
+            }
+        }
+        if (same_name && exists1 && exists2) {
             if ((st1.st_dev == st2.st_dev) && (st1.st_ino == st2.st_ino)) {
                 return FILENAME_IDENTITY_SAME;
             }

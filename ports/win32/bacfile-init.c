@@ -177,7 +177,6 @@ FILENAME_IDENTITY bacfile_path_identity(const char *path1, const char *path2)
     bool exists2;
     bool hidden1 = false;
     bool hidden2 = false;
-    bool dirs_exist;
 
     if (!path1 || !path2 || (path1[0] == '\0') || (path2[0] == '\0')) {
         return FILENAME_IDENTITY_UNKNOWN;
@@ -218,11 +217,15 @@ FILENAME_IDENTITY bacfile_path_identity(const char *path1, const char *path2)
         saved2 = *base2;
         *base1 = '\0';
         *base2 = '\0';
-        dirs_exist = file_identity(full1, &info1, &hidden1) &&
-            file_identity(full2, &info2, &hidden2);
+        exists1 = file_identity(full1, &info1, &hidden1);
+        exists2 = file_identity(full2, &info2, &hidden2);
         *base1 = saved1;
         *base2 = saved2;
-        if (dirs_exist) {
+        if (hidden1 || hidden2) {
+            /* the directories could be the same */
+            return FILENAME_IDENTITY_SAME;
+        }
+        if (exists1 && exists2) {
             return file_identity_same(&info1, &info2)
                 ? FILENAME_IDENTITY_SAME
                 : FILENAME_IDENTITY_UNKNOWN;

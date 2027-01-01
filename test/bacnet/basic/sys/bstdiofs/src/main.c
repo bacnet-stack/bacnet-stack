@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -959,7 +960,15 @@ static void test_deprecated_names(void)
 
 void test_main(void)
 {
-    (void)mkdir(test_dir, 0755);
+    char workspace[] = "test_bstdiofs_XXXXXX";
+
+    /* the tests create and remove files, so use a new directory to keep the
+       files of the user */
+    if (!mkdtemp(workspace) || (chdir(workspace) != 0) ||
+        (mkdir(test_dir, 0755) != 0)) {
+        printf("Unable to create the test directory\n");
+        exit(1);
+    }
     filename_allowed_dir_clear();
     zassert_true(filename_allowed_dir_add(test_dir), NULL);
 
@@ -987,4 +996,9 @@ void test_main(void)
 
     ztest_run_test_suite(bacfile_stdio_tests);
     filename_allowed_dir_clear();
+    /* a directory that is not empty stays for inspection */
+    (void)rmdir(test_dir);
+    if (chdir("..") == 0) {
+        (void)rmdir(workspace);
+    }
 }

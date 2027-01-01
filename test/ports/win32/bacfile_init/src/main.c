@@ -5,6 +5,7 @@
  */
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifndef WIN32_LEAN_AND_MEAN
@@ -151,6 +152,22 @@ static void test_dangling_link(void)
 
 void test_main(void)
 {
+    char workspace[64];
+    unsigned i;
+    bool created = false;
+
+    /* the tests create and remove files, so use a new directory to keep the
+       files of the user */
+    for (i = 0; (i < 100) && !created; i++) {
+        (void)snprintf(
+            workspace, sizeof(workspace), "test_bacfile_init_%lu_%u",
+            (unsigned long)GetCurrentProcessId(), i);
+        created = (CreateDirectoryA(workspace, NULL) != 0);
+    }
+    if (!created || !SetCurrentDirectoryA(workspace)) {
+        printf("Unable to create the test directory\n");
+        exit(1);
+    }
     ztest_test_suite(
         bacfile_init_tests, ztest_unit_test(test_existing_file),
         ztest_unit_test(test_missing_file), ztest_unit_test(test_short_name),
@@ -159,4 +176,8 @@ void test_main(void)
     ztest_run_test_suite(bacfile_init_tests);
     filename_allowed_dir_clear();
     filename_denied_path_clear();
+    /* a directory that is not empty stays for inspection */
+    if (SetCurrentDirectoryA("..")) {
+        (void)RemoveDirectoryA(workspace);
+    }
 }
