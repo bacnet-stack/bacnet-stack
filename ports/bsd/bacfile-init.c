@@ -6,6 +6,10 @@
  *  aliases that lexical path comparison cannot see.
  * @copyright SPDX-License-Identifier: MIT
  */
+/* declare readlink() and strncasecmp() when the compiler is in strict mode */
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <errno.h>
 #include <stddef.h>
 #include <stdbool.h>

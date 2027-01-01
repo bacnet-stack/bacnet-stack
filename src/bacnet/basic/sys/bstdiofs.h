@@ -108,6 +108,9 @@ bool bacfile_stdio_local_read_record_data(
     size_t fileIndexRecord,
     uint8_t *fileData,
     size_t fileDataLen);
+/* An application on a host with a bacfile-init.h shall call
+   bacfile_port_init() instead, which also registers the file-identity check.
+   Without that check, only the text of a denied path is compared. */
 BACNET_STACK_EXPORT
 void bacfile_stdio_init(void);
 
