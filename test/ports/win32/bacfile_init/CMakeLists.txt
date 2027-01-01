@@ -51,3 +51,8 @@ add_executable(${PROJECT_NAME}
   ${ZTST_DIR}/ztest_mock.c
   ${ZTST_DIR}/ztest.c
   )
+
+if(MINGW)
+  # clock_gettime() in the ztest timing functions
+  target_link_libraries(${PROJECT_NAME} PRIVATE winpthread)
+endif()
