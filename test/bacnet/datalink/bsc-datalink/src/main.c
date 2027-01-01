@@ -2693,6 +2693,159 @@ static void test_sc_datalink_failed_requests(void)
     bacfile_cleanup();
 }
 
+/**
+ * @brief Stage an operational certificate in the File object and activate it
+ * @param cert - certificate bytes
+ * @param cert_size - number of certificate bytes
+ */
+static void activate_operational_cert(const uint8_t *cert, size_t cert_size)
+{
+    zassert_true(
+        bacfile_file_size_set(BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, 0),
+        NULL);
+    zassert_equal(
+        bacfile_write(
+            BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, cert,
+            (uint32_t)cert_size),
+        (uint32_t)cert_size, NULL);
+    zassert_true(
+        Network_Port_Changes_Pending_Set(SC_DATALINK_INSTANCE, true), NULL);
+    Network_Port_Changes_Pending_Activate(SC_DATALINK_INSTANCE);
+    zassert_false(Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
+}
+
+/**
+ * @brief Check the VMAC that the running datalink uses.
+ *  The datalink reads the VMAC from the Network Port only in bsc_init(),
+ *  so a changed Network Port VMAC shows whether the datalink restarted.
+ * @param vmac - expected VMAC, or NULL when the datalink is not running
+ */
+static void verify_datalink_vmac(const BACNET_SC_VMAC_ADDRESS *vmac)
+{
+    BACNET_ADDRESS my_address;
+
+    bsc_get_my_address(&my_address);
+    if (vmac) {
+        zassert_equal(my_address.mac_len, BVLC_SC_VMAC_SIZE, NULL);
+        zassert_mem_equal(
+            my_address.mac, vmac->address, BVLC_SC_VMAC_SIZE, NULL);
+    } else {
+        zassert_equal(my_address.mac_len, 0, NULL);
+    }
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(test_datalink_5, test_sc_datalink_certificate_reload)
+#else
+static void test_sc_datalink_certificate_reload(void)
+#endif
+{
+    /* The fixture files are the staged (dirty) files. These active files
+       have their own names, because an active path is denied to the File
+       objects for the rest of the test run. */
+    const char *active_ca_cert = FILE_PREFIX "active_ca_cert.pem";
+    const char *active_cert = FILE_PREFIX "active_cert.pem";
+    const char *filename_key = FILE_PREFIX "key.pem";
+    /* a trailing newline changes the bytes and not the certificate */
+    static uint8_t new_cert[sizeof(server_cert) + 1];
+    BACNET_SC_UUID uuid;
+    BACNET_SC_VMAC_ADDRESS vmac1;
+    BACNET_SC_VMAC_ADDRESS vmac2;
+    BACNET_SC_VMAC_ADDRESS vmac3;
+    char url[128];
+
+#ifdef ZEPHYR_PLATFORM
+    init_zephyr_env();
+#endif
+
+    memcpy(new_cert, server_cert, sizeof(server_cert));
+    new_cert[sizeof(server_cert)] = '\n';
+    bsc_generate_random_uuid(&uuid);
+    memset(&vmac1, 0x42, sizeof(vmac1));
+    memset(&vmac2, 0x46, sizeof(vmac2));
+    memset(&vmac3, 0x4A, sizeof(vmac3));
+    snprintf(
+        url, sizeof(url), "wss://%s:%d", BACNET_LOCALHOST, BACNET_CLOSED_PORT);
+
+    bacfile_init();
+    bacfile_posix_init();
+    netport_object_init(
+        SC_DATALINK_INSTANCE, ca_cert, sizeof(ca_cert), server_cert,
+        sizeof(server_cert), server_key, sizeof(server_key),
+        BSC_DATALINK_HUB_IFACE, BSC_DATALINK_DIRECT_IFACE, &uuid, &vmac1, url,
+        url, false, false, false);
+    zassert_equal(
+        bacfile_pathname_write(active_ca_cert, ca_cert, sizeof(ca_cert)),
+        sizeof(ca_cert), NULL);
+    zassert_equal(
+        bacfile_pathname_write(active_cert, server_cert, sizeof(server_cert)),
+        sizeof(server_cert), NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Path_Set(
+            SC_DATALINK_INSTANCE, 0, active_ca_cert),
+        NULL);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Path_Set(
+            SC_DATALINK_INSTANCE, active_cert),
+        NULL);
+    /* discard seeds the pending SC parameters and the dirty files from the
+       active values, the same as the datalink environment startup */
+    zassert_true(
+        Network_Port_Changes_Pending_Set(SC_DATALINK_INSTANCE, false), NULL);
+    zassert_true(bsc_init(NULL), NULL);
+    verify_datalink_vmac(&vmac1);
+
+    /* unchanged certificate bytes do not restart the datalink */
+    Network_Port_MAC_Address_Set(
+        SC_DATALINK_INSTANCE, vmac2.address, sizeof(vmac2));
+    activate_operational_cert(server_cert, sizeof(server_cert));
+    zassert_false(
+        Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
+    bsc_maintenance_timer(1);
+    verify_datalink_vmac(&vmac1);
+
+    /* changed certificate bytes restart the datalink from the timer */
+    activate_operational_cert(new_cert, sizeof(new_cert));
+    zassert_true(
+        Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
+    verify_datalink_vmac(&vmac1);
+    bsc_maintenance_timer(1);
+    zassert_false(
+        Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
+    verify_datalink_vmac(&vmac2);
+
+    /* the restart happens once for each activation */
+    Network_Port_MAC_Address_Set(
+        SC_DATALINK_INSTANCE, vmac3.address, sizeof(vmac3));
+    bsc_maintenance_timer(1);
+    verify_datalink_vmac(&vmac2);
+
+    /* a failed init leaves the reload pending, and each timer call retries */
+    zassert_true(bacfile_pathname_file_size_set(filename_key, 0), NULL);
+    activate_operational_cert(server_cert, sizeof(server_cert));
+    bsc_maintenance_timer(1);
+    zassert_true(
+        Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
+    verify_datalink_vmac(NULL);
+    bsc_maintenance_timer(1);
+    zassert_true(
+        Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
+    verify_datalink_vmac(NULL);
+
+    /* the datalink recovers when the cause of the failure is removed */
+    zassert_equal(
+        bacfile_pathname_write(filename_key, server_key, sizeof(server_key)),
+        sizeof(server_key), NULL);
+    bsc_maintenance_timer(1);
+    zassert_false(
+        Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
+    verify_datalink_vmac(&vmac3);
+
+    bsc_cleanup();
+    Network_Port_Cleanup();
+    bacfile_cleanup();
+}
+
 #if defined(CONFIG_ZTEST_NEW_API)
 static void *suite_setup(void)
 {
@@ -2704,6 +2857,7 @@ ZTEST_SUITE(test_datalink_1, NULL, suite_setup, NULL, NULL, NULL);
 ZTEST_SUITE(test_datalink_2, NULL, suite_setup, NULL, NULL, NULL);
 ZTEST_SUITE(test_datalink_3, NULL, suite_setup, NULL, NULL, NULL);
 ZTEST_SUITE(test_datalink_4, NULL, suite_setup, NULL, NULL, NULL);
+ZTEST_SUITE(test_datalink_5, NULL, suite_setup, NULL, NULL, NULL);
 #else
 void test_main(void)
 {
@@ -2717,10 +2871,13 @@ void test_main(void)
         test_datalink_3, ztest_unit_test(test_sc_datalink_properties));
     ztest_test_suite(
         test_datalink_4, ztest_unit_test(test_sc_datalink_failed_requests));
+    ztest_test_suite(
+        test_datalink_5, ztest_unit_test(test_sc_datalink_certificate_reload));
 
     ztest_run_test_suite(test_datalink_1);
     ztest_run_test_suite(test_datalink_2);
     ztest_run_test_suite(test_datalink_3);
     ztest_run_test_suite(test_datalink_4);
+    ztest_run_test_suite(test_datalink_5);
 }
 #endif
