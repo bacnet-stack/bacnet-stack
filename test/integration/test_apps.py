@@ -606,6 +606,8 @@ class ServiceTests(ServerTestCase):
                 result = self.run_app(app, *mac, *args, env=SHORT_WAIT)
                 self.assert_ok(result, text)
         with self.subTest(app="bacdcc"):
+            if itest.missing_apps(BIN_DIR, ["bacdcc"]):
+                self.skipTest("not built in %s: bacdcc" % BIN_DIR)
             result = self.run_app("bacdcc", *mac, INSTANCE, 0, env=SHORT_WAIT)
             self.assertIn("password-failure", result.text, result)
 
