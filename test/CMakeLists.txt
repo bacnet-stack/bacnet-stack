@@ -285,6 +285,7 @@ elseif(WIN32)
   message(STATUS "Added ports specific tests for win32")
 
   list(APPEND testdirs
+  ports/win32/bacfile_init
   ports/win32/bsc_event
   ports/bip_broadcast_port
   )

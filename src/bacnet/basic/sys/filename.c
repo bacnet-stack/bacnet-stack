@@ -31,12 +31,12 @@
 #define BACNET_FILE_DENIED_PATHS_MAX 8U
 #endif
 
-/* stored as configured, since the platform same-file callback needs the path
+/* stored as configured, since the platform identity callback needs the path
    that the host opens */
 static char Denied_Paths[BACNET_FILE_DENIED_PATHS_MAX]
                         [BACNET_FILE_ALLOWED_DIR_LEN_MAX];
 static size_t Denied_Path_Count;
-static filename_path_same_file_cb Path_Same_File_Callback;
+static filename_path_identity_cb Path_Identity_Callback;
 
 #if BACNET_FILE_PATH_RESTRICTED
 static char Allowed_Dirs[BACNET_FILE_ALLOWED_DIRS_MAX]
@@ -364,79 +364,105 @@ filename_path_normalize(const char *pathname, char *out, size_t out_size)
  *  absolute paths, symlinks, hardlinks, or case-insensitive filesystems).
  * @param cb Callback function, or NULL to clear.
  */
-void filename_path_same_file_callback_set(filename_path_same_file_cb cb)
+void filename_path_identity_callback_set(filename_path_identity_cb cb)
 {
-    Path_Same_File_Callback = cb;
+    Path_Identity_Callback = cb;
 }
 
 /**
  * @brief Ask the platform whether two pathnames refer to the same file.
  * @param path1 First pathname.
  * @param path2 Second pathname.
- * @return true if the platform reports the same file, false otherwise.
+ * @return the platform result, or unknown when there is no callback.
  */
-static bool filename_path_same_file(const char *path1, const char *path2)
+static FILENAME_IDENTITY
+filename_path_identity(const char *path1, const char *path2)
 {
-    return Path_Same_File_Callback && Path_Same_File_Callback(path1, path2);
+    if (!Path_Identity_Callback) {
+        return FILENAME_IDENTITY_UNKNOWN;
+    }
+
+    return Path_Identity_Callback(path1, path2);
+}
+
+/**
+ * @brief Compare the text of two normalized pathnames.
+ * @param path1 First pathname.
+ * @param path2 Second pathname.
+ * @return true if the pathnames are equal under the host path rules.
+ */
+static bool filename_path_text_equal(const char *path1, const char *path2)
+{
+    size_t i;
+
+    for (i = 0; (path1[i] != '\0') && (path2[i] != '\0'); i++) {
+        if (!path_char_equal(path1[i], path2[i])) {
+            return false;
+        }
+    }
+
+    return path1[i] == path2[i];
+}
+
+/**
+ * @brief Check whether a pathname matches one denied path.
+ * @param pathname Pathname as requested.
+ * @param normalized Normalized pathname, or NULL if it has no normalized form.
+ * @param denied_path Denied path as configured.
+ * @return true if the pathname matches, or if a match cannot be ruled out.
+ */
+static bool filename_path_denied_match(
+    const char *pathname, const char *normalized, const char *denied_path)
+{
+    char denied[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
+    FILENAME_IDENTITY identity;
+
+    /* compare the paths as written first, because folding ".." changes
+       the file that is named when the previous segment is a symlink */
+    identity = filename_path_identity(pathname, denied_path);
+    if (identity == FILENAME_IDENTITY_SAME) {
+        return true;
+    }
+    if (identity == FILENAME_IDENTITY_DIFFERENT) {
+        return false;
+    }
+    if (!normalized ||
+        !filename_path_normalize(denied_path, denied, sizeof(denied))) {
+        /* nothing shows that the files are different */
+        return true;
+    }
+    if (filename_path_text_equal(normalized, denied)) {
+        return true;
+    }
+
+    /* the platform cannot resolve redundant segments below a directory
+       that does not exist */
+    return filename_path_identity(normalized, denied) == FILENAME_IDENTITY_SAME;
 }
 
 /**
  * @brief Check whether a pathname matches an explicitly denied path.
  *  Remains active even when BACNET_FILE_PATH_RESTRICTED is 0.
  * @param pathname Pathname to check.
- * @return true if pathname is explicitly denied, false otherwise.
+ * @return true if pathname is explicitly denied, or if it is too long or
+ *  malformed to compare with a denied path, false otherwise.
  */
 bool filename_path_denied(const char *pathname)
 {
-    char normalized[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
-    char denied[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
-    bool has_normalized;
+    char buffer[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
+    const char *normalized = NULL;
     size_t i;
-    size_t j;
-    size_t path_len = 0U;
-    bool same;
 
     if (!pathname || (pathname[0] == '\0')) {
         return false;
     }
-    has_normalized =
-        filename_path_normalize(pathname, normalized, sizeof(normalized));
-    if (has_normalized) {
-        path_len = strlen(normalized);
+    if (filename_path_normalize(pathname, buffer, sizeof(buffer))) {
+        normalized = buffer;
     }
     for (i = 0; i < Denied_Path_Count; i++) {
-        /* compare the paths as written first, because folding ".." changes
-           the file that is named when the previous segment is a symlink */
-        if (filename_path_same_file(pathname, Denied_Paths[i])) {
+        if (filename_path_denied_match(pathname, normalized, Denied_Paths[i])) {
             debug_log_fprintf(
-                DEBUG_LOG_ERROR, stderr, "Path resolves to denied file: %s\n",
-                pathname);
-            return true;
-        }
-        if (!has_normalized ||
-            !filename_path_normalize(Denied_Paths[i], denied, sizeof(denied))) {
-            continue;
-        }
-        if (strlen(denied) == path_len) {
-            same = true;
-            for (j = 0; j < path_len; j++) {
-                if (!path_char_equal(normalized[j], denied[j])) {
-                    same = false;
-                    break;
-                }
-            }
-            if (same) {
-                debug_log_fprintf(
-                    DEBUG_LOG_ERROR, stderr, "Path is explicitly denied: %s\n",
-                    pathname);
-                return true;
-            }
-        }
-        /* the platform cannot resolve redundant segments below a directory
-           that does not exist */
-        if (filename_path_same_file(normalized, denied)) {
-            debug_log_fprintf(
-                DEBUG_LOG_ERROR, stderr, "Path resolves to denied file: %s\n",
+                DEBUG_LOG_ERROR, stderr, "Path is explicitly denied: %s\n",
                 pathname);
             return true;
         }

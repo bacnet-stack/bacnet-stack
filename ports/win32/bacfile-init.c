@@ -27,11 +27,17 @@
  * @param pathname Pathname of the file or directory.
  * @param flags CreateFile() flags and attributes.
  * @param info Receives the file information.
+ * @param hidden Receives true if the pathname could not be identified, but a
+ *  file could exist.
  * @return true if the pathname exists and was identified, false otherwise.
  */
 static bool file_identity(
-    const char *pathname, DWORD flags, BY_HANDLE_FILE_INFORMATION *info)
+    const char *pathname,
+    DWORD flags,
+    BY_HANDLE_FILE_INFORMATION *info,
+    bool *hidden)
 {
+    DWORD error;
     HANDLE handle;
     bool status;
 
@@ -39,9 +45,13 @@ static bool file_identity(
         pathname, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         NULL, OPEN_EXISTING, flags, NULL);
     if (handle == INVALID_HANDLE_VALUE) {
+        error = GetLastError();
+        *hidden =
+            (error != ERROR_FILE_NOT_FOUND) && (error != ERROR_PATH_NOT_FOUND);
         return false;
     }
     status = (GetFileInformationByHandle(handle, info) != 0);
+    *hidden = !status;
     CloseHandle(handle);
 
     return status;
@@ -77,43 +87,57 @@ static bool is_reparse_point(const char *pathname)
 }
 
 /**
- * @brief Determine whether two names could name the same file, ignoring the
- *  case and any alternate data stream suffix.
- * @param name1 First name.
- * @param name2 Second name.
- * @return true if the names are equal, or contain a non-ASCII character whose
- *  case rules are unknown here.
+ * @brief Determine whether a name contains a character whose case rules are
+ *  unknown here.
+ * @param name Name to check.
+ * @return true if the name contains a non-ASCII character.
  */
-static bool missing_name_equal(const char *name1, const char *name2)
+static bool name_ambiguous(const char *name)
 {
-    size_t len1 = strcspn(name1, ":");
-    size_t len2 = strcspn(name2, ":");
-    size_t i;
-
-    for (i = 0U; i < len1; i++) {
-        if ((unsigned char)name1[i] > 0x7FU) {
-            return true;
-        }
-    }
-    for (i = 0U; i < len2; i++) {
-        if ((unsigned char)name2[i] > 0x7FU) {
+    for (; *name != '\0'; name++) {
+        if ((unsigned char)*name > 0x7FU) {
             return true;
         }
     }
 
-    return (len1 == len2) && (_strnicmp(name1, name2, len1) == 0);
+    return false;
+}
+
+/**
+ * @brief Get the full pathname of a file, without the name of an alternate
+ *  data stream, since a stream belongs to the file.
+ * @param pathname Input pathname.
+ * @param out Output buffer for the full pathname.
+ * @param out_size Size of output buffer in bytes (including NUL).
+ * @param base Receives pointer to basename within the output buffer, or NULL.
+ * @return length of the pathname, 0 on error, or at least out_size if the
+ *  pathname does not fit.
+ */
+static DWORD
+full_path_get(const char *pathname, char *out, DWORD out_size, char **base)
+{
+    DWORD len;
+
+    *base = NULL;
+    len = GetFullPathNameA(pathname, out_size, out, base);
+    if ((len > 0) && (len < out_size) && *base) {
+        (*base)[strcspn(*base, ":")] = '\0';
+    }
+
+    return len;
 }
 
 /**
  * @brief Determine whether two pathnames refer to the same underlying file.
- *  Resolves relative vs. absolute paths, case-insensitive names, links, and
- *  directory junctions. Fails closed when neither file exists and the names
- *  are ambiguous.
+ *  Resolves relative vs. absolute paths, case-insensitive names, links,
+ *  directory junctions, and alternate data streams. Fails closed when neither
+ *  file exists and the names are ambiguous, or when a file that cannot be
+ *  identified could be a hard link to the other file.
  * @param path1 First pathname.
  * @param path2 Second pathname.
- * @return true if both paths resolve to the same file, false otherwise.
+ * @return whether both paths resolve to the same file.
  */
-bool bacfile_same_file(const char *path1, const char *path2)
+FILENAME_IDENTITY bacfile_path_identity(const char *path1, const char *path2)
 {
     BY_HANDLE_FILE_INFORMATION info1;
     BY_HANDLE_FILE_INFORMATION info2;
@@ -127,58 +151,66 @@ bool bacfile_same_file(const char *path1, const char *path2)
     DWORD len2;
     bool exists1;
     bool exists2;
+    bool hidden1 = false;
+    bool hidden2 = false;
     bool dirs_exist;
-    bool same_name;
 
     if (!path1 || !path2 || (path1[0] == '\0') || (path2[0] == '\0')) {
-        return false;
+        return FILENAME_IDENTITY_UNKNOWN;
     }
-    exists1 = file_identity(path1, FILE_ATTRIBUTE_NORMAL, &info1);
-    exists2 = file_identity(path2, FILE_ATTRIBUTE_NORMAL, &info2);
+    len1 = full_path_get(path1, full1, sizeof(full1), &base1);
+    len2 = full_path_get(path2, full2, sizeof(full2), &base2);
+    if ((len1 >= sizeof(full1)) || (len2 >= sizeof(full2))) {
+        /* the identity is unknown */
+        return FILENAME_IDENTITY_SAME;
+    }
+    if ((len1 == 0) || (len2 == 0)) {
+        return FILENAME_IDENTITY_UNKNOWN;
+    }
+    exists1 = file_identity(full1, FILE_ATTRIBUTE_NORMAL, &info1, &hidden1);
+    exists2 = file_identity(full2, FILE_ATTRIBUTE_NORMAL, &info2, &hidden2);
     if (exists1 && exists2) {
-        return file_identity_same(&info1, &info2);
+        return file_identity_same(&info1, &info2) ? FILENAME_IDENTITY_SAME
+                                                  : FILENAME_IDENTITY_DIFFERENT;
+    }
+    if ((hidden1 && exists2 && (info2.nNumberOfLinks > 1)) ||
+        (hidden2 && exists1 && (info1.nNumberOfLinks > 1))) {
+        /* the other name of this file could be the one that is hidden */
+        return FILENAME_IDENTITY_SAME;
     }
     if (!exists1 && !exists2 &&
-        (is_reparse_point(path1) || is_reparse_point(path2))) {
+        (is_reparse_point(full1) || is_reparse_point(full2))) {
         /* the target of a dangling link is unknown */
-        return true;
+        return FILENAME_IDENTITY_SAME;
     }
     /* One or both files may not exist yet. Compare the parent directory
        identity and the basename, so that a future file in a directory that
        is reached through a junction still matches. */
-    len1 = GetFullPathNameA(path1, sizeof(full1), full1, &base1);
-    len2 = GetFullPathNameA(path2, sizeof(full2), full2, &base2);
-    if ((len1 >= sizeof(full1)) || (len2 >= sizeof(full2))) {
-        /* the identity is unknown */
-        return true;
-    }
-    if ((len1 == 0) || (len2 == 0)) {
-        return false;
-    }
     if (base1 && base2) {
-        if (exists1 || exists2) {
-            same_name = (_stricmp(base1, base2) == 0);
-        } else {
-            same_name = missing_name_equal(base1, base2);
-        }
-        if (!same_name) {
-            return false;
+        if ((_stricmp(base1, base2) != 0) &&
+            (exists1 || exists2 ||
+             (!name_ambiguous(base1) && !name_ambiguous(base2)))) {
+            return FILENAME_IDENTITY_UNKNOWN;
         }
         saved1 = *base1;
         saved2 = *base2;
         *base1 = '\0';
         *base2 = '\0';
-        dirs_exist = file_identity(full1, FILE_FLAG_BACKUP_SEMANTICS, &info1) &&
-            file_identity(full2, FILE_FLAG_BACKUP_SEMANTICS, &info2);
+        dirs_exist = file_identity(
+                         full1, FILE_FLAG_BACKUP_SEMANTICS, &info1, &hidden1) &&
+            file_identity(full2, FILE_FLAG_BACKUP_SEMANTICS, &info2, &hidden2);
         *base1 = saved1;
         *base2 = saved2;
         if (dirs_exist) {
-            return file_identity_same(&info1, &info2);
+            return file_identity_same(&info1, &info2)
+                ? FILENAME_IDENTITY_SAME
+                : FILENAME_IDENTITY_UNKNOWN;
         }
     }
 
     /* Final fallback when even the parent directory does not exist yet. */
-    return _stricmp(full1, full2) == 0;
+    return (_stricmp(full1, full2) == 0) ? FILENAME_IDENTITY_SAME
+                                         : FILENAME_IDENTITY_UNKNOWN;
 }
 
 /**
@@ -186,6 +218,6 @@ bool bacfile_same_file(const char *path1, const char *path2)
  */
 void bacfile_port_init(void)
 {
-    filename_path_same_file_callback_set(bacfile_same_file);
+    filename_path_identity_callback_set(bacfile_path_identity);
     bacfile_stdio_init();
 }

@@ -6,6 +6,7 @@
  *  aliases that lexical path comparison cannot see.
  * @copyright SPDX-License-Identifier: MIT
  */
+#include <errno.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -173,15 +174,27 @@ static bool missing_name_equal(const char *base1, const char *base2)
 }
 
 /**
+ * @brief Determine whether a failed stat() leaves the file unidentified,
+ *  rather than showing that the pathname does not lead to a file.
+ * @param error The errno value from stat().
+ * @return true if a file could exist.
+ */
+static bool identity_hidden(int error)
+{
+    return (error != ENOENT) && (error != ENOTDIR) && (error != ELOOP);
+}
+
+/**
  * @brief Determine whether two pathnames refer to the same underlying file.
  *  Resolves relative vs. absolute paths, redundant segments, symlinks,
  *  and hard links. Fails closed when neither file exists and the names
- *  are ambiguous.
+ *  are ambiguous, or when a file that cannot be identified could be a hard
+ *  link to the other file.
  * @param path1 First pathname.
  * @param path2 Second pathname.
- * @return true if both paths resolve to the same file, false otherwise.
+ * @return whether both paths resolve to the same file.
  */
-bool bacfile_same_file(const char *path1, const char *path2)
+FILENAME_IDENTITY bacfile_path_identity(const char *path1, const char *path2)
 {
     struct stat st1;
     struct stat st2;
@@ -196,15 +209,27 @@ bool bacfile_same_file(const char *path1, const char *path2)
     char abs2[1024];
     bool exists1;
     bool exists2;
+    bool hidden1;
+    bool hidden2;
     bool same_name;
 
     if (!path1 || !path2 || (path1[0] == '\0') || (path2[0] == '\0')) {
-        return false;
+        return FILENAME_IDENTITY_UNKNOWN;
     }
     exists1 = (stat(path1, &st1) == 0);
+    hidden1 = !exists1 && identity_hidden(errno);
     exists2 = (stat(path2, &st2) == 0);
+    hidden2 = !exists2 && identity_hidden(errno);
     if (exists1 && exists2) {
-        return (st1.st_dev == st2.st_dev) && (st1.st_ino == st2.st_ino);
+        if ((st1.st_dev == st2.st_dev) && (st1.st_ino == st2.st_ino)) {
+            return FILENAME_IDENTITY_SAME;
+        }
+        return FILENAME_IDENTITY_DIFFERENT;
+    }
+    if ((hidden1 && exists2 && (st2.st_nlink > 1)) ||
+        (hidden2 && exists1 && (st1.st_nlink > 1))) {
+        /* the other name of this file could be the one that is hidden */
+        return FILENAME_IDENTITY_SAME;
     }
     /* One or both files may not exist yet. Compare the parent directory
        identity and the basename so a future file in an existing directory
@@ -212,7 +237,7 @@ bool bacfile_same_file(const char *path1, const char *path2)
     if (!resolve_final_symlink(path1, file1, sizeof(file1)) ||
         !resolve_final_symlink(path2, file2, sizeof(file2))) {
         /* the identity is unknown */
-        return true;
+        return FILENAME_IDENTITY_SAME;
     }
     if (split_parent_and_base(file1, dir1, sizeof(dir1), &base1) &&
         split_parent_and_base(file2, dir2, sizeof(dir2), &base2)) {
@@ -222,18 +247,22 @@ bool bacfile_same_file(const char *path1, const char *path2)
             same_name = missing_name_equal(base1, base2);
         }
         if (same_name && (stat(dir1, &st1) == 0) && (stat(dir2, &st2) == 0)) {
-            return (st1.st_dev == st2.st_dev) && (st1.st_ino == st2.st_ino);
+            if ((st1.st_dev == st2.st_dev) && (st1.st_ino == st2.st_ino)) {
+                return FILENAME_IDENTITY_SAME;
+            }
+            return FILENAME_IDENTITY_UNKNOWN;
         }
     }
     /* Final fallback when even the parent directory does not exist yet. */
     if (getcwd(cwd, sizeof(cwd)) != NULL) {
         if (make_absolute_path(file1, cwd, abs1, sizeof(abs1)) &&
-            make_absolute_path(file2, cwd, abs2, sizeof(abs2))) {
-            return strcmp(abs1, abs2) == 0;
+            make_absolute_path(file2, cwd, abs2, sizeof(abs2)) &&
+            (strcmp(abs1, abs2) == 0)) {
+            return FILENAME_IDENTITY_SAME;
         }
     }
 
-    return false;
+    return FILENAME_IDENTITY_UNKNOWN;
 }
 
 /**
@@ -241,6 +270,6 @@ bool bacfile_same_file(const char *path1, const char *path2)
  */
 void bacfile_port_init(void)
 {
-    filename_path_same_file_callback_set(bacfile_same_file);
+    filename_path_identity_callback_set(bacfile_path_identity);
     bacfile_stdio_init();
 }
