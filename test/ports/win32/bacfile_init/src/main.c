@@ -150,6 +150,43 @@ static void test_dangling_link(void)
     test_files_remove();
 }
 
+static void test_text_normalize(void)
+{
+    /* compare only the text, without the host check */
+    filename_path_identity_callback_set(NULL);
+
+    /* drive prefix with a root */
+    filename_denied_path_clear();
+    zassert_true(
+        filename_denied_path_add("C:\\\\certs\\.\\sub\\..\\key.pem"), NULL);
+    zassert_true(filename_path_denied("c:/CERTS/key.pem"), NULL);
+    zassert_true(filename_path_denied("C:/../certs/key.pem"), NULL);
+    zassert_false(filename_path_denied("D:/certs/key.pem"), NULL);
+    zassert_false(filename_path_denied("C:certs/key.pem"), NULL);
+    zassert_false(filename_path_denied("certs/key.pem"), NULL);
+
+    /* drive prefix without a root */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add("C:certs\\key.pem"), NULL);
+    zassert_true(filename_path_denied("c:certs/./key.pem"), NULL);
+    zassert_false(filename_path_denied("C:/certs/key.pem"), NULL);
+    zassert_false(filename_denied_path_add("C:"), NULL);
+    zassert_false(filename_denied_path_add("C:\\"), NULL);
+
+    /* network share */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add("\\\\server\\share\\key.pem"), NULL);
+    zassert_true(filename_path_denied("//SERVER/share/sub/../key.pem"), NULL);
+    zassert_false(filename_path_denied("/server/share/key.pem"), NULL);
+
+    /* relative path with mixed separators and case */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(".\\certs/key.pem"), NULL);
+    zassert_true(filename_path_denied("Certs\\KEY.pem"), NULL);
+    zassert_false(filename_path_denied("certs/cert.pem"), NULL);
+    filename_denied_path_clear();
+}
+
 void test_main(void)
 {
     char workspace[64];
@@ -171,7 +208,8 @@ void test_main(void)
     ztest_test_suite(
         bacfile_init_tests, ztest_unit_test(test_existing_file),
         ztest_unit_test(test_missing_file), ztest_unit_test(test_short_name),
-        ztest_unit_test(test_dangling_link));
+        ztest_unit_test(test_dangling_link),
+        ztest_unit_test(test_text_normalize));
 
     ztest_run_test_suite(bacfile_init_tests);
     filename_allowed_dir_clear();

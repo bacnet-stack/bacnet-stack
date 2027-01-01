@@ -405,7 +405,23 @@ static bool filename_path_text_equal(const char *path1, const char *path2)
 }
 
 /**
- * @brief Check whether a pathname matches one denied path.
+ * @brief Log that the platform check refused a pathname. The platform also
+ *  refuses a pathname when it cannot rule out a match.
+ * @param pathname Pathname as requested.
+ * @param denied_path Denied path as configured.
+ */
+static void
+filename_path_identity_log(const char *pathname, const char *denied_path)
+{
+    debug_log_fprintf(
+        DEBUG_LOG_ERROR, stderr,
+        "Path resolves to denied file, or the host cannot tell them apart "
+        "(check that %s is accessible): %s\n",
+        denied_path, pathname);
+}
+
+/**
+ * @brief Check whether a pathname matches one denied path, and log the reason.
  * @param pathname Pathname as requested.
  * @param normalized Normalized pathname, or NULL if it has no normalized form.
  * @param denied_path Denied path as configured.
@@ -421,6 +437,7 @@ static bool filename_path_denied_match(
        the file that is named when the previous segment is a symlink */
     identity = filename_path_identity(pathname, denied_path);
     if (identity == FILENAME_IDENTITY_SAME) {
+        filename_path_identity_log(pathname, denied_path);
         return true;
     }
     if (identity == FILENAME_IDENTITY_DIFFERENT) {
@@ -429,15 +446,27 @@ static bool filename_path_denied_match(
     if (!normalized ||
         !filename_path_normalize(denied_path, denied, sizeof(denied))) {
         /* nothing shows that the files are different */
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "Path is too long or malformed to compare with denied path: %s\n",
+            pathname);
         return true;
     }
     if (filename_path_text_equal(normalized, denied)) {
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr, "Path is explicitly denied: %s\n",
+            pathname);
         return true;
     }
 
     /* the platform cannot resolve redundant segments below a directory
        that does not exist */
-    return filename_path_identity(normalized, denied) == FILENAME_IDENTITY_SAME;
+    if (filename_path_identity(normalized, denied) == FILENAME_IDENTITY_SAME) {
+        filename_path_identity_log(pathname, denied_path);
+        return true;
+    }
+
+    return false;
 }
 
 /**
@@ -461,9 +490,6 @@ bool filename_path_denied(const char *pathname)
     }
     for (i = 0; i < Denied_Path_Count; i++) {
         if (filename_path_denied_match(pathname, normalized, Denied_Paths[i])) {
-            debug_log_fprintf(
-                DEBUG_LOG_ERROR, stderr, "Path is explicitly denied: %s\n",
-                pathname);
             return true;
         }
     }
