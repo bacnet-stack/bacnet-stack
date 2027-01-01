@@ -1,13 +1,14 @@
 /**
  * @file
  * @brief A stdio BACnet File object implementation.
- * @details The public bacfile_stdio_* functions enforce filename_path_valid()
- *  and the configured directory allowlist for remote BACnet AtomicReadFile,
- *  AtomicWriteFile, and File object requests. The bacfile_stdio_local_*
- *  variants skip the remote directory allowlist and are only for device-local
- *  files (such as backup files or private keys) that BACnet clients cannot
- *  reach. File identity checks that need the operating system stay in the
- *  port bacfile-init.c.
+ * @details The public bacfile_stdio_* functions enforce filename_path_valid(),
+ *  the configured directory allowlist, and the denied paths for remote BACnet
+ *  AtomicReadFile, AtomicWriteFile, and File object requests. The
+ *  bacfile_stdio_local_* variants skip the allowlist and the denied paths, so
+ *  they can open a denied file such as a private key. They are only for
+ *  device-local access, and never for a pathname from a BACnet client. File
+ *  identity checks that need the operating system stay in the port
+ *  bacfile-init.c.
  * @author Steve Karg
  * @date 2005
  * @copyright SPDX-License-Identifier: MIT
@@ -47,8 +48,9 @@ static long fsize(FILE *pFile)
 
 /**
  * @brief Determines the file size for a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  * @param pathname - name of the file to get the size for
  * @return file size in bytes, or 0 if not found
  */
@@ -157,8 +159,9 @@ cleanup:
 
 /**
  * @brief Sets the file size property value for a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  *  Arbitrary resizing is not supported; only truncation to zero bytes,
  *  or a size equal to the current size, succeeds.
  * @param pathname - name of the file to set the size for
@@ -222,8 +225,9 @@ bool bacfile_stdio_file_size_set(const char *pathname, size_t file_size)
 
 /**
  * @brief Reads stream data from a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  * @param pathname - name of the file to read from
  * @param fileStartPosition - starting position in the file
  * @param fileData - data buffer to read into
@@ -288,8 +292,9 @@ size_t bacfile_stdio_read_stream_data(
 
 /**
  * @brief Writes stream data to a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  * @param pathname - name of the file to write to
  * @param fileStartPosition - starting position in the file
  * @param fileData - data buffer to write from
@@ -408,8 +413,9 @@ static bool record_line_copy(FILE *src, FILE *dst)
 
 /**
  * @brief Determines the number of records in a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  * @param pathname - name of the file
  * @return number of records, or 0 if the file is not found
  */
@@ -678,8 +684,9 @@ record_append(const char *pathname, const uint8_t *fileData, size_t fileDataLen)
 
 /**
  * @brief Writes record data to a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  * @param pathname - name of the file to write to
  * @param fileStartRecord - starting record in the file, 0 is the first record.
  *  If 'File Start Record' parameter has the special
@@ -767,8 +774,9 @@ bool bacfile_stdio_write_record_data(
 
 /**
  * @brief Reads record data from a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  * @param pathname - name of the file to read from
  * @param fileStartRecord - starting record in the file, 0 is the first record.
  *  If the 'File Start Record' parameter is less than 0,

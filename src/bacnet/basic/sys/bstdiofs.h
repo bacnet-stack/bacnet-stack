@@ -1,12 +1,12 @@
 /**
  * @file
  * @brief A stdio BACnet File object implementation.
- * @details The public bacfile_stdio_* functions enforce filename_path_valid()
- *  and the configured directory allowlist for remote BACnet AtomicReadFile,
- *  AtomicWriteFile, and File object requests. The bacfile_stdio_local_*
- *  variants skip the remote directory allowlist and are only for device-local
- *  files (such as backup files or private keys) that BACnet clients cannot
- *  reach.
+ * @details The public bacfile_stdio_* functions enforce filename_path_valid(),
+ *  the configured directory allowlist, and the denied paths for remote BACnet
+ *  AtomicReadFile, AtomicWriteFile, and File object requests. The
+ *  bacfile_stdio_local_* variants skip the allowlist and the denied paths, so
+ *  they can open a denied file such as a private key. They are only for
+ *  device-local access, and never for a pathname from a BACnet client.
  * @author Steve Karg
  * @date July 2025
  * @copyright SPDX-License-Identifier: MIT
@@ -75,7 +75,8 @@ bool bacfile_stdio_read_record_data(
     uint8_t *fileData,
     size_t fileDataLen);
 /* Device-local file helpers: these skip the remote directory allowlist and
-   are only for device-local files that BACnet clients cannot reach. */
+   the denied path check, so they can open a denied file. Use them only for
+   device-local access, and never with a pathname from a BACnet client. */
 BACNET_STACK_EXPORT
 size_t bacfile_stdio_local_file_size(const char *pathname);
 BACNET_STACK_EXPORT
