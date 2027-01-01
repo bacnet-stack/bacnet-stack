@@ -227,11 +227,12 @@ static bool missing_name_equal(const char *base1, const char *base2)
  * @brief Determine whether a failed stat() leaves the file unidentified,
  *  rather than showing that the pathname does not lead to a file.
  * @param error The errno value from stat().
- * @return true if a file could exist.
+ * @return true if a file could exist. This includes a chain of symbolic
+ *  links that is too long for the host to follow.
  */
 static bool identity_hidden(int error)
 {
-    return (error != ENOENT) && (error != ENOTDIR) && (error != ELOOP);
+    return (error != ENOENT) && (error != ENOTDIR);
 }
 
 /**

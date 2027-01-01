@@ -736,12 +736,12 @@ static void test_denied_path_missing_target(void)
     (void)unlink(alias);
     (void)unlink(alias2);
 
-    /* a link loop ends, and does not match an unrelated file */
+    /* a link loop cannot be identified */
     zassert_equal(symlink("bacfile_stdio_alias2.tmp", alias), 0, NULL);
     zassert_equal(symlink("bacfile_stdio_alias.tmp", alias2), 0, NULL);
     filename_denied_path_clear();
     zassert_true(filename_denied_path_add(key), NULL);
-    zassert_false(filename_path_denied(alias), NULL);
+    zassert_true(filename_path_denied(alias), NULL);
     (void)unlink(alias);
     (void)unlink(alias2);
 
@@ -893,6 +893,48 @@ static void test_denied_path_hidden(void)
     (void)rmdir("files/private");
 }
 
+static void test_denied_path_long_chain(void)
+{
+    const char *key = "files/bacfile_stdio_chain_key.tmp";
+    const uint8_t data[] = "DATA";
+    uint8_t buffer[8] = { 0 };
+    char name[64];
+    char target[64];
+    struct stat st;
+    /* more links than the host follows */
+    const unsigned links = 100;
+    unsigned i;
+
+    bacfile_port_init();
+    (void)unlink(key);
+    zassert_equal(
+        bacfile_stdio_local_write_stream_data(key, 0, data, sizeof(data)),
+        sizeof(data), NULL);
+    (void)strcpy(target, "bacfile_stdio_chain_key.tmp");
+    for (i = 0; i < links; i++) {
+        (void)snprintf(name, sizeof(name), "files/bacfile_chain_%u.tmp", i);
+        (void)unlink(name);
+        zassert_equal(symlink(target, name), 0, NULL);
+        (void)snprintf(target, sizeof(target), "bacfile_chain_%u.tmp", i);
+    }
+    zassert_not_equal(stat(name, &st), 0, NULL);
+
+    /* the denied path leads to the key, but the host cannot follow it */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(name), NULL);
+    zassert_true(filename_path_denied(key), NULL);
+    zassert_equal(
+        bacfile_stdio_read_stream_data(key, 0, buffer, sizeof(buffer)), 0U,
+        NULL);
+
+    filename_denied_path_clear();
+    for (i = 0; i < links; i++) {
+        (void)snprintf(name, sizeof(name), "files/bacfile_chain_%u.tmp", i);
+        (void)unlink(name);
+    }
+    (void)unlink(key);
+}
+
 static void test_deprecated_names(void)
 {
     const char *key = "files/bacfile_stdio_deprecated.tmp";
@@ -940,6 +982,7 @@ void test_main(void)
         ztest_unit_test(test_denied_path_missing_target),
         ztest_unit_test(test_denied_path_symlink_parent),
         ztest_unit_test(test_denied_path_hidden),
+        ztest_unit_test(test_denied_path_long_chain),
         ztest_unit_test(test_deprecated_names));
 
     ztest_run_test_suite(bacfile_stdio_tests);
