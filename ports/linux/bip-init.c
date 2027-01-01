@@ -785,22 +785,25 @@ static char *ifname_default(void)
     return BIP_Interface_Name;
 }
 
+static int bip_get_interface_address(
+    const char *ifname, struct in_addr *addr, struct in_addr *netmask);
+
 /**
- * @brief Get the netmask of the BACnet/IP's interface via an ioctl() call.
- * @param netmask [out] The netmask, in host order.
- * @return 0 on success, else the error from the ioctl() call.
+ * @brief Get the netmask of the BACnet/IP's interface: the netmask of
+ *  the address that bip_set_interface() selects for that interface.
+ * @param netmask [out] The netmask
+ * @return 0 on success, or -1 when the interface has no IPv4 address
  */
 int bip_get_local_netmask(struct in_addr *netmask)
 {
-    int rv;
+    struct in_addr addr;
     char *ifname = getenv("BACNET_IFACE");
 
     if (ifname == NULL) {
         ifname = ifname_default();
     }
-    rv = bip_get_local_address_ioctl(ifname, netmask, SIOCGIFNETMASK);
 
-    return rv;
+    return bip_get_interface_address(ifname, &addr, netmask);
 }
 
 /**
