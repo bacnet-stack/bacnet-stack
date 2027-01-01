@@ -12,6 +12,16 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+/* a build that sets both names of a limit can use different values */
+#if defined(BACNET_FILE_POSIX_MAX_PAD_BYTES) && \
+    defined(BACNET_FILE_STDIO_MAX_PAD_BYTES)
+#define TEST_PAD_BYTES_OVERRIDE 1
+#endif
+#if defined(BACNET_FILE_POSIX_MAX_PAD_RECORDS) && \
+    defined(BACNET_FILE_STDIO_MAX_PAD_RECORDS)
+#define TEST_PAD_RECORDS_OVERRIDE 1
+#endif
+
 #include <bacnet/basic/sys/filename.h>
 #include <bacnet/basic/sys/bstdiofs.h>
 #include <bacfile-init.h>
@@ -940,11 +950,15 @@ static void test_deprecated_names(void)
 {
     const char *key = "files/bacfile_stdio_deprecated.tmp";
 
+#if !defined(TEST_PAD_BYTES_OVERRIDE)
     zassert_equal(
         BACNET_FILE_POSIX_MAX_PAD_BYTES, BACNET_FILE_STDIO_MAX_PAD_BYTES, NULL);
+#endif
+#if !defined(TEST_PAD_RECORDS_OVERRIDE)
     zassert_equal(
         BACNET_FILE_POSIX_MAX_PAD_RECORDS, BACNET_FILE_STDIO_MAX_PAD_RECORDS,
         NULL);
+#endif
     /* the deprecated initializer registers the file-identity check */
     filename_path_identity_callback_set(NULL);
     filename_denied_path_clear();
