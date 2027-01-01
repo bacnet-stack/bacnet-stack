@@ -28,6 +28,7 @@ add_compile_definitions(
     BACNET_BIG_ENDIAN=0
     CONFIG_ZTEST=1
     BACNET_STACK_DEPRECATED_DISABLE=1
+    BACNET_STACK_STATIC_DEFINE=1
     )
 
 include_directories(
