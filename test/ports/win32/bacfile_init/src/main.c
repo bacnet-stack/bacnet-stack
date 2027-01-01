@@ -121,6 +121,21 @@ static void test_missing_file(void)
     test_files_remove();
 }
 
+static void test_short_name(void)
+{
+    test_files_create();
+    /* the host can generate the denied short name for a long name */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add("files\\LONGFI~1.TMP"), NULL);
+    test_alias_denied("files/longfilename.tmp");
+    /* the host ignores a trailing dot */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add("files\\key.tmp"), NULL);
+    test_alias_denied("files/key.tmp.");
+    zassert_false(filename_path_denied("files/other.tmp"), NULL);
+    test_files_remove();
+}
+
 static void test_dangling_link(void)
 {
     test_files_create();
@@ -138,7 +153,7 @@ void test_main(void)
 {
     ztest_test_suite(
         bacfile_init_tests, ztest_unit_test(test_existing_file),
-        ztest_unit_test(test_missing_file),
+        ztest_unit_test(test_missing_file), ztest_unit_test(test_short_name),
         ztest_unit_test(test_dangling_link));
 
     ztest_run_test_suite(bacfile_init_tests);

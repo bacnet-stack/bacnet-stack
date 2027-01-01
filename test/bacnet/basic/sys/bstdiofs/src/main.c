@@ -701,6 +701,9 @@ static void test_denied_path_missing_target(void)
     const char *alias2 = "files/bacfile_stdio_alias2.tmp";
     const char *other = "files/bacfile_stdio_missing_other.tmp";
     const char *accent = "files/bacfile_stdio_\xC3\xA9.tmp";
+    const char *key_dot = "files/bacfile_stdio_missing_key.tmp.";
+    const char *key_dot_space = "files/bacfile_stdio_missing_key.tmp. .";
+    const char *key_short = "files/BACFIL~1.TMP";
     const uint8_t data[] = "DATA";
     struct stat st;
 
@@ -745,6 +748,19 @@ static void test_denied_path_missing_target(void)
     /* names that a file system could treat as equal are ambiguous */
     zassert_true(filename_path_denied(key_case), NULL);
     zassert_true(filename_path_denied(accent), NULL);
+    zassert_true(filename_path_denied(key_dot), NULL);
+    zassert_true(filename_path_denied(key_dot_space), NULL);
+    zassert_equal(
+        bacfile_stdio_write_stream_data(key_dot, 0, data, sizeof(data)), 0U,
+        NULL);
+    zassert_false(filename_path_denied(other), NULL);
+    /* a file system can generate the denied short name for a long name */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(key_short), NULL);
+    zassert_true(filename_path_denied(other), NULL);
+    zassert_false(filename_path_denied("files/real~1/other.tmp"), NULL);
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(key), NULL);
     /* a file that exists is not the missing denied file */
     zassert_equal(
         bacfile_stdio_local_write_stream_data(accent, 0, data, sizeof(data)),

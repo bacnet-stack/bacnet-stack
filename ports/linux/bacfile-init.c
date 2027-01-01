@@ -146,18 +146,61 @@ resolve_final_symlink(const char *pathname, char *out, size_t out_size)
 }
 
 /**
+ * @brief Get the length of a name without the trailing dots and spaces,
+ *  which some file systems ignore.
+ * @param name Name to measure.
+ * @return length of the name.
+ */
+static size_t name_length(const char *name)
+{
+    size_t len = strlen(name);
+
+    while ((len > 0U) && ((name[len - 1U] == '.') || (name[len - 1U] == ' '))) {
+        len--;
+    }
+
+    return len;
+}
+
+/**
+ * @brief Determine whether a name has the form of an 8.3 short name that a
+ *  file system generates, such as "LONGFI~1.PEM".
+ * @param name Name to check.
+ * @param len Length of the name.
+ * @return true if the name could be generated for a file with a long name.
+ */
+static bool name_short_alias(const char *name, size_t len)
+{
+    size_t i;
+
+    if (len > (8U + 1U + 3U)) {
+        return false;
+    }
+    for (i = 1U; i < len; i++) {
+        if ((name[i - 1U] == '~') && (name[i] >= '0') && (name[i] <= '9')) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
  * @brief Determine whether two names in one directory could name the same
  *  file when neither exists yet.
  * @param base1 First basename.
  * @param base2 Second basename.
  * @return true if the names are equal, or if a file system that ignores case
- *  or normalizes Unicode could treat them as equal.
+ *  or trailing dots, normalizes Unicode, or generates short names could treat
+ *  them as equal.
  * @note Without a file to inspect, the naming rules of the file system are
  *  unknown, so an ambiguous pair is reported as the same file.
  */
 static bool missing_name_equal(const char *base1, const char *base2)
 {
     const char *p;
+    size_t len1 = name_length(base1);
+    size_t len2 = name_length(base2);
 
     for (p = base1; *p != '\0'; p++) {
         if ((unsigned char)*p > 0x7FU) {
@@ -169,8 +212,11 @@ static bool missing_name_equal(const char *base1, const char *base2)
             return true;
         }
     }
+    if (name_short_alias(base1, len1) || name_short_alias(base2, len2)) {
+        return true;
+    }
 
-    return strcasecmp(base1, base2) == 0;
+    return (len1 == len2) && (strncasecmp(base1, base2, len1) == 0);
 }
 
 /**

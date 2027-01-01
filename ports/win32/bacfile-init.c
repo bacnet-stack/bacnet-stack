@@ -84,20 +84,47 @@ static bool is_reparse_point(const char *pathname)
 }
 
 /**
- * @brief Determine whether a name contains a character whose case rules are
- *  unknown here.
+ * @brief Determine whether a name has the form of an 8.3 short name that a
+ *  file system generates, such as "LONGFI~1.PEM".
  * @param name Name to check.
- * @return true if the name contains a non-ASCII character.
+ * @param len Length of the name.
+ * @return true if the name could be generated for a file with a long name.
  */
-static bool name_ambiguous(const char *name)
+static bool name_short_alias(const char *name, size_t len)
 {
-    for (; *name != '\0'; name++) {
-        if ((unsigned char)*name > 0x7FU) {
+    size_t i;
+
+    if (len > (8U + 1U + 3U)) {
+        return false;
+    }
+    for (i = 1U; i < len; i++) {
+        if ((name[i - 1U] == '~') && (name[i] >= '0') && (name[i] <= '9')) {
             return true;
         }
     }
 
     return false;
+}
+
+/**
+ * @brief Determine whether a name of a missing file could also name a file
+ *  with a different name.
+ * @param name Name to check.
+ * @return true if the name contains a non-ASCII character, whose case rules
+ *  are unknown here, or could be a generated short name.
+ */
+static bool name_ambiguous(const char *name)
+{
+    size_t len = strlen(name);
+    size_t i;
+
+    for (i = 0U; i < len; i++) {
+        if ((unsigned char)name[i] > 0x7FU) {
+            return true;
+        }
+    }
+
+    return name_short_alias(name, len);
 }
 
 /**
