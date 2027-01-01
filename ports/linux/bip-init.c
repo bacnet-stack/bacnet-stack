@@ -872,11 +872,28 @@ static void bip_set_gateway(const char *ifname)
 }
 
 /**
+ * @brief Check if an address belongs to an interface: its name is the
+ *  interface name, or the interface name with a label, e.g. eth0:1,
+ *  as getifaddrs() reports an address that has a label by its label.
+ * @param name [in] The name of the address, from getifaddrs()
+ * @param ifname [in] The named interface, e.g. eth0
+ * @return true if the address belongs to the interface
+ */
+static bool bip_interface_name_match(const char *name, const char *ifname)
+{
+    size_t len = strlen(ifname);
+
+    return (strncmp(name, ifname, len) == 0) &&
+        ((name[len] == 0) || (name[len] == ':'));
+}
+
+/**
  * @brief Get the IPv4 address and netmask of an interface, preferring
  *  an address that is not link-local (169.254.0.0/16). SIOCGIFADDR
  *  returns only the interface's first IPv4 address, which may be a
  *  link-local one assigned before the DHCP or static address.
  *  A link-local address is used only when the interface has no other.
+ *  Addresses with a label of the interface, e.g. eth0:1, are included.
  * @param ifname [in] The named interface, e.g. eth0
  * @param addr [out] The address
  * @param netmask [out] The netmask of that address
@@ -895,8 +912,9 @@ static int bip_get_interface_address(
     for (a = list; a && found < 2; a = a->ifa_next) {
         const struct sockaddr_in *sin;
         int routable;
-        if (!a->ifa_name || strcmp(a->ifa_name, ifname) != 0 || !a->ifa_addr ||
-            a->ifa_addr->sa_family != AF_INET || !a->ifa_netmask) {
+        if (!a->ifa_name || !bip_interface_name_match(a->ifa_name, ifname) ||
+            !a->ifa_addr || a->ifa_addr->sa_family != AF_INET ||
+            !a->ifa_netmask) {
             continue;
         }
         sin = (const struct sockaddr_in *)a->ifa_addr;

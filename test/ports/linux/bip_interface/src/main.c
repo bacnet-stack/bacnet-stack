@@ -197,6 +197,31 @@ static void test_incomplete_entries_skipped(void)
     expect_interface("192.168.1.10", "192.168.1.255", 24);
 }
 
+static void test_labeled_routable_address(void)
+{
+    fake_reset();
+    fake_add_ipv4("eth0", "169.254.7.8", 16);
+    fake_add_ipv4("eth0:1", "10.1.2.3", 22);
+    expect_interface("10.1.2.3", "10.1.3.255", 22);
+}
+
+static void test_labeled_link_local_address_only(void)
+{
+    fake_reset();
+    fake_add_ipv4("eth0:avahi", "169.254.7.8", 16);
+    expect_interface("169.254.7.8", "169.254.255.255", 16);
+}
+
+static void test_other_interfaces_skipped(void)
+{
+    fake_reset();
+    fake_add_ipv4("eth01", "192.168.3.3", 24);
+    fake_add_ipv4("eth0.5", "192.168.4.4", 24);
+    fake_add_ipv4("eth", "192.168.6.6", 24);
+    fake_add_ipv4("eth0", "169.254.7.8", 16);
+    expect_interface("169.254.7.8", "169.254.255.255", 16);
+}
+
 static void test_getifaddrs_fails(void)
 {
     fake_reset();
@@ -214,6 +239,9 @@ void test_main(void)
         ztest_unit_test(test_first_of_two_routable_addresses),
         ztest_unit_test(test_no_ipv4_address),
         ztest_unit_test(test_incomplete_entries_skipped),
+        ztest_unit_test(test_labeled_routable_address),
+        ztest_unit_test(test_labeled_link_local_address_only),
+        ztest_unit_test(test_other_interfaces_skipped),
         ztest_unit_test(test_getifaddrs_fails));
     ztest_run_test_suite(bip_interface_test);
 }
