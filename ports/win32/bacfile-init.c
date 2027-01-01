@@ -184,12 +184,10 @@ FILENAME_IDENTITY bacfile_path_identity(const char *path1, const char *path2)
     }
     len1 = full_path_get(path1, full1, sizeof(full1), &base1);
     len2 = full_path_get(path2, full2, sizeof(full2), &base2);
-    if ((len1 >= sizeof(full1)) || (len2 >= sizeof(full2))) {
-        /* the identity is unknown */
+    if ((len1 == 0) || (len1 >= sizeof(full1)) || (len2 == 0) ||
+        (len2 >= sizeof(full2))) {
+        /* the host cannot resolve the path, or the path does not fit */
         return FILENAME_IDENTITY_SAME;
-    }
-    if ((len1 == 0) || (len2 == 0)) {
-        return FILENAME_IDENTITY_UNKNOWN;
     }
     exists1 = file_identity(full1, &info1, &hidden1);
     exists2 = file_identity(full2, &info2, &hidden2);

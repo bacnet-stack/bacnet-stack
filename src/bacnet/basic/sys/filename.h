@@ -43,11 +43,14 @@ void filename_denied_path_clear(void);
 BACNET_STACK_EXPORT
 bool filename_path_denied(const char *pathname);
 
-/* result of a platform comparison of two pathnames */
+/* Result of a platform comparison of two pathnames. A lookup failure that
+   could hide a file, such as a refused permission, shall return SAME. */
 typedef enum filename_identity {
-    /* at least one file does not exist or cannot be identified */
+    /* at least one file does not exist, and no alias is known, so that
+       a comparison of the text is safe */
     FILENAME_IDENTITY_UNKNOWN = 0,
-    /* both pathnames name the same file, or could do so */
+    /* both pathnames name the same file, or could do so, which includes
+       a file that cannot be identified */
     FILENAME_IDENTITY_SAME = 1,
     /* both files exist, and are different files */
     FILENAME_IDENTITY_DIFFERENT = 2
