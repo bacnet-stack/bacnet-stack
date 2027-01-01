@@ -667,6 +667,96 @@ static void testUtf8IsValid(void)
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacstr_tests, testUtf8IsPrintable)
+#else
+static void testUtf8IsPrintable(void)
+#endif
+{
+    const char *const printable[] = {
+        "",
+        "Backup of the device",
+        "a ~b",
+        "B\xC3\xBCro 2. Stock",
+        "\xE6\xB8\xA9\xE5\xBA\xA6",
+        "\xF0\x9F\x8C\xA1",
+        "nbsp\xC2\xA0",
+        "\xED\x9F\xBF", /* U+D7FF */
+        "\xEE\x80\x80", /* U+E000 */
+        "\xF4\x8F\xBF\xBF" /* U+10FFFF */
+    };
+    const char *const rejected[] = {
+        "\x01", /* C0 start */
+        "two\nlines",
+        "tab\there",
+        "cr\rhere",
+        "\x1F", /* C0 end */
+        "del\x7F", /* DEL */
+        "\xC2\x80", /* C1 start U+0080 */
+        "\xC2\x9F", /* C1 end U+009F */
+        "\xC3\x28", /* invalid UTF-8 */
+        "\xED\xA0\x80", /* surrogate U+D800 */
+        "\xED\xBF\xBF", /* surrogate U+DFFF */
+        "\xF4\x90\x80\x80", /* U+110000 */
+        "\xF5\x80\x80\x80", /* above U+10FFFF */
+        "\xF8\x88\x80\x80\x80" /* 5-byte sequence */
+    };
+    const char embedded_nul[] = { 'a', '\0', 'b' };
+    const char overlong_nul[] = { '\xC0', '\x80' };
+    const char overlong_c1[] = { '\xC0', '\x81' };
+    size_t i;
+
+    zassert_true(utf8_isprintable(NULL, 0), NULL);
+    zassert_false(utf8_isprintable(NULL, 1), NULL);
+    zassert_false(utf8_isprintable(embedded_nul, sizeof(embedded_nul)), NULL);
+    zassert_false(utf8_isprintable(overlong_nul, sizeof(overlong_nul)), NULL);
+    zassert_false(utf8_isprintable(overlong_c1, sizeof(overlong_c1)), NULL);
+    for (i = 0; i < ARRAY_SIZE(printable); i++) {
+        zassert_true(
+            utf8_isprintable(printable[i], strlen(printable[i])),
+            "printable[%u]", (unsigned)i);
+    }
+    for (i = 0; i < ARRAY_SIZE(rejected); i++) {
+        zassert_false(
+            utf8_isprintable(rejected[i], strlen(rejected[i])), "rejected[%u]",
+            (unsigned)i);
+    }
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(bacstr_tests, testCharacterStringUtf8Printable)
+#else
+static void testCharacterStringUtf8Printable(void)
+#endif
+{
+    BACNET_CHARACTER_STRING bacnet_string = { 0 };
+    const char *utf8_value = "B\xC3\xBCro \xE6\xB8\xA9\xE5\xBA\xA6";
+    const char *control_value = "line1\nline2";
+    const char *c1_value = "bad\xC2\x85";
+
+    zassert_false(characterstring_utf8_printable(NULL), NULL);
+    zassert_true(
+        characterstring_init(&bacnet_string, CHARACTER_UTF8, NULL, 0), NULL);
+    zassert_true(characterstring_utf8_printable(&bacnet_string), NULL);
+    zassert_true(characterstring_init_ansi(&bacnet_string, utf8_value), NULL);
+    zassert_true(characterstring_utf8_printable(&bacnet_string), NULL);
+    /* non-UTF-8 encoding is rejected */
+    zassert_true(
+        characterstring_set_encoding(&bacnet_string, CHARACTER_MS_DBCS), NULL);
+    zassert_false(characterstring_utf8_printable(&bacnet_string), NULL);
+    /* over-capacity length is rejected without reading past value[] */
+    zassert_true(
+        characterstring_set_encoding(&bacnet_string, CHARACTER_UTF8), NULL);
+    bacnet_string.length = MAX_CHARACTER_STRING_BYTES;
+    zassert_false(characterstring_utf8_printable(&bacnet_string), NULL);
+    /* C0 and C1 control characters are rejected */
+    zassert_true(
+        characterstring_init_ansi(&bacnet_string, control_value), NULL);
+    zassert_false(characterstring_utf8_printable(&bacnet_string), NULL);
+    zassert_true(characterstring_init_ansi(&bacnet_string, c1_value), NULL);
+    zassert_false(characterstring_utf8_printable(&bacnet_string), NULL);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
 ZTEST(bacstr_tests, testCharacterStringUtf8Valid)
 #else
 static void testCharacterStringUtf8Valid(void)
@@ -2416,7 +2506,8 @@ void test_main(void)
         bacstr_tests, ztest_unit_test(testBitString),
         ztest_unit_test(testCharacterString),
         ztest_unit_test(testCharacterStringAnsiHelpers),
-        ztest_unit_test(testUtf8IsValid),
+        ztest_unit_test(testUtf8IsValid), ztest_unit_test(testUtf8IsPrintable),
+        ztest_unit_test(testCharacterStringUtf8Printable),
         ztest_unit_test(testCharacterStringUtf8Valid),
         ztest_unit_test(testCharacterCStringUtf8Valid),
         ztest_unit_test(testCharacterStringBufferUtf8Valid),

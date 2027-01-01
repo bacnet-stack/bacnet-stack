@@ -17,6 +17,7 @@
 #include "bacnet/bacdef.h"
 /* BACnet Stack API */
 #include "bacnet/bacdcode.h"
+#include "bacnet/bacerror.h"
 #include "bacnet/bacapp.h"
 #include "bacnet/bacstr.h"
 #include "bacnet/proplist.h"
@@ -833,7 +834,7 @@ static int Structured_View_Subordinate_Annotation_Member_Decode(
         len = bacnet_character_string_application_decode(
             apdu, apdu_size, &annotation);
         if (len > 0) {
-            if (!characterstring_utf8_valid(&annotation)) {
+            if (!characterstring_utf8_printable(&annotation)) {
                 len = BACNET_STATUS_ERANGE;
             }
         }
@@ -878,7 +879,7 @@ static BACNET_ERROR_CODE Structured_View_Subordinate_Annotation_Member_Write(
             len = bacnet_character_string_application_decode(
                 apdu, apdu_size, &annotation);
             if (len > 0) {
-                if (characterstring_utf8_valid(&annotation)) {
+                if (characterstring_utf8_printable(&annotation)) {
                     element = Subordinate_List_Element(pObject, array_index);
                     if (element) {
                         annotation_string =
@@ -1593,7 +1594,7 @@ static bool Structured_View_Object_Name_Write(
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Object_Name, cstring);
             if (!status) {
@@ -1628,7 +1629,7 @@ static bool Structured_View_Description_Write(
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Description, cstring);
             if (!status) {
@@ -1663,7 +1664,7 @@ static bool Structured_View_Node_Subtype_Write(
 
     pObject = Keylist_Data(Object_List, wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Node_Subtype, cstring);
             if (!status) {
@@ -1800,6 +1801,8 @@ bool Structured_View_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data)
                 wp_data->application_data, wp_data->application_data_len);
             if (wp_data->error_code == ERROR_CODE_SUCCESS) {
                 status = true;
+            } else {
+                wp_data->error_class = bacerror_code_class(wp_data->error_code);
             }
             break;
         case PROP_SUBORDINATE_NODE_TYPES:

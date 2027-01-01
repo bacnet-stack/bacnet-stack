@@ -286,12 +286,25 @@ static void test_NPDU_Confirmed_Service(void)
     pdu_len = npdu_len + apdu_len;
     status = npdu_confirmed_service(pdu, pdu_len);
     zassert_true(status, NULL);
+    status = npdu_confirmed_service_pdu(pdu, pdu_len);
+    zassert_true(status, NULL);
     /* unconfirmed service */
     apdu_len = whois_encode_apdu(&pdu[npdu_len], -1, -1);
     zassert_true(apdu_len > 0, NULL);
     pdu_len = npdu_len + apdu_len;
     status = npdu_confirmed_service(pdu, pdu_len);
     zassert_false(status, NULL);
+    status = npdu_confirmed_service_pdu(pdu, pdu_len);
+    zassert_false(status, NULL);
+    /* confirmed-service reply */
+    pdu[npdu_len] = PDU_TYPE_COMPLEX_ACK;
+    pdu[npdu_len + 1] = invoke_id;
+    pdu[npdu_len + 2] = SERVICE_CONFIRMED_READ_PROPERTY;
+    pdu_len = npdu_len + 3;
+    status = npdu_confirmed_service(pdu, pdu_len);
+    zassert_false(status, NULL);
+    status = npdu_confirmed_service_pdu(pdu, pdu_len);
+    zassert_true(status, NULL);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -725,6 +738,74 @@ static void test_NPDU_Decode_Truncated(void)
         NULL);
 }
 
+/**
+ * @brief Test that a rejected DLEN or SLEN is not stored in the address
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(npdu_tests, test_NPDU_Decode_Address_Length_Invalid)
+#else
+static void test_NPDU_Decode_Address_Length_Invalid(void)
+#endif
+{
+    uint8_t pdu[8 + MAX_MAC_LEN] = { 0 };
+    uint16_t pdu_len = 0;
+    unsigned i = 0;
+    int len = 0;
+    BACNET_ADDRESS dest = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    BACNET_NPDU_DATA npdu_data = { 0 };
+
+    /* destination flag, DLEN larger than MAX_MAC_LEN */
+    pdu_len = 0;
+    pdu[pdu_len++] = BACNET_PROTOCOL_VERSION;
+    pdu[pdu_len++] = 0x20;
+    pdu[pdu_len++] = 0;
+    pdu[pdu_len++] = 5;
+    pdu[pdu_len++] = MAX_MAC_LEN + 1;
+    for (i = 0; i <= MAX_MAC_LEN; i++) {
+        pdu[pdu_len++] = (uint8_t)i;
+    }
+    pdu[pdu_len++] = 0xFF;
+    len = bacnet_npdu_decode(pdu, pdu_len, &dest, &src, &npdu_data);
+    zassert_true(len <= 0, NULL);
+    zassert_equal(dest.len, 0, NULL);
+    /* destination flag, DLEN larger than the remaining octets */
+    pdu_len = 0;
+    pdu[pdu_len++] = BACNET_PROTOCOL_VERSION;
+    pdu[pdu_len++] = 0x20;
+    pdu[pdu_len++] = 0;
+    pdu[pdu_len++] = 5;
+    pdu[pdu_len++] = MAX_MAC_LEN;
+    pdu[pdu_len++] = 1;
+    len = bacnet_npdu_decode(pdu, pdu_len, &dest, &src, &npdu_data);
+    zassert_true(len <= 0, NULL);
+    zassert_equal(dest.len, 0, NULL);
+    /* source flag, SLEN larger than MAX_MAC_LEN */
+    pdu_len = 0;
+    pdu[pdu_len++] = BACNET_PROTOCOL_VERSION;
+    pdu[pdu_len++] = 0x08;
+    pdu[pdu_len++] = 0;
+    pdu[pdu_len++] = 6;
+    pdu[pdu_len++] = MAX_MAC_LEN + 1;
+    for (i = 0; i <= MAX_MAC_LEN; i++) {
+        pdu[pdu_len++] = (uint8_t)i;
+    }
+    len = bacnet_npdu_decode(pdu, pdu_len, &dest, &src, &npdu_data);
+    zassert_true(len <= 0, NULL);
+    zassert_equal(src.len, 0, NULL);
+    /* source flag, SLEN larger than the remaining octets */
+    pdu_len = 0;
+    pdu[pdu_len++] = BACNET_PROTOCOL_VERSION;
+    pdu[pdu_len++] = 0x08;
+    pdu[pdu_len++] = 0;
+    pdu[pdu_len++] = 6;
+    pdu[pdu_len++] = MAX_MAC_LEN;
+    pdu[pdu_len++] = 1;
+    len = bacnet_npdu_decode(pdu, pdu_len, &dest, &src, &npdu_data);
+    zassert_true(len <= 0, NULL);
+    zassert_equal(src.len, 0, NULL);
+}
+
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(npdu_tests, NULL, NULL, NULL, NULL, NULL);
 #else
@@ -738,7 +819,8 @@ void test_main(void)
         ztest_unit_test(test_NPDU_Data_Expecting_Reply),
         ztest_unit_test(test_NPDU_I_Am_Router_To_Network_Process),
         ztest_unit_test(test_NPDU_Init_Routing_Table_Process),
-        ztest_unit_test(test_NPDU_Decode_Truncated));
+        ztest_unit_test(test_NPDU_Decode_Truncated),
+        ztest_unit_test(test_NPDU_Decode_Address_Length_Invalid));
 
     ztest_run_test_suite(npdu_tests);
 }

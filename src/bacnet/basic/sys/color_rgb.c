@@ -50,7 +50,7 @@ static void color_rgb_to_xy_gamma_correction(
     uint8_t *brightness,
     bool gamma_correction)
 {
-    float X, Y, Z;
+    float X, Y, Z, sum;
     float x, y;
     /*  Get the RGB values from your color object
         and convert them to be between 0 and 1.
@@ -88,8 +88,14 @@ static void color_rgb_to_xy_gamma_correction(
     Z = red * 0.0000000f + green * 0.053077f + blue * 1.035763f;
 
     /* Calculate the xy values from the XYZ values */
-    x = X / (X + Y + Z);
-    y = Y / (X + Y + Z);
+    sum = X + Y + Z;
+    if (sum > 0.0f) {
+        x = X / sum;
+        y = Y / sum;
+    } else {
+        x = 0.0f;
+        y = 0.0f;
+    }
 
     x = color_rgb_clamp(x, 0.0f, 1.0f);
     y = color_rgb_clamp(y, 0.0f, 1.0f);
@@ -182,29 +188,35 @@ static void color_rgb_from_xy_gamma_correction(
     /*  Calculate XYZ values */
     x = x_coordinate;
     y = y_coordinate;
-    z = 1.0f - x - y;
-    Y = (float)brightness;
-    Y /= 255.0f;
-    X = x * (Y / y);
-    Z = z * (Y / y);
+    if ((y > 0.0f) && (brightness > 0)) {
+        z = 1.0f - x - y;
+        Y = (float)brightness;
+        Y /= 255.0f;
+        X = x * (Y / y);
+        Z = z * (Y / y);
 
-    /*  Convert to RGB using Wide RGB D65 conversion
-       (THIS IS A D50 conversion currently) */
-    r = X * 1.4628067f - Y * 0.1840623f - Z * 0.2743606f;
-    g = -X * 0.5217933f + Y * 1.4472381f + Z * 0.0677227f;
-    b = X * 0.0349342f - Y * 0.0968930f + Z * 1.2884099f;
+        /*  Convert to RGB using Wide RGB D65 conversion
+           (THIS IS A D50 conversion currently) */
+        r = X * 1.4628067f - Y * 0.1840623f - Z * 0.2743606f;
+        g = -X * 0.5217933f + Y * 1.4472381f + Z * 0.0677227f;
+        b = X * 0.0349342f - Y * 0.0968930f + Z * 1.2884099f;
 
-    if (gamma_correction) {
-        /*  Apply reverse gamma correction */
-        r = r <= 0.0031308f
-            ? 12.92f * r
-            : (1.0f + 0.055f) * (float)pow((double)r, (1.0 / 2.4)) - 0.055f;
-        g = g <= 0.0031308f
-            ? 12.92f * g
-            : (1.0f + 0.055f) * (float)pow((double)g, (1.0 / 2.4)) - 0.055f;
-        b = b <= 0.0031308f
-            ? 12.92f * b
-            : (1.0f + 0.055f) * (float)pow((double)b, (1.0 / 2.4)) - 0.055f;
+        if (gamma_correction) {
+            /*  Apply reverse gamma correction */
+            r = r <= 0.0031308f
+                ? 12.92f * r
+                : (1.0f + 0.055f) * (float)pow((double)r, (1.0 / 2.4)) - 0.055f;
+            g = g <= 0.0031308f
+                ? 12.92f * g
+                : (1.0f + 0.055f) * (float)pow((double)g, (1.0 / 2.4)) - 0.055f;
+            b = b <= 0.0031308f
+                ? 12.92f * b
+                : (1.0f + 0.055f) * (float)pow((double)b, (1.0 / 2.4)) - 0.055f;
+        }
+    } else {
+        r = 0.0f;
+        g = 0.0f;
+        b = 0.0f;
     }
 
     /*  Convert the RGB values to your color object
@@ -470,6 +482,10 @@ unsigned color_rgb_from_ascii(
     uint8_t *red, uint8_t *green, uint8_t *blue, const char *name)
 {
     unsigned index = 0;
+
+    if (!name) {
+        return color_rgb_count();
+    }
 
     while (CSS_Color_RGB_Table[index].name) {
         if (strcmp(CSS_Color_RGB_Table[index].name, name) == 0) {

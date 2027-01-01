@@ -89,7 +89,9 @@ int Send_Error_To_Network(
         buffer, dest, &src, &npdu_data, invoke_id, service, error_class,
         error_code);
     bytes_sent = datalink_send_pdu(dest, &npdu_data, &buffer[0], pdu_len);
-    debug_perror("BACnetError: Failed to send PDU");
+    if (bytes_sent <= 0) {
+        debug_perror("BACnetError: Failed to send PDU");
+    }
 
     return bytes_sent;
 }

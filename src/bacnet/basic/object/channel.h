@@ -138,6 +138,9 @@ struct object_data *Object_Data(uint32_t object_instance);
 BACNET_STACK_EXPORT
 void Channel_Write_Property_Internal_Callback_Set(write_property_function cb);
 BACNET_STACK_EXPORT
+void Channel_Write_Property_Queue_Callback_Set(
+    write_property_encoded_function cb);
+BACNET_STACK_EXPORT
 void Channel_Write_Property_Notification_Add(
     struct channel_write_property_notification *notification);
 BACNET_STACK_EXPORT

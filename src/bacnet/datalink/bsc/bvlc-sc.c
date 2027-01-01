@@ -104,8 +104,8 @@ static const char *s_proprietary_payload =
 /**
  * @brief Validate BVLC-SC header options
  * @param validation_type - type of validation
- * @param received - true for the options of a received message, which may
- *  be of any type (AB.3.1.4); false for options to be sent, which must be
+ * @param received - header for options of a received message, which may
+ *  be of any type (AB.3.1.4); NULL for options to be sent, which must be
  *  of a type of AB.2.3.1 or AB.2.3.2
  * @param option_headers - pointer to the option headers
  * @param option_headers_max_len - maximum length of the option headers
@@ -119,7 +119,7 @@ static const char *s_proprietary_payload =
  */
 static bool bvlc_sc_validate_options_headers(
     BACNET_OPTION_VALIDATION_TYPE validation_type,
-    bool received,
+    BVLC_SC_DECODED_HDR *received,
     uint8_t *option_headers,
     size_t option_headers_max_len,
     size_t *out_option_headers_real_length,
@@ -131,7 +131,7 @@ static bool bvlc_sc_validate_options_headers(
     int options_len = 0;
     uint8_t flags = 0;
     uint8_t option;
-    uint16_t hdr_len;
+    uint16_t hdr_len = 0;
     bool more = false;
 
     if (!option_headers_max_len || !out_option_headers_real_length) {
@@ -147,6 +147,12 @@ static bool bvlc_sc_validate_options_headers(
 
     while (options_len < option_headers_max_len) {
         flags = option_headers[options_len];
+        /* Only a failing destination option identifies a marker in a NAK
+           (AB.2.4.1). Data options do not set it. */
+        if (received &&
+            (validation_type == BACNET_PDU_DEST_OPTION_VALIDATION)) {
+            received->error_header_marker = flags;
+        }
 
         option = flags & BVLC_SC_HEADER_OPTION_TYPE_MASK;
 
@@ -205,11 +211,9 @@ static bool bvlc_sc_validate_options_headers(
             options_len +=
                 2 /* header length */ + hdr_len /* length of data header */;
         } else {
-            /* Any other header option, such as Hello, Identity, Hint and
-               Token (AB.2.3.1) or one this implementation does not know:
-               skipped by its length. Whether one that is not understood
-               may be ignored depends on its 'Must Understand' flag, which
-               is handled where the message is processed (AB.3.1.4). */
+            /* Walk the option by its length. Check Hello below, after the
+               bounds check. The socket handles 'Must Understand' for
+               unsupported options (AB.3.1.4). */
             options_len++;
             if (flags & BVLC_SC_HEADER_DATA) {
                 if ((size_t)options_len + 2 > option_headers_max_len) {
@@ -235,6 +239,23 @@ static bool bvlc_sc_validate_options_headers(
             return false;
         }
 
+        /* AB.2.3.1.2: Hello carries one octet of peer capabilities. */
+        if (received && (option == BVLC_SC_OPTION_TYPE_HELLO)) {
+            if ((validation_type != BACNET_PDU_DEST_OPTION_VALIDATION) ||
+                ((received->bvlc_function != BVLC_SC_CONNECT_REQUEST) &&
+                 (received->bvlc_function != BVLC_SC_CONNECT_ACCEPT)) ||
+                !(flags & BVLC_SC_HEADER_DATA) || (hdr_len != 1) ||
+                (flags & BVLC_SC_HEADER_MUST_UNDERSTAND)) {
+                *error_code = ERROR_CODE_HEADER_ENCODING_ERROR;
+                *error_class = ERROR_CLASS_COMMUNICATION;
+                *error_desc_string = "Invalid Hello header option";
+                return false;
+            }
+            received->hello_received = true;
+            received->hello_capabilities =
+                option_headers[options_len - 1] & BVLC_SC_HELLO_IDENTITY_RELAY;
+        }
+
         if (out_option_header_num && (*out_option_header_num < USHRT_MAX)) {
             *out_option_header_num += 1;
         }
@@ -255,6 +276,9 @@ static bool bvlc_sc_validate_options_headers(
         return false;
     }
 
+    if (received) {
+        received->error_header_marker = 0;
+    }
     *out_option_headers_real_length = options_len;
     return true;
 }
@@ -327,7 +351,7 @@ static size_t bvlc_sc_add_option(
 
     /* ensure that user wants to add valid option */
     if (!bvlc_sc_validate_options_headers(
-            BACNET_USER_OPTION_VALIDATION, false, sc_option, sc_option_len,
+            BACNET_USER_OPTION_VALIDATION, NULL, sc_option, sc_option_len,
             &options_len, NULL, &error_code, &error_class, &err_desc)) {
         return 0;
     }
@@ -356,7 +380,7 @@ static size_t bvlc_sc_add_option(
             /* some options are already presented in message.
                Validate them at first. */
             if (!bvlc_sc_validate_options_headers(
-                    BACNET_PDU_DEST_OPTION_VALIDATION, false, &in_pdu[offs],
+                    BACNET_PDU_DEST_OPTION_VALIDATION, NULL, &in_pdu[offs],
                     in_pdu_len - offs, &options_len, NULL, &error_code,
                     &error_class, &err_desc)) {
                 return 0;
@@ -372,7 +396,7 @@ static size_t bvlc_sc_add_option(
         /* some options are already presented in message.
            Validate them at first. */
         if (!bvlc_sc_validate_options_headers(
-                vt, false, &in_pdu[offs], in_pdu_len - offs, &options_len, NULL,
+                vt, NULL, &in_pdu[offs], in_pdu_len - offs, &options_len, NULL,
                 &error_code, &error_class, &err_desc)) {
             return 0;
         }
@@ -424,6 +448,28 @@ size_t bvlc_sc_add_option_to_destination_options(
 {
     return bvlc_sc_add_option(
         false, out_pdu, out_pdu_size, pdu, pdu_size, sc_option, sc_option_len);
+}
+
+/**
+ * @brief Add Hello to a Connect-Request or Connect-Accept (AB.2.3.1.2).
+ * The stack does not relay identity information. Set all capability bits to 0.
+ * @param pdu - encoded connection message, updated in place
+ * @param capacity - size of the buffer in octets
+ * @param length - length of the encoded message
+ * @return New message length, or 0 on error.
+ */
+size_t bvlc_sc_add_hello(uint8_t *pdu, size_t capacity, size_t length)
+{
+    uint8_t hello[] = { BVLC_SC_HEADER_DATA | BVLC_SC_OPTION_TYPE_HELLO, 0, 1,
+                        0 };
+
+    if (!pdu || (length < 4) || (length > capacity) ||
+        ((pdu[0] != BVLC_SC_CONNECT_REQUEST) &&
+         (pdu[0] != BVLC_SC_CONNECT_ACCEPT))) {
+        return 0;
+    }
+    return bvlc_sc_add_option_to_destination_options(
+        pdu, capacity, pdu, length, hello, sizeof(hello));
 }
 
 /**
@@ -801,8 +847,9 @@ size_t bvlc_sc_encode_result(
 {
     size_t offs;
 
-    if (bvlc_function > (uint16_t)BVLC_SC_PROPRIETARY_MESSAGE) {
-        /* unsupported bvlc function */
+    /* A NAK echoes the rejected function even when it is unknown. */
+    if ((result_code != 1) &&
+        (bvlc_function > (uint8_t)BVLC_SC_PROPRIETARY_MESSAGE)) {
         return 0;
     }
 
@@ -842,7 +889,8 @@ size_t bvlc_sc_encode_result(
         return offs;
     }
 
-    if (pdu_len < offs + 4) {
+    /* Error Header Marker, Error Class and Error Code. */
+    if (pdu_len < offs + 5) {
         return 0;
     }
 
@@ -900,8 +948,9 @@ static bool bvlc_sc_decode_result(
 
     memset(&payload->result, 0, sizeof(payload->result));
 
-    if (packed_payload[0] > (uint8_t)BVLC_SC_PROPRIETARY_MESSAGE) {
-        /* unknown BVLC function */
+    /* Only a NAK may report an unknown function. */
+    if ((packed_payload[1] != 1) &&
+        (packed_payload[0] > (uint8_t)BVLC_SC_PROPRIETARY_MESSAGE)) {
         *error_code = ERROR_CODE_PARAMETER_OUT_OF_RANGE;
         *error_class = ERROR_CLASS_COMMUNICATION;
         *err_desc = s_result_incorrect_bvlc_function;
@@ -1821,7 +1870,7 @@ static bool bvlc_sc_decode_hdr(
 
     if (message[1] & BVLC_SC_CONTROL_DEST_OPTIONS) {
         ret = bvlc_sc_validate_options_headers(
-            BACNET_PDU_DEST_OPTION_VALIDATION, true, &message[offs],
+            BACNET_PDU_DEST_OPTION_VALIDATION, hdr, &message[offs],
             message_len - offs, &hdr_opt_len, &hdr->dest_options_num,
             error_code, error_class, err_desc);
 
@@ -1835,7 +1884,7 @@ static bool bvlc_sc_decode_hdr(
 
     if (message[1] & BVLC_SC_CONTROL_DATA_OPTIONS) {
         ret = bvlc_sc_validate_options_headers(
-            BACNET_PDU_DATA_OPTION_VALIDATION, true, &message[offs],
+            BACNET_PDU_DATA_OPTION_VALIDATION, hdr, &message[offs],
             message_len - offs, &hdr_opt_len, &hdr->data_options_num,
             error_code, error_class, err_desc);
         if (!ret) {

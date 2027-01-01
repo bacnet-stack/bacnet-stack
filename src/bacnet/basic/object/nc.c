@@ -415,7 +415,7 @@ static bool Notification_Class_Description_Write(
 
     pObject = Notification_Class_Object(wp_data->object_instance);
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Description, cstring);
             if (!status) {

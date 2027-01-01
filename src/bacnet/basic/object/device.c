@@ -3916,7 +3916,7 @@ static bool Device_Write_Property_Object_Name(
     if (len > 0) {
         if ((characterstring_encoding(&value) != CHARACTER_UTF8) ||
             (characterstring_length(&value) == 0) ||
-            (!characterstring_printable(&value))) {
+            (!characterstring_utf8_printable(&value))) {
             wp_data->error_class = ERROR_CLASS_PROPERTY;
             wp_data->error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
         } else {
@@ -4472,10 +4472,59 @@ void Device_Delete_Objects(void)
     }
 }
 
+#if defined BACNET_BACKUP_RESTORE
+struct device_backup_write_context {
+    uint32_t file_instance;
+    int32_t offset;
+    BACNET_OBJECT_TYPE object_type;
+    uint32_t object_instance;
+    bool write_failed;
+};
+
+static bool
+device_backup_record_write(const uint8_t *apdu, size_t apdu_len, void *context)
+{
+    struct device_backup_write_context *ctx =
+        (struct device_backup_write_context *)context;
+    uint32_t bytes_written = 0;
+
+    if (!ctx || !apdu || (apdu_len == 0)) {
+        return false;
+    }
+    bytes_written = bacfile_write_offset(
+        ctx->file_instance, ctx->offset, apdu, (uint32_t)apdu_len);
+    if (bytes_written != (uint32_t)apdu_len) {
+        LOG_FPRINTF(
+            DEBUG_LOG_ERROR, stderr,
+            "Device_Start_Backup: wrote %u of %u bytes to "
+            "backup file %u for object %u:%u\n",
+            bytes_written, (unsigned)apdu_len, ctx->file_instance,
+            ctx->object_type, ctx->object_instance);
+        ctx->write_failed = true;
+        return false;
+    }
+    LOG_FPRINTF(
+        DEBUG_LOG_DEBUG, stderr,
+        "Device_Start_Backup: wrote %u bytes to "
+        "backup file %u at offset %u for object %u:%u\n",
+        bytes_written, ctx->file_instance, (unsigned)ctx->offset,
+        ctx->object_type, ctx->object_instance);
+    ctx->offset += (int32_t)bytes_written;
+
+    return true;
+}
+#endif
+
 /**
  * @brief Loop through the Device object-list property and export to
  *  a file as BACnet CreateObject services with List of Initial Values
  *  for every writable property
+ * @note An object whose writable properties exceed one APDU is written as
+ *  multiple CreateObject records. The backup state is BACKUP_FAILURE when a
+ *  single property value does not fit in one APDU record, or when the backup
+ *  file does not store every byte of a record. A backup does not report
+ *  success with an incomplete image (ANSI/ASHRAE 135-2024 Clause 19,
+ *  Preparation for Backup).
  */
 void Device_Start_Backup(void)
 {
@@ -4488,12 +4537,13 @@ void Device_Start_Backup(void)
     struct special_property_list_t property_list = { 0 };
     uint8_t object_apdu[MAX_APDU] = { 0 };
     BACNET_CREATE_OBJECT_DATA create_data = { 0 };
+    struct device_backup_write_context write_ctx = { 0 };
     bool status = false;
-    int32_t len = 0, offset = 0;
-    uint32_t bytes_written = 0;
     BACNET_BACKUP_STATE *backup_state = Device_Backup_State_Value();
     uint32_t *configuration_files = Device_Configuration_Files_Value();
 
+    write_ctx.file_instance = configuration_files[0];
+    write_ctx.offset = 0;
     object_count = Device_Object_List_Count();
     LOG_FPRINTF(
         DEBUG_LOG_DEBUG, stderr,
@@ -4510,22 +4560,23 @@ void Device_Start_Backup(void)
             create_data.object_type = object_type;
             create_data.object_instance = object_instance;
             create_data.application_data_len = 0;
-            len = create_object_writable_properties_encode(
-                object_apdu, sizeof(object_apdu), &create_data,
-                property_list.Required.pList, property_list.Optional.pList,
-                property_list.Proprietary.pList, writable_properties,
-                Device_Read_Property);
-            if (len > 0) {
-                bytes_written = bacfile_write_offset(
-                    configuration_files[0], offset, &object_apdu[0],
-                    (uint32_t)len);
-                LOG_FPRINTF(
-                    DEBUG_LOG_DEBUG, stderr,
-                    "Device_Start_Backup: wrote %u bytes to "
-                    "backup file %u at offset %u for object %u:%u\n",
-                    bytes_written, configuration_files[0], (unsigned)offset,
-                    object_type, object_instance);
-                offset += bytes_written;
+            write_ctx.object_type = object_type;
+            write_ctx.object_instance = object_instance;
+            write_ctx.write_failed = false;
+            if (!create_object_writable_properties_records_encode(
+                    object_apdu, sizeof(object_apdu), &create_data,
+                    property_list.Required.pList, property_list.Optional.pList,
+                    property_list.Proprietary.pList, writable_properties,
+                    Device_Read_Property, device_backup_record_write,
+                    &write_ctx)) {
+                if (!write_ctx.write_failed) {
+                    LOG_FPRINTF(
+                        DEBUG_LOG_ERROR, stderr,
+                        "Device_Start_Backup: unable to encode object %u:%u\n",
+                        object_type, object_instance);
+                }
+                *backup_state = BACKUP_STATE_BACKUP_FAILURE;
+                return;
             }
         }
     }
@@ -4607,7 +4658,10 @@ void Device_End_Restore(void)
 }
 
 #if defined(INTRINSIC_REPORTING)
-void Device_local_reporting(void)
+/**
+ * @brief Run intrinsic reporting for each object of the current device
+ */
+static void device_local_reporting_objects(void)
 {
     struct object_functions *pObject = NULL;
     uint32_t objects_count = 0;
@@ -4615,28 +4669,6 @@ void Device_local_reporting(void)
     BACNET_OBJECT_TYPE object_type = OBJECT_NONE;
     uint32_t idx = 0;
 
-/* loop for all objects */
-#ifdef BAC_ROUTING
-    uint16_t dev_id = 0;
-    uint16_t current_dev_id = Routed_Device_Object_Index();
-    for (dev_id = 0; dev_id < Get_Num_Managed_Devices(); dev_id++) {
-        Set_Routed_Device_Object_Index(dev_id);
-        objects_count = Device_Object_List_Count();
-        for (idx = 1; idx <= objects_count; idx++) {
-            Device_Object_List_Identifier(idx, &object_type, &object_instance);
-            pObject = Device_Object_Functions_Find(object_type);
-            if (pObject != NULL) {
-                if (pObject->Object_Valid_Instance &&
-                    pObject->Object_Valid_Instance(object_instance)) {
-                    if (pObject->Object_Intrinsic_Reporting) {
-                        pObject->Object_Intrinsic_Reporting(object_instance);
-                    }
-                }
-            }
-        }
-    }
-    Set_Routed_Device_Object_Index(current_dev_id);
-#else
     objects_count = Device_Object_List_Count();
     for (idx = 1; idx <= objects_count; idx++) {
         Device_Object_List_Identifier(idx, &object_type, &object_instance);
@@ -4650,6 +4682,27 @@ void Device_local_reporting(void)
             }
         }
     }
+}
+
+void Device_local_reporting(void)
+{
+#ifdef BAC_ROUTING
+    uint16_t dev_id = 0;
+    uint16_t current_dev_id = 0;
+
+    if (Device_Router_Mode) {
+        current_dev_id = Routed_Device_Object_Index();
+        for (dev_id = 0; dev_id < Get_Num_Managed_Devices(); dev_id++) {
+            Set_Routed_Device_Object_Index(dev_id);
+            device_local_reporting_objects();
+        }
+        Set_Routed_Device_Object_Index(current_dev_id);
+    } else {
+        /* This device is not a gateway. Scan its objects once. */
+        device_local_reporting_objects();
+    }
+#else
+    device_local_reporting_objects();
 #endif
 }
 #endif

@@ -4571,11 +4571,16 @@ static bool Network_Port_Object_Name_Write(
 
     index = Network_Port_Instance_To_Index(wp_data->object_instance);
     if (index < BACNET_NETWORK_PORTS_MAX) {
-        status = bacnet_character_cstring_from_characterstring_strdup(
-            &Object_List[index].Object_Name, cstring);
-        if (!status) {
+        if (characterstring_utf8_printable(cstring)) {
+            status = bacnet_character_cstring_from_characterstring_strdup(
+                &Object_List[index].Object_Name, cstring);
+            if (!status) {
+                wp_data->error_class = ERROR_CLASS_PROPERTY;
+                wp_data->error_code = ERROR_CODE_NO_SPACE_TO_WRITE_PROPERTY;
+            }
+        } else {
             wp_data->error_class = ERROR_CLASS_PROPERTY;
-            wp_data->error_code = ERROR_CODE_NO_SPACE_TO_WRITE_PROPERTY;
+            wp_data->error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
         }
     } else {
         wp_data->error_class = ERROR_CLASS_PROPERTY;
@@ -4593,11 +4598,16 @@ static bool Network_Port_Description_Write(
 
     index = Network_Port_Instance_To_Index(wp_data->object_instance);
     if (index < BACNET_NETWORK_PORTS_MAX) {
-        status = bacnet_character_cstring_from_characterstring_strdup(
-            &Object_List[index].Description, cstring);
-        if (!status) {
+        if (characterstring_utf8_printable(cstring)) {
+            status = bacnet_character_cstring_from_characterstring_strdup(
+                &Object_List[index].Description, cstring);
+            if (!status) {
+                wp_data->error_class = ERROR_CLASS_PROPERTY;
+                wp_data->error_code = ERROR_CODE_NO_SPACE_TO_WRITE_PROPERTY;
+            }
+        } else {
             wp_data->error_class = ERROR_CLASS_PROPERTY;
-            wp_data->error_code = ERROR_CODE_NO_SPACE_TO_WRITE_PROPERTY;
+            wp_data->error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
         }
     } else {
         wp_data->error_class = ERROR_CLASS_PROPERTY;

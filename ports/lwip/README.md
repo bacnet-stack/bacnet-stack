@@ -8,39 +8,48 @@ library that is released with Ubuntu.
 
 ## Integration Hints
 
-Developer must set the IP address, netmask, and UDP port into the BACnet/IP module.
+Set the IP address, the subnet prefix, and the UDP port before `bip_init()`.
+The UDP port in `BACNET_IP_ADDRESS` is host byte order.
+`bip_init()` reads the prefix from `netif_default` when the prefix is still zero.
 
-Integration used a main loop bare metal design, shown here as an example.
+```c
+static uint8_t prefix_from_netmask(uint32_t mask)
+{
+    uint8_t prefix = 0;
 
-    int main(void)
-    {
-        static bool valid_ip_address = false;
-        static bool bacnet_ip_initialized = false;
-
-        bacnet_init();
-        LwIP_Init();
-        /* Infinite loop */
-        for (;;) {
-            /* Periodic tasks */
-            LwIP_Periodic_Handler();
-            /* Run when there is a valid IP address */
-            if (netif.ip_addr.addr != 0) {
-                if (!valid_ip_address) {
-                    valid_ip_address = true;
-                    bip_set_addr(netif.ip_addr.addr);
-                    bip_set_broadcast_addr(
-                        (netif.ip_addr.addr & netif.netmask.addr) |
-                        (~netif.netmask.addr));
-                } else {
-                    if (bacnet_ip_initialized) {
-                        bacnet_task();
-                    } else {
-                        bip_init(NULL);
-                        bacnet_ip_initialized = true;
-                    }
-                }
-            } else {
-                valid_ip_address = false;
-            }
-        }
+    mask = lwip_ntohl(mask);
+    while ((mask & 0x80000000UL) != 0) {
+        prefix++;
+        mask <<= 1;
     }
+    if (mask != 0) {
+        return 0;
+    }
+
+    return prefix;
+}
+
+static void bacnet_ip_from_netif(struct netif *nif)
+{
+    BACNET_IP_ADDRESS addr = { 0 };
+    const ip4_addr_t *ip = netif_ip4_addr(nif);
+    const ip4_addr_t *mask = netif_ip4_netmask(nif);
+    uint32_t ip_host = lwip_ntohl(ip4_addr_get_u32(ip));
+    uint32_t mask_host = lwip_ntohl(ip4_addr_get_u32(mask));
+    uint32_t broadcast = (ip_host & mask_host) | ~mask_host;
+
+    addr.address[0] = (uint8_t)(ip_host >> 24);
+    addr.address[1] = (uint8_t)(ip_host >> 16);
+    addr.address[2] = (uint8_t)(ip_host >> 8);
+    addr.address[3] = (uint8_t)ip_host;
+    addr.port = 0xBAC0;
+    bip_set_addr(&addr);
+    bip_set_port(0xBAC0);
+    addr.address[0] = (uint8_t)(broadcast >> 24);
+    addr.address[1] = (uint8_t)(broadcast >> 16);
+    addr.address[2] = (uint8_t)(broadcast >> 8);
+    addr.address[3] = (uint8_t)broadcast;
+    bip_set_broadcast_addr(&addr);
+    bip_set_subnet_prefix(prefix_from_netmask(ip4_addr_get_u32(mask)));
+}
+```

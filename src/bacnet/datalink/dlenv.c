@@ -813,7 +813,7 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     }
     bacfile_pathname_set(
         BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, filename_ca_1_cert);
-    bacfile_pathname_locked_set(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, true);
+    bacfile_delete_locked_set(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, true);
     dlenv_bsc_allow_cert_parent_dir(filename_ca_1_cert);
     debug_log_fprintf(
         DEBUG_LOG_DEBUG, stderr, "Issuer Certificate 1 file %u path=%s\n",
@@ -831,8 +831,7 @@ void dlenv_network_port_bsc_init(uint32_t instance)
         }
         bacfile_pathname_set(
             BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, filename_ca_2_cert);
-        bacfile_pathname_locked_set(
-            BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, true);
+        bacfile_delete_locked_set(BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, true);
         dlenv_bsc_allow_cert_parent_dir(filename_ca_2_cert);
         debug_log_fprintf(
             DEBUG_LOG_DEBUG, stderr, "Issuer Certificate 2 file %u path=%s\n",
@@ -856,8 +855,7 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     }
     bacfile_pathname_set(
         BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, filename_cert);
-    bacfile_pathname_locked_set(
-        BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, true);
+    bacfile_delete_locked_set(BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, true);
     dlenv_bsc_allow_cert_parent_dir(filename_cert);
     debug_log_fprintf(
         DEBUG_LOG_DEBUG, stderr, "Operational Certificate file %u path=%s\n",

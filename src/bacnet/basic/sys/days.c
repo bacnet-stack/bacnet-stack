@@ -111,22 +111,30 @@ uint16_t days_of_year_remaining(uint16_t year, uint8_t month, uint8_t day)
 /**
  * Converts days of year into date (year, month, day)
  *
- * @param days - number of days of the year (1..365)
+ * @param days - number of days of the year (1..365, or 1..366 in a leap year)
  * @param year - years after Christ birth (0..9999 AD)
- * @param pMonth - months (1=Jan...12=Dec)
- * @param pDay - day of month (1-31)
+ * @param pMonth - months (1=Jan...12=Dec), or 0 if days is out of range
+ * @param pDay - day of month (1-31), or 0 if days is out of range
  */
 void days_of_year_to_month_day(
     uint32_t days, uint16_t year, uint8_t *pMonth, uint8_t *pDay)
 {
     uint8_t month = 1;
     uint8_t day = 0;
+    uint32_t month_days = 0;
 
-    while (days > (uint32_t)days_per_month(year, month)) {
-        days -= days_per_month(year, month);
-        month++;
+    if ((days == 0) || (days > days_per_year(year))) {
+        month = 0;
+        day = 0;
+    } else {
+        month_days = (uint32_t)days_per_month(year, month);
+        while ((month < 12) && (days > month_days)) {
+            days -= month_days;
+            month++;
+            month_days = (uint32_t)days_per_month(year, month);
+        }
+        day = (uint8_t)days;
     }
-    day = (uint8_t)(day + days);
 
     if (pMonth) {
         *pMonth = month;

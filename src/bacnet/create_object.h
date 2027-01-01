@@ -94,6 +94,17 @@ typedef uint32_t (*create_object_function)(uint32_t object_instance);
  */
 typedef bool (*create_object_approve_function)(BACNET_CREATE_OBJECT_DATA *data);
 
+/**
+ * @brief Callback function to store each encoded CreateObject backup record
+ * @ingroup ObjHelpers
+ * @param apdu [in] Encoded CreateObject service request bytes
+ * @param apdu_len [in] Number of bytes in @a apdu
+ * @param context [in,out] Caller context pointer
+ * @return true if the record was stored, false to abort encoding
+ */
+typedef bool (*create_object_record_write_function)(
+    const uint8_t *apdu, size_t apdu_len, void *context);
+
 #ifdef __cplusplus
 extern "C" {
 #endif /* __cplusplus */
@@ -180,6 +191,18 @@ int create_object_writable_properties_encode(
     const int32_t *proprietary_properties,
     const int32_t *writable_properties,
     read_property_function read_property);
+BACNET_STACK_EXPORT
+bool create_object_writable_properties_records_encode(
+    uint8_t *apdu,
+    size_t apdu_size,
+    BACNET_CREATE_OBJECT_DATA *data,
+    const int32_t *required_properties,
+    const int32_t *optional_properties,
+    const int32_t *proprietary_properties,
+    const int32_t *writable_properties,
+    read_property_function read_property,
+    create_object_record_write_function record_write,
+    void *context);
 
 #ifdef __cplusplus
 }

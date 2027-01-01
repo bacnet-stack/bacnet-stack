@@ -1267,7 +1267,7 @@ static void test_Device_Create_Object_Limits(void)
 }
 
 #if defined(BACNET_BACKUP_RESTORE)
-static uint8_t Test_Restore_Buffer[MAX_APDU];
+static uint8_t Test_Restore_Buffer[MAX_APDU * 8];
 static size_t Test_Restore_Buffer_Len = 0;
 
 static size_t test_restore_file_size(const char *pathname)
@@ -1384,6 +1384,248 @@ static void test_Device_End_Restore_Create_Failure(void)
     bacfile_read_stream_data_callback_set(NULL);
     Device_Delete_Objects();
 }
+
+static size_t Test_Backup_Bytes;
+static bool Test_Backup_Limit_Writes;
+static size_t Test_Backup_Write_Limit;
+static unsigned Test_Backup_Write_Count;
+static bool Test_Backup_Store_Data;
+
+static size_t test_backup_file_write(
+    const char *pathname,
+    int32_t offset,
+    const uint8_t *buffer,
+    size_t buffer_size)
+{
+    size_t written = buffer_size;
+
+    (void)pathname;
+    Test_Backup_Write_Count++;
+    if (Test_Backup_Limit_Writes && (written > Test_Backup_Write_Limit)) {
+        written = Test_Backup_Write_Limit;
+    }
+    if (Test_Backup_Store_Data && (offset >= 0) &&
+        ((size_t)offset + written <= sizeof(Test_Restore_Buffer))) {
+        memcpy(&Test_Restore_Buffer[offset], buffer, written);
+        if ((size_t)offset + written > Test_Restore_Buffer_Len) {
+            Test_Restore_Buffer_Len = (size_t)offset + written;
+        }
+    }
+    Test_Backup_Bytes += written;
+
+    return written;
+}
+
+/**
+ * @brief Test Device_Start_Backup marks failure when the record of an
+ *  object does not fit in the APDU, instead of leaving the object out
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(device_tests, test_Device_Start_Backup_Record_Overflow)
+#else
+static void test_Device_Start_Backup_Record_Overflow(void)
+#endif
+{
+    const uint32_t config_file = 7;
+    const uint32_t large_file = 8;
+    /* the longest string that a CharacterString can hold */
+    char description[MAX_CHARACTER_STRING_BYTES] = { 0 };
+
+    Device_Init(NULL);
+    Device_Delete_Objects();
+    bacfile_create(config_file);
+    bacfile_pathname_set(config_file, "test-backup.bin");
+    bacfile_write_stream_data_callback_set(test_backup_file_write);
+    Device_Configuration_File_Set(0, config_file);
+    zassert_equal(bacfile_create(large_file), large_file, NULL);
+
+    /* the records of all the objects fit */
+    Test_Backup_Bytes = 0;
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_PERFORMING_A_BACKUP,
+        NULL);
+    zassert_true(Test_Backup_Bytes > 0, NULL);
+
+    /* the Description is too large for the record of the File object */
+    memset(description, 'D', sizeof(description) - 1);
+    zassert_true(bacfile_description_set(large_file, description), NULL);
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_BACKUP_FAILURE, NULL);
+
+    /* the next backup works again when the record fits */
+    zassert_true(bacfile_description_set(large_file, "short"), NULL);
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_PERFORMING_A_BACKUP,
+        NULL);
+
+    /* Cleanup */
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Configuration_File_Set(0, 0);
+    bacfile_write_stream_data_callback_set(NULL);
+    Device_Delete_Objects();
+}
+
+/**
+ * @brief Test Device_Start_Backup marks failure when the backup file
+ *  does not store the whole record
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(device_tests, test_Device_Start_Backup_Short_Write)
+#else
+static void test_Device_Start_Backup_Short_Write(void)
+#endif
+{
+    const uint32_t config_file = 7;
+
+    Device_Init(NULL);
+    Device_Delete_Objects();
+    bacfile_create(config_file);
+    bacfile_write_stream_data_callback_set(NULL);
+    Device_Configuration_File_Set(0, config_file);
+    Test_Backup_Limit_Writes = false;
+    Test_Backup_Bytes = 0;
+    Test_Backup_Write_Count = 0;
+
+    /* a configuration File with no pathname stores nothing */
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_BACKUP_FAILURE, NULL);
+    zassert_equal(Test_Backup_Write_Count, 0, NULL);
+
+    /* a write that stores no bytes fails the backup */
+    bacfile_pathname_set(config_file, "test-backup.bin");
+    bacfile_write_stream_data_callback_set(test_backup_file_write);
+    Test_Backup_Write_Limit = 0;
+    Test_Backup_Limit_Writes = true;
+    Test_Backup_Bytes = 0;
+    Test_Backup_Write_Count = 0;
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_BACKUP_FAILURE, NULL);
+    zassert_equal(Test_Backup_Write_Count, 1, NULL);
+    zassert_equal(Test_Backup_Bytes, 0, NULL);
+
+    /* a write that stores fewer bytes than the record fails the backup */
+    Test_Backup_Write_Limit = 1;
+    Test_Backup_Bytes = 0;
+    Test_Backup_Write_Count = 0;
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_BACKUP_FAILURE, NULL);
+    zassert_equal(Test_Backup_Write_Count, 1, NULL);
+    zassert_equal(Test_Backup_Bytes, 1, NULL);
+
+    /* a complete write lets the next backup succeed */
+    Test_Backup_Limit_Writes = false;
+    Test_Backup_Bytes = 0;
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_PERFORMING_A_BACKUP,
+        NULL);
+    zassert_true(Test_Backup_Bytes > 1, NULL);
+
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Configuration_File_Set(0, 0);
+    bacfile_write_stream_data_callback_set(NULL);
+    Test_Backup_Limit_Writes = false;
+    Device_Delete_Objects();
+}
+
+/**
+ * @brief Test Device_Start_Backup and Device_End_Restore round trip when an
+ *  object has a long Description that requires multiple CreateObject records
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(device_tests, test_Device_Backup_Restore_Long_Description)
+#else
+static void test_Device_Backup_Restore_Long_Description(void)
+#endif
+{
+    const uint32_t config_file = 7;
+    const uint32_t large_file = 8;
+    char description[MAX_CHARACTER_STRING_BYTES] = { 0 };
+    size_t long_len = 0;
+    unsigned short_writes = 0;
+    unsigned long_writes = 0;
+
+    if (MAX_APDU <= 64) {
+        return;
+    }
+    long_len = MAX_APDU - 51;
+    if (long_len >= sizeof(description)) {
+        long_len = sizeof(description) - 1;
+    }
+
+    Device_Init(NULL);
+    Device_Delete_Objects();
+    bacfile_create(config_file);
+    bacfile_pathname_set(config_file, "test-backup.bin");
+    bacfile_write_stream_data_callback_set(test_backup_file_write);
+    bacfile_file_size_callback_set(test_restore_file_size);
+    bacfile_read_stream_data_callback_set(test_restore_file_read);
+    Device_Configuration_File_Set(0, config_file);
+    zassert_equal(bacfile_create(large_file), large_file, NULL);
+
+    /* Baseline backup with short description */
+    zassert_true(bacfile_description_set(large_file, "short"), NULL);
+    Test_Backup_Limit_Writes = false;
+    Test_Backup_Store_Data = false;
+    Test_Backup_Bytes = 0;
+    Test_Backup_Write_Count = 0;
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_PERFORMING_A_BACKUP,
+        NULL);
+    short_writes = Test_Backup_Write_Count;
+
+    /* Backup with a long Description splits the object across >1 record */
+    memset(description, 'L', long_len);
+    description[long_len] = '\0';
+    zassert_true(bacfile_description_set(large_file, description), NULL);
+    zassert_true(bacfile_archive_set(large_file, true), NULL);
+    Test_Restore_Buffer_Len = 0;
+    Test_Backup_Store_Data = true;
+    Test_Backup_Bytes = 0;
+    Test_Backup_Write_Count = 0;
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Start_Backup();
+    zassert_equal(
+        Device_Backup_And_Restore_State(), BACKUP_STATE_PERFORMING_A_BACKUP,
+        NULL);
+    long_writes = Test_Backup_Write_Count;
+    zassert_true(long_writes > short_writes, NULL);
+    zassert_true(Test_Restore_Buffer_Len > MAX_APDU, NULL);
+
+    /* Restore recreates the object and preserves both long Description and
+       Archive across the split CreateObject records */
+    Device_Start_Restore();
+    Device_End_Restore();
+    zassert_equal(Device_Backup_And_Restore_State(), BACKUP_STATE_IDLE, NULL);
+    zassert_true(bacfile_valid_instance(large_file), NULL);
+    zassert_true(bacfile_archive(large_file), NULL);
+    zassert_not_null(bacfile_description(large_file), NULL);
+    zassert_equal(
+        strcmp(bacfile_description(large_file), description), 0, NULL);
+
+    /* Cleanup */
+    Test_Backup_Store_Data = false;
+    Test_Restore_Buffer_Len = 0;
+    Device_Backup_And_Restore_State_Set(BACKUP_STATE_IDLE);
+    Device_Configuration_File_Set(0, 0);
+    bacfile_write_stream_data_callback_set(NULL);
+    bacfile_file_size_callback_set(NULL);
+    bacfile_read_stream_data_callback_set(NULL);
+    Device_Delete_Objects();
+}
 #endif
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -1405,7 +1647,10 @@ void test_main(void)
         ztest_unit_test(test_Device_Backup_Failure_Timeout_Configuration_File),
         ztest_unit_test(test_Device_Write_Property_Empty_Payload),
         ztest_unit_test(test_Device_Create_Object_Limits),
-        ztest_unit_test(test_Device_End_Restore_Create_Failure));
+        ztest_unit_test(test_Device_End_Restore_Create_Failure),
+        ztest_unit_test(test_Device_Start_Backup_Record_Overflow),
+        ztest_unit_test(test_Device_Start_Backup_Short_Write),
+        ztest_unit_test(test_Device_Backup_Restore_Long_Description));
 #elif defined(BACDL_MSTP)
     ztest_test_suite(
         device_tests, ztest_unit_test(testDevice),

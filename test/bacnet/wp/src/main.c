@@ -597,6 +597,48 @@ static void testWritePropertyBitStringDecode(void)
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(wp_tests, testWritePropertyStringValid)
+#else
+static void testWritePropertyStringValid(void)
+#endif
+{
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    BACNET_APPLICATION_DATA_VALUE value = { 0 };
+    const char *utf8_printable = "B\xC3\xBCro \xE6\xB8\xA9\xE5\xBA\xA6";
+    const char *c0_control = "line1\nline2";
+    const char *c1_control = "bad\xC2\x80";
+
+    value.tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
+    /* non-ASCII printable UTF-8 accepted by both helpers */
+    zassert_true(
+        characterstring_init_ansi(&value.type.Character_String, utf8_printable),
+        NULL);
+    zassert_true(write_property_string_valid(&wp_data, &value, 0), NULL);
+    zassert_true(write_property_empty_string_valid(&wp_data, &value, 0), NULL);
+    /* empty accepted only by empty-string helper */
+    zassert_true(
+        characterstring_init_ansi(&value.type.Character_String, ""), NULL);
+    zassert_false(write_property_string_valid(&wp_data, &value, 0), NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+    zassert_true(write_property_empty_string_valid(&wp_data, &value, 0), NULL);
+    /* C0 and C1 control characters rejected by both helpers */
+    zassert_true(
+        characterstring_init_ansi(&value.type.Character_String, c0_control),
+        NULL);
+    zassert_false(write_property_string_valid(&wp_data, &value, 0), NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+    zassert_false(write_property_empty_string_valid(&wp_data, &value, 0), NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+    zassert_true(
+        characterstring_init_ansi(&value.type.Character_String, c1_control),
+        NULL);
+    zassert_false(write_property_string_valid(&wp_data, &value, 0), NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+    zassert_false(write_property_empty_string_valid(&wp_data, &value, 0), NULL);
+    zassert_equal(wp_data.error_code, ERROR_CODE_VALUE_OUT_OF_RANGE, NULL);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(wp_tests, NULL, NULL, NULL, NULL, NULL);
 #else
 void test_main(void)
@@ -609,7 +651,8 @@ void test_main(void)
         ztest_unit_test(testWritePropertyBooleanDecode),
         ztest_unit_test(testWritePropertyRealDecode),
         ztest_unit_test(testWritePropertyBitStringDecode),
-        ztest_unit_test(testWritePropertyCharacterStringDecode));
+        ztest_unit_test(testWritePropertyCharacterStringDecode),
+        ztest_unit_test(testWritePropertyStringValid));
     ztest_run_test_suite(wp_tests);
 }
 #endif

@@ -164,6 +164,49 @@ static void testGetEventInformationAck(void)
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(getevent_tests, testGetEventInformationAckEmpty)
+#else
+static void testGetEventInformationAckEmpty(void)
+#endif
+{
+    uint8_t apdu[480] = { 0 };
+    int len = 0, apdu_len = 0, null_len = 0;
+    uint8_t invoke_id = 1;
+    uint8_t test_invoke_id = 0;
+    BACNET_GET_EVENT_INFORMATION_DATA test_event_data[1] = { 0 };
+    bool test_moreEvents = true;
+
+    getevent_information_link_array(
+        &test_event_data[0], ARRAY_SIZE(test_event_data));
+    /* an ACK with no event summaries, and without more events */
+    len = getevent_ack_encode_apdu_init(&apdu[0], sizeof(apdu), invoke_id);
+    zassert_not_equal(len, 0, NULL);
+    zassert_not_equal(len, -1, NULL);
+    apdu_len = len;
+    len = getevent_ack_encode_apdu_end(
+        &apdu[apdu_len], sizeof(apdu) - apdu_len, false);
+    zassert_not_equal(len, 0, NULL);
+    zassert_not_equal(len, -1, NULL);
+    apdu_len += len;
+    null_len = getevent_ack_decode_apdu(&apdu[0], apdu_len, NULL, NULL, NULL);
+    len = getevent_ack_decode_apdu(
+        &apdu[0], apdu_len, &test_invoke_id, &test_event_data[0],
+        &test_moreEvents);
+    zassert_equal(null_len, len, "null_len=%d len=%d", null_len, len);
+    zassert_not_equal(len, BACNET_STATUS_ERROR, NULL);
+    zassert_equal(test_invoke_id, invoke_id, NULL);
+    zassert_false(test_moreEvents, NULL);
+    zassert_equal(
+        test_event_data[0].objectIdentifier.type, MAX_BACNET_OBJECT_TYPE, NULL);
+    zassert_is_null(test_event_data[0].next, NULL);
+    while (apdu_len) {
+        apdu_len--;
+        len = getevent_ack_decode_apdu(&apdu[0], apdu_len, NULL, NULL, NULL);
+        zassert_equal(len, BACNET_STATUS_ERROR, NULL);
+    }
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
 ZTEST(getevent_tests, testGetEventInformation)
 #else
 static void testGetEventInformation(void)
@@ -212,7 +255,8 @@ void test_main(void)
 {
     ztest_test_suite(
         getevent_tests, ztest_unit_test(testGetEventInformation),
-        ztest_unit_test(testGetEventInformationAck));
+        ztest_unit_test(testGetEventInformationAck),
+        ztest_unit_test(testGetEventInformationAckEmpty));
 
     ztest_run_test_suite(getevent_tests);
 }

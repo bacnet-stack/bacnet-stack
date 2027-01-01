@@ -259,6 +259,9 @@ int main(void)
     for (i = 0; i < ARRAY_SIZE(Static_Files); i++) {
         bacfile_create(1 + i);
         bacfile_pathname_set(1 + i, Static_Files[i].pathname);
+        /* a client cannot bind a File object to a file again after it
+           deletes the object, so do not allow the delete */
+        bacfile_delete_locked_set(1 + i, true);
         bacfile_read_only_set(1 + i, true);
         bacfile_sramfs_add(&Static_Files[i]);
         Program_UBASIC_Create(1 + i, &UBASIC_Data[i], Static_Files[i].data);

@@ -1023,6 +1023,105 @@ bool characterstring_valid(const BACNET_CHARACTER_STRING *char_string)
 }
 
 /**
+ * @brief Check if a UTF-8 byte sequence contains only printable Unicode
+ *  scalar values.
+ * @details Rejects invalid UTF-8, surrogates (U+D800 to U+DFFF), values
+ *  above U+10FFFF, 5-byte and 6-byte sequences, and control characters:
+ *  C0 (U+0000 to U+001F), DEL (U+007F), and C1 (U+0080 to U+009F).
+ *  Unlike characterstring_printable(), non-ASCII printable characters
+ *  such as accented letters, CJK text, and symbols are accepted.
+ * @param str Pointer to the UTF-8 byte string.
+ * @param length Count of bytes to check.
+ * @return true if the string is empty or every character is a printable
+ *  Unicode scalar value, false otherwise.
+ */
+bool utf8_isprintable(const char *str, size_t length)
+{
+    const unsigned char *bytes = (const unsigned char *)str;
+    size_t i = 0;
+    unsigned char lead;
+    uint32_t code_point;
+    size_t width;
+
+    if (length == 0) {
+        return true;
+    }
+    if (!str) {
+        return false;
+    }
+    if (!utf8_isvalid(str, length)) {
+        return false;
+    }
+    while (i < length) {
+        lead = bytes[i];
+        if (lead < 0x80U) {
+            width = 1;
+            code_point = lead;
+        } else if ((lead & 0xE0U) == 0xC0U) {
+            width = 2;
+            if ((i + width) > length) {
+                return false;
+            }
+            if ((bytes[i + 1] & 0xC0U) != 0x80U) {
+                return false;
+            }
+            code_point = ((uint32_t)(lead & 0x1FU) << 6) |
+                (uint32_t)(bytes[i + 1] & 0x3FU);
+            if (code_point < 0x80U) {
+                return false;
+            }
+        } else if ((lead & 0xF0U) == 0xE0U) {
+            width = 3;
+            if ((i + width) > length) {
+                return false;
+            }
+            if (((bytes[i + 1] & 0xC0U) != 0x80U) ||
+                ((bytes[i + 2] & 0xC0U) != 0x80U)) {
+                return false;
+            }
+            code_point = ((uint32_t)(lead & 0x0FU) << 12) |
+                ((uint32_t)(bytes[i + 1] & 0x3FU) << 6) |
+                (uint32_t)(bytes[i + 2] & 0x3FU);
+            if (code_point < 0x800U) {
+                return false;
+            }
+        } else if ((lead & 0xF8U) == 0xF0U) {
+            width = 4;
+            if ((i + width) > length) {
+                return false;
+            }
+            if (((bytes[i + 1] & 0xC0U) != 0x80U) ||
+                ((bytes[i + 2] & 0xC0U) != 0x80U) ||
+                ((bytes[i + 3] & 0xC0U) != 0x80U)) {
+                return false;
+            }
+            code_point = ((uint32_t)(lead & 0x07U) << 18) |
+                ((uint32_t)(bytes[i + 1] & 0x3FU) << 12) |
+                ((uint32_t)(bytes[i + 2] & 0x3FU) << 6) |
+                (uint32_t)(bytes[i + 3] & 0x3FU);
+            if (code_point < 0x10000U) {
+                return false;
+            }
+        } else {
+            /* a 5-byte or 6-byte sequence is not a Unicode scalar value */
+            return false;
+        }
+        if ((code_point > 0x10FFFFU) ||
+            ((code_point >= 0xD800U) && (code_point <= 0xDFFFU))) {
+            return false;
+        }
+        /* C0, DEL, and C1 are not printable */
+        if ((code_point < 0x20U) || (code_point == 0x7FU) ||
+            ((code_point >= 0x80U) && (code_point <= 0x9FU))) {
+            return false;
+        }
+        i += width;
+    }
+
+    return true;
+}
+
+/**
  * Check if the character string is valid or not.
  *
  * @param char_string  Pointer to the character string.
@@ -1039,6 +1138,28 @@ bool characterstring_utf8_valid(const BACNET_CHARACTER_STRING *char_string)
             if (utf8_isvalid(char_string->value, char_string->length)) {
                 valid = true;
             }
+        }
+    }
+
+    return valid;
+}
+
+/**
+ * @brief Check if a BACnet character string is printable UTF-8.
+ * @details Verifies that the encoding is CHARACTER_UTF8, the length fits
+ *  within CHARACTER_STRING_CAPACITY, and every character is a printable
+ *  Unicode scalar value (see utf8_isprintable()).
+ * @param char_string Pointer to the character string.
+ * @return true if the string is printable UTF-8, false otherwise.
+ */
+bool characterstring_utf8_printable(const BACNET_CHARACTER_STRING *char_string)
+{
+    bool valid = false;
+
+    if (char_string) {
+        if ((char_string->encoding == CHARACTER_UTF8) &&
+            (char_string->length <= CHARACTER_STRING_CAPACITY)) {
+            valid = utf8_isprintable(char_string->value, char_string->length);
         }
     }
 

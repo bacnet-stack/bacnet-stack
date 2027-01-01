@@ -1208,10 +1208,36 @@ static void control_c_hooks(void)
 
 #ifndef FUZZING
 /**
+ * @brief Print the usage of this program
+ * @param filename [in] The name of this program
+ */
+static void print_usage(const char *filename)
+{
+    printf("Usage: %s [device-instance]\n", filename);
+    printf("       [--version][--help]\n");
+}
+
+/**
+ * @brief Print the description and the examples of this program
+ * @param filename [in] The name of this program
+ */
+static void print_help(const char *filename)
+{
+    printf("Simulate a BACnet router between BACnet/IP and BACnet/IPv6\n"
+           "device-instance:\n"
+           "BACnet Device Object Instance number of the router.\n"
+           "\nExample:\n");
+    printf(
+        "To simulate the router as Device 123, use the following command:\n"
+        "%s 123\n",
+        filename);
+}
+
+/**
  * Main function of simple router demo.
  *
  * @param argc [in] Arg count.
- * @param argv [in] Takes one argument: the Device Instance #.
+ * @param argv [in] Takes the Device Instance #, or --version or --help.
  * @return 0 on success.
  */
 int main(int argc, char *argv[])
@@ -1224,6 +1250,11 @@ int main(int argc, char *argv[])
     uint32_t elapsed_seconds = 0;
 
     filename = filename_remove_path(argv[0]);
+    if ((argc > 1) && (strcmp(argv[1], "--help") == 0)) {
+        print_usage(filename);
+        print_help(filename);
+        return 0;
+    }
     if ((argc > 1) && (strcmp(argv[1], "--version") == 0)) {
         printf("%s %s\n", filename, BACNET_VERSION_TEXT);
         printf("Copyright (C) 2016 by Steve Karg.\n"

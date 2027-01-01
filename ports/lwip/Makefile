@@ -2,6 +2,8 @@
 
 # Executable file name
 TARGET = bip-lwip
+TEST_BIN = bip-lwip-test
+TEST_SRC = ../../test/ports/lwip/src/main.c
 
 SRC = bip.c
 
@@ -12,12 +14,16 @@ CFLAGS += -I$(LWIP_DIR) -I$(BACNET_DIR)
 
 OBJS += ${SRC:.c=.o}
 
-all: Makefile $(TARGET)
+all: Makefile $(TARGET) $(TEST_BIN)
+	./$(TEST_BIN)
 
 lib: $(TARGET)
 
 $(TARGET): $(OBJS) Makefile
 	${AR} rcs $@ $(OBJS)
+
+$(TEST_BIN): $(OBJS) $(TEST_SRC)
+	$(CC) $(CFLAGS) -o $@ $(TEST_SRC) $(OBJS)
 
 .c.o:
 	${CC} -c ${CFLAGS} $*.c -o $@
@@ -29,7 +35,7 @@ depend:
 
 .PHONY: clean
 clean:
-	-rm -f core ${TARGET} ${OBJS} $(TARGET).map
+	-rm -f core ${TARGET} ${OBJS} $(TARGET).map $(TEST_BIN)
 
 .PHONY: include
 include: .depend

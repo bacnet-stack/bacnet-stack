@@ -404,6 +404,16 @@ int main(int argc, char *argv[])
     /* setup my info */
     address_init();
     if (specific_address) {
+        if ((dnet < 0) || (dnet > BACNET_BROADCAST_NETWORK)) {
+            if (adr.len && mac.len) {
+                dnet = BACNET_BROADCAST_NETWORK;
+            } else if (mac.len) {
+                /* a MAC address without a network is on the local network */
+                dnet = 0;
+            } else {
+                dnet = BACNET_BROADCAST_NETWORK;
+            }
+        }
         bacnet_address_init(&dest, &mac, dnet, &adr);
         address_add(Target_Device_Object_Instance, MAX_APDU, &dest);
     }
@@ -467,7 +477,9 @@ int main(int argc, char *argv[])
             }
             if (mstimer_expired(&apdu_timer)) {
                 if (repeat_forever || retry_count) {
-                    Send_APDU_To_Network(&dest, APDU_Buf, APDU_Buf_Len);
+                    /* the address that was given, or that the Who-Is bound */
+                    Send_APDU_To_Network(
+                        &Target_Address, APDU_Buf, APDU_Buf_Len);
                     retry_count--;
                 } else {
                     break;

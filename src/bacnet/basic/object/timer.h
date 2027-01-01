@@ -191,6 +191,9 @@ void Timer_Task(uint32_t object_instance, uint16_t milliseconds);
 BACNET_STACK_EXPORT
 void Timer_Write_Property_Internal_Callback_Set(write_property_function cb);
 BACNET_STACK_EXPORT
+void Timer_Write_Property_Queue_Callback_Set(
+    write_property_encoded_function cb);
+BACNET_STACK_EXPORT
 void Timer_Write_Property_Notification_Add(
     struct timer_write_property_notification *notification);
 BACNET_STACK_EXPORT

@@ -930,16 +930,266 @@ bool create_object_process(
 }
 
 /**
+ * @brief Report a ReadProperty abort during backup encoding.
+ * @param len [in] The length that the ReadProperty handler returned.
+ * @return true when the handler aborted.
+ * @note An abort means that the value does not fit in the property buffer.
+ *  The backup record must fail. A length of zero or an error means that
+ *  the property has no value, and the encoder skips that property.
+ */
+static bool create_object_property_read_aborted(int len)
+{
+    return len == BACNET_STATUS_ABORT;
+}
+
+/**
+ * @brief Flush the accumulated List of Initial Values as one CreateObject
+ *  service request record to the caller callback.
+ * @param apdu [out] Buffer used to encode the service request.
+ * @param apdu_size [in] Size of @a apdu in bytes.
+ * @param data [in,out] CreateObject data holding the current property list.
+ * @param record_write [in] Callback that stores each encoded record.
+ * @param context [in,out] Caller context passed to @a record_write.
+ * @param records_written [in,out] Count of records written so far.
+ * @return true if the record was encoded and written, false otherwise.
+ */
+static bool create_object_record_flush(
+    uint8_t *apdu,
+    size_t apdu_size,
+    BACNET_CREATE_OBJECT_DATA *data,
+    create_object_record_write_function record_write,
+    void *context,
+    size_t *records_written)
+{
+    size_t apdu_len = 0;
+
+    apdu_len = create_object_service_request_encode(apdu, apdu_size, data);
+    if (apdu_len == 0) {
+        return false;
+    }
+    if (!record_write(apdu, apdu_len, context)) {
+        return false;
+    }
+    data->application_data_len = 0;
+    (*records_written)++;
+
+    return true;
+}
+
+/**
+ * @brief Append one encoded property value to @a data->application_data,
+ *  flushing the current record first when a sink callback is provided and
+ *  the value does not fit in the current record.
+ * @param apdu [out] Buffer used when flushing a full record.
+ * @param apdu_size [in] Size of @a apdu in bytes.
+ * @param data [in,out] CreateObject data holding the current property list.
+ * @param property_value [in] Property value to encode.
+ * @param record_write [in] Optional callback that stores flushed records.
+ * @param context [in,out] Caller context passed to @a record_write.
+ * @param records_written [in,out] Count of records written so far.
+ * @return true if the value was appended, false if it does not fit or flush
+ *  failed.
+ */
+static bool create_object_record_property_append(
+    uint8_t *apdu,
+    size_t apdu_size,
+    BACNET_CREATE_OBJECT_DATA *data,
+    BACNET_CREATE_OBJECT_PROPERTY_VALUE *property_value,
+    create_object_record_write_function record_write,
+    void *context,
+    size_t *records_written)
+{
+    size_t item_len = 0;
+    int saved_len = 0;
+    int encoded_len = 0;
+
+    saved_len = data->application_data_len;
+    item_len = create_object_initial_value_data_encode(
+        data->application_data, sizeof(data->application_data), saved_len,
+        property_value);
+    if (item_len > 0) {
+        data->application_data_len = saved_len + (int)item_len;
+        encoded_len = create_object_encode_service_request(NULL, data);
+        if ((encoded_len > 0) && ((size_t)encoded_len <= apdu_size)) {
+            return true;
+        }
+        data->application_data_len = saved_len;
+    }
+    if ((saved_len == 0) || !record_write) {
+        return false;
+    }
+    if (!create_object_record_flush(
+            apdu, apdu_size, data, record_write, context, records_written)) {
+        return false;
+    }
+    item_len = create_object_initial_value_data_encode(
+        data->application_data, sizeof(data->application_data), 0,
+        property_value);
+    if (item_len == 0) {
+        return false;
+    }
+    data->application_data_len = (int)item_len;
+    encoded_len = create_object_encode_service_request(NULL, data);
+    if ((encoded_len <= 0) || ((size_t)encoded_len > apdu_size)) {
+        data->application_data_len = 0;
+        return false;
+    }
+
+    return true;
+}
+
+/**
+ * @brief Walk writable properties and encode them into @a data, optionally
+ *  flushing completed records to @a record_write when splitting is enabled.
+ */
+static bool create_object_writable_properties_pack(
+    uint8_t *apdu,
+    size_t apdu_size,
+    BACNET_CREATE_OBJECT_DATA *data,
+    const int32_t *required_properties,
+    const int32_t *optional_properties,
+    const int32_t *proprietary_properties,
+    const int32_t *writable_properties,
+    read_property_function read_property,
+    create_object_record_write_function record_write,
+    void *context,
+    size_t *records_written)
+{
+    int len = 0;
+    size_t j = 0, priority = 0, a = 0;
+    BACNET_UNSIGNED_INTEGER array_count = 0;
+    uint32_t writable_property_count = 0;
+    uint8_t property_apdu[MAX_APDU] = { 0 };
+    BACNET_READ_PROPERTY_DATA rpdata = { 0 };
+    BACNET_CREATE_OBJECT_PROPERTY_VALUE property_value = { 0 };
+
+    writable_property_count = property_list_count(writable_properties);
+    data->application_data_len = 0;
+    for (j = 0; j < writable_property_count; j++) {
+        /* read each writable property value from our device */
+        rpdata.application_data = property_apdu;
+        rpdata.application_data_len = sizeof(property_apdu);
+        rpdata.object_type = data->object_type;
+        rpdata.object_instance = data->object_instance;
+        rpdata.object_property = writable_properties[j];
+        if (property_list_bacnet_array_member(
+                rpdata.object_type, rpdata.object_property)) {
+            /* array properties - get the size */
+            rpdata.array_index = 0;
+            len = 0;
+            if (read_property) {
+                len = read_property(&rpdata);
+            }
+            if (create_object_property_read_aborted(len)) {
+                return false;
+            }
+            if (len <= 0) {
+                continue;
+            }
+            /* convert to integer */
+            len = bacnet_unsigned_application_decode(
+                &property_apdu[0], (uint32_t)len, &array_count);
+            if (len <= 0) {
+                continue;
+            }
+            for (a = 1; a <= array_count; a++) {
+                rpdata.array_index = a;
+                len = 0;
+                if (read_property) {
+                    len = read_property(&rpdata);
+                }
+                if (create_object_property_read_aborted(len)) {
+                    return false;
+                }
+                if (len <= 0) {
+                    continue;
+                }
+                property_value.propertyIdentifier = writable_properties[j];
+                property_value.propertyArrayIndex = a;
+                property_value.priority = BACNET_NO_PRIORITY;
+                property_value.application_data_len = len;
+                property_value.application_data = property_apdu;
+                if (!create_object_record_property_append(
+                        apdu, apdu_size, data, &property_value, record_write,
+                        context, records_written)) {
+                    return false;
+                }
+            }
+        } else if (
+            property_list_commandable_member(
+                rpdata.object_type, rpdata.object_property) &&
+            property_lists_member(
+                required_properties, optional_properties,
+                proprietary_properties, PROP_PRIORITY_ARRAY)) {
+            /* convert the priority-array index to
+               present-value and priority */
+            for (priority = 1; priority <= BACNET_MAX_PRIORITY; priority++) {
+                rpdata.object_property = PROP_PRIORITY_ARRAY;
+                rpdata.array_index = (uint32_t)priority;
+                len = 0;
+                if (read_property) {
+                    len = read_property(&rpdata);
+                }
+                if (create_object_property_read_aborted(len)) {
+                    return false;
+                }
+                if (len <= 0) {
+                    continue;
+                }
+                property_value.propertyIdentifier = PROP_PRESENT_VALUE;
+                property_value.propertyArrayIndex = BACNET_ARRAY_ALL;
+                property_value.priority = priority;
+                property_value.application_data_len = len;
+                property_value.application_data = property_apdu;
+                if (!create_object_record_property_append(
+                        apdu, apdu_size, data, &property_value, record_write,
+                        context, records_written)) {
+                    return false;
+                }
+            }
+        } else {
+            /* non array, non-priority properties */
+            rpdata.array_index = BACNET_ARRAY_ALL;
+            len = 0;
+            if (read_property) {
+                len = read_property(&rpdata);
+            }
+            if (create_object_property_read_aborted(len)) {
+                return false;
+            }
+            if (len <= 0) {
+                continue;
+            }
+            property_value.propertyIdentifier = rpdata.object_property;
+            property_value.propertyArrayIndex = BACNET_ARRAY_ALL;
+            property_value.priority = BACNET_NO_PRIORITY;
+            property_value.application_data_len = len;
+            property_value.application_data = property_apdu;
+            if (!create_object_record_property_append(
+                    apdu, apdu_size, data, &property_value, record_write,
+                    context, records_written)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+/**
  * @brief Encode the CreateObject service request with writable properties
  *  encoded in the List of Initial Values.
  * @param apdu [in] The APDU buffer.
  * @param apdu_size [in] The size of the APDU buffer.
  * @param data [in,out] The Create Object data containing the request details.
+ * @param required_properties - list of required properties
  * @param optional_properties - list of optional properties
  * @param proprietary_properties - list of proprietary properties
  * @param writable_properties - list of writable properties
  * @param read_property [in] Function pointer to the Read Property handler.
- * @return Number of bytes encoded
+ * @return Number of bytes encoded, or zero if the request does not fit in the
+ *  buffer, if a property value does not fit in the List of Initial Values,
+ *  or if a property read aborts because the value does not fit
  */
 int create_object_writable_properties_encode(
     uint8_t *apdu,
@@ -951,126 +1201,68 @@ int create_object_writable_properties_encode(
     const int32_t *writable_properties,
     read_property_function read_property)
 {
-    int apdu_len = 0, len = 0;
-    size_t j = 0, priority = 0, a = 0;
-    BACNET_UNSIGNED_INTEGER array_count = 0;
-    uint32_t writable_property_count = 0;
-    uint8_t property_apdu[MAX_APDU] = { 0 };
-    BACNET_READ_PROPERTY_DATA rpdata = { 0 };
-    BACNET_CREATE_OBJECT_PROPERTY_VALUE property_value = { 0 };
+    size_t records_written = 0;
 
     if (!data) {
         return 0;
     }
-    writable_property_count = property_list_count(writable_properties);
-    if (writable_property_count == 0) {
-        /* no writable properties
-           create the object absent the List of Initial Values */
-        apdu_len = create_object_service_request_encode(apdu, apdu_size, data);
-    } else {
-        data->application_data_len = 0;
-        for (j = 0; j < writable_property_count; j++) {
-            /* read each writable property value from our device */
-            rpdata.application_data = property_apdu;
-            rpdata.application_data_len = sizeof(property_apdu);
-            rpdata.object_type = data->object_type;
-            rpdata.object_instance = data->object_instance;
-            rpdata.object_property = writable_properties[j];
-            if (property_list_bacnet_array_member(
-                    rpdata.object_type, rpdata.object_property)) {
-                /* array properties - get the size */
-                rpdata.array_index = 0;
-                len = 0;
-                if (read_property) {
-                    len = read_property(&rpdata);
-                }
-                if (len <= 0) {
-                    continue;
-                }
-                /* convert to integer */
-                len = bacnet_unsigned_application_decode(
-                    &property_apdu[0], (uint32_t)len, &array_count);
-                if (len <= 0) {
-                    continue;
-                }
-                for (a = 1; a <= array_count; a++) {
-                    rpdata.array_index = a;
-                    len = 0;
-                    if (read_property) {
-                        len = read_property(&rpdata);
-                    }
-                    if (len <= 0) {
-                        continue;
-                    }
-                    property_value.propertyIdentifier = writable_properties[j];
-                    property_value.propertyArrayIndex = a;
-                    property_value.priority = BACNET_NO_PRIORITY;
-                    property_value.application_data_len = len;
-                    property_value.application_data = property_apdu;
-                    len = create_object_initial_value_data_encode(
-                        data->application_data, sizeof(data->application_data),
-                        data->application_data_len, &property_value);
-                    if (len > 0) {
-                        data->application_data_len += len;
-                    }
-                }
-            } else if (
-                property_list_commandable_member(
-                    rpdata.object_type, rpdata.object_property) &&
-                property_lists_member(
-                    required_properties, optional_properties,
-                    proprietary_properties, PROP_PRIORITY_ARRAY)) {
-                /* convert the priority-array index to
-                   present-value and priority */
-                for (priority = 1; priority <= BACNET_MAX_PRIORITY;
-                     priority++) {
-                    rpdata.object_property = PROP_PRIORITY_ARRAY;
-                    rpdata.array_index = (uint32_t)priority;
-                    len = 0;
-                    if (read_property) {
-                        len = read_property(&rpdata);
-                    }
-                    if (len <= 0) {
-                        continue;
-                    }
-                    property_value.propertyIdentifier = PROP_PRESENT_VALUE;
-                    property_value.propertyArrayIndex = BACNET_ARRAY_ALL;
-                    property_value.priority = priority;
-                    property_value.application_data_len = len;
-                    property_value.application_data = property_apdu;
-                    len = create_object_initial_value_data_encode(
-                        data->application_data, sizeof(data->application_data),
-                        data->application_data_len, &property_value);
-                    if (len > 0) {
-                        data->application_data_len += len;
-                    }
-                }
-            } else {
-                /* non array, non-priority properties */
-                rpdata.array_index = BACNET_ARRAY_ALL;
-                len = 0;
-                if (read_property) {
-                    len = read_property(&rpdata);
-                }
-                if (len <= 0) {
-                    continue;
-                }
-                property_value.propertyIdentifier = rpdata.object_property;
-                property_value.propertyArrayIndex = BACNET_ARRAY_ALL;
-                property_value.priority = BACNET_NO_PRIORITY;
-                property_value.application_data_len = len;
-                property_value.application_data = property_apdu;
-                len = create_object_initial_value_data_encode(
-                    data->application_data, sizeof(data->application_data),
-                    data->application_data_len, &property_value);
-                if (len > 0) {
-                    data->application_data_len += len;
-                }
-            }
-        }
-        /* writable properties - create object with List of Initial Values  */
-        apdu_len = create_object_service_request_encode(apdu, apdu_size, data);
+    if (!create_object_writable_properties_pack(
+            apdu, apdu_size, data, required_properties, optional_properties,
+            proprietary_properties, writable_properties, read_property, NULL,
+            NULL, &records_written)) {
+        return 0;
     }
 
-    return apdu_len;
+    return (int)create_object_service_request_encode(apdu, apdu_size, data);
+}
+
+/**
+ * @brief Encode an object's writable properties as one or more CreateObject
+ *  service request records, passing each completed record to @a record_write.
+ * @param apdu [out] The APDU buffer used to encode each record.
+ * @param apdu_size [in] The size of @a apdu in bytes.
+ * @param data [in,out] The Create Object data containing the object identity.
+ * @param required_properties - list of required properties
+ * @param optional_properties - list of optional properties
+ * @param proprietary_properties - list of proprietary properties
+ * @param writable_properties - list of writable properties
+ * @param read_property [in] Function pointer to the Read Property handler.
+ * @param record_write [in] Callback invoked for each encoded record.
+ * @param context [in,out] Caller context passed to @a record_write.
+ * @return true if every writable property was encoded and written, or false
+ *  if a single property does not fit in one APDU record, a property read
+ *  aborts, or @a record_write fails.
+ */
+bool create_object_writable_properties_records_encode(
+    uint8_t *apdu,
+    size_t apdu_size,
+    BACNET_CREATE_OBJECT_DATA *data,
+    const int32_t *required_properties,
+    const int32_t *optional_properties,
+    const int32_t *proprietary_properties,
+    const int32_t *writable_properties,
+    read_property_function read_property,
+    create_object_record_write_function record_write,
+    void *context)
+{
+    size_t records_written = 0;
+
+    if (!data || !record_write) {
+        return false;
+    }
+    if (!create_object_writable_properties_pack(
+            apdu, apdu_size, data, required_properties, optional_properties,
+            proprietary_properties, writable_properties, read_property,
+            record_write, context, &records_written)) {
+        return false;
+    }
+    if ((data->application_data_len > 0) || (records_written == 0)) {
+        if (!create_object_record_flush(
+                apdu, apdu_size, data, record_write, context,
+                &records_written)) {
+            return false;
+        }
+    }
+
+    return true;
 }

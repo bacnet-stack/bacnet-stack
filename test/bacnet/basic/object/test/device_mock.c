@@ -144,6 +144,7 @@ bool Device_Encode_Value_List(
 }
 
 static uint16_t Current_Device_Index;
+static uint16_t Num_Managed_Devices = 1;
 
 uint16_t Routed_Device_Object_Index(void)
 {
@@ -161,5 +162,14 @@ bool Set_Routed_Device_Object_Index(uint16_t index)
 
 uint16_t Get_Num_Managed_Devices(void)
 {
-    return 1;
+    return Num_Managed_Devices;
+}
+
+/**
+ * @brief Test hook: set the value returned by Get_Num_Managed_Devices()
+ * @param count - managed device count
+ */
+void Set_Num_Managed_Devices(uint16_t count)
+{
+    Num_Managed_Devices = count;
 }

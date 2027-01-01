@@ -351,7 +351,8 @@ int main(int argc, char *argv[])
                 retry_count--;
             }
         }
-    } while (repeat_forever || retry_count || !mstimer_expired(&apdu_timer));
+    } while (repeat_forever || retry_count ||
+             (send_whois && !mstimer_expired(&apdu_timer)));
 
     return 0;
 }

@@ -718,6 +718,7 @@ static void lighting_command_ramp_handler(
             if (isless(old_value, target_value)) {
                 step_value = old_value + steps;
                 if (isgreater(step_value, target_value)) {
+                    step_value = target_value;
                     /* stop ramping */
                     data->Lighting_Operation = BACNET_LIGHTS_STOP;
                 }
@@ -728,6 +729,7 @@ static void lighting_command_ramp_handler(
                     step_value = target_value;
                 }
                 if (isless(step_value, target_value)) {
+                    step_value = target_value;
                     /* stop ramping */
                     data->Lighting_Operation = BACNET_LIGHTS_STOP;
                 }

@@ -298,7 +298,7 @@ bool Accumulator_Object_Name_Set(
     struct object_data *pObject = Object_Data(object_instance);
 
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Object_Name, cstring);
         }
@@ -761,7 +761,7 @@ static bool Accumulator_Object_Name_Write(
     struct object_data *pObject = Object_Data(wp_data->object_instance);
 
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Object_Name, cstring);
             if (!status) {
@@ -795,7 +795,7 @@ static bool Accumulator_Description_Write(
     struct object_data *pObject = Object_Data(wp_data->object_instance);
 
     if (pObject) {
-        if (characterstring_utf8_valid(cstring)) {
+        if (characterstring_utf8_printable(cstring)) {
             status = bacnet_character_cstring_from_characterstring_strdup(
                 &pObject->Description, cstring);
             if (!status) {

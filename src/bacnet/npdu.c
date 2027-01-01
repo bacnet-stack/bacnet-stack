@@ -500,16 +500,15 @@ int bacnet_npdu_decode(
                  */
                 /* DLEN > 0 specifies length of DADR field */
                 dlen = npdu[len++];
+                if ((dlen > MAX_MAC_LEN) || (pdu_len < (len + dlen))) {
+                    /* address is too large could be a malformed message */
+                    return -1;
+                }
                 if (dest) {
                     dest->net = dest_net;
                     dest->len = dlen;
                 }
                 if (dlen) {
-                    if ((dlen > MAX_MAC_LEN) || (pdu_len < (len + dlen))) {
-                        /* address is too large could be a malformed message */
-                        return -1;
-                    }
-
                     for (i = 0; i < dlen; i++) {
                         mac_octet = npdu[len++];
                         if (dest) {
@@ -540,16 +539,15 @@ int bacnet_npdu_decode(
                  */
                 /* SLEN > 0 specifies length of SADR field */
                 slen = npdu[len++];
+                if ((slen > MAX_MAC_LEN) || (pdu_len < (len + slen))) {
+                    /* address is too large could be a malformed message */
+                    return -1;
+                }
                 if (src) {
                     src->net = src_net;
                     src->len = slen;
                 }
                 if (slen) {
-                    if ((slen > MAX_MAC_LEN) || (pdu_len < (len + slen))) {
-                        /* address is too large could be a malformed message */
-                        return -1;
-                    }
-
                     for (i = 0; i < slen; i++) {
                         mac_octet = npdu[len++];
                         if (src) {
@@ -641,6 +639,48 @@ bool npdu_confirmed_service(const uint8_t *pdu, uint16_t pdu_len)
                 if ((pdu[apdu_offset] & 0xF0) ==
                     PDU_TYPE_CONFIRMED_SERVICE_REQUEST) {
                     status = true;
+                }
+            }
+        }
+    }
+
+    return status;
+}
+
+/**
+ * @brief True when the NPDU carries a confirmed-service APDU.
+ * @param pdu [in] Buffer containing the NPDU and APDU.
+ * @param pdu_len [in] The size of the received message in the pdu[] buffer.
+ * @return true for Confirmed-Request, SimpleACK, ComplexACK, SegmentACK,
+ *  Error, Reject, or Abort. False for an Unconfirmed-Request, a
+ *  network-layer message, or a PDU this stack cannot decode.
+ */
+bool npdu_confirmed_service_pdu(const uint8_t *pdu, uint16_t pdu_len)
+{
+    bool status = false;
+    int apdu_offset = 0;
+    uint8_t pdu_type = 0;
+    BACNET_NPDU_DATA npdu_data = { 0 };
+
+    if (pdu_len > 0) {
+        if (pdu[0] == BACNET_PROTOCOL_VERSION) {
+            apdu_offset =
+                bacnet_npdu_decode(&pdu[0], pdu_len, NULL, NULL, &npdu_data);
+            if ((!npdu_data.network_layer_message) && (apdu_offset > 0) &&
+                (apdu_offset < pdu_len)) {
+                pdu_type = pdu[apdu_offset] & 0xF0;
+                switch (pdu_type) {
+                    case PDU_TYPE_CONFIRMED_SERVICE_REQUEST:
+                    case PDU_TYPE_SIMPLE_ACK:
+                    case PDU_TYPE_COMPLEX_ACK:
+                    case PDU_TYPE_SEGMENT_ACK:
+                    case PDU_TYPE_ERROR:
+                    case PDU_TYPE_REJECT:
+                    case PDU_TYPE_ABORT:
+                        status = true;
+                        break;
+                    default:
+                        break;
                 }
             }
         }

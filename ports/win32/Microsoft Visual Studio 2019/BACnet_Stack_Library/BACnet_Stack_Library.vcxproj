@@ -164,6 +164,7 @@
     <ClCompile Include="..\..\..\..\src\bacnet\abort.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\authentication_factor.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\basic\binding\address.c" />
+    <ClCompile Include="..\..\..\..\src\bacnet\basic\client\bac-rw.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\alarm_ack.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\basic\service\h_apdu.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\arf.c" />
@@ -228,6 +229,7 @@
   <ItemGroup>
     <ClInclude Include="..\..\..\..\src\bacnet\abort.h" />
     <ClInclude Include="..\..\..\..\src\bacnet\address.h" />
+    <ClInclude Include="..\..\..\..\src\bacnet\basic\client\bac-rw.h" />
     <ClInclude Include="..\..\..\..\src\bacnet\alarm_ack.h" />
     <ClInclude Include="..\..\..\..\src\bacnet\apdu.h" />
     <ClInclude Include="..\..\..\..\src\bacnet\arcnet.h" />

@@ -71,6 +71,24 @@ static OS_Keylist COV_Subscriptions_List[MAX_NUM_DEVICES];
 #else
 #define COV_Subscriptions (COV_Subscriptions_List[0])
 #endif
+
+#ifdef BAC_ROUTING
+/**
+ * @brief Return the number of devices the COV service must scan
+ * @return managed device count, or 1 when none are registered
+ */
+static uint16_t cov_routed_device_count(void)
+{
+    uint16_t count = Get_Num_Managed_Devices();
+
+    if (count == 0) {
+        /* A standalone server does not call Routing_Device_Init(). */
+        count = 1;
+    }
+
+    return count;
+}
+#endif
 #ifndef MAX_COV_ADDRESSES
 #define MAX_COV_ADDRESSES 16
 #endif
@@ -162,7 +180,7 @@ static void cov_address_remove_unused(void)
     for (cov_index = 0; cov_index < MAX_COV_ADDRESSES; cov_index++) {
         if (COV_Addresses[cov_index].valid) {
             found = false;
-            for (dev_id = 0; dev_id < Get_Num_Managed_Devices(); dev_id++) {
+            for (dev_id = 0; dev_id < cov_routed_device_count(); dev_id++) {
                 Set_Routed_Device_Object_Index(dev_id);
                 for (index = 0; index < Keylist_Count(COV_Subscriptions);
                      index++) {
@@ -324,7 +342,7 @@ static void cov_tsm_free_invoke_id_handler(uint8_t invoke_id)
         return;
     }
 #ifdef BAC_ROUTING
-    for (dev_id = 0; dev_id < Get_Num_Managed_Devices(); dev_id++) {
+    for (dev_id = 0; dev_id < cov_routed_device_count(); dev_id++) {
         Set_Routed_Device_Object_Index(dev_id);
 #endif
         for (index = 0; index < Keylist_Count(COV_Subscriptions); index++) {
@@ -636,7 +654,7 @@ void handler_cov_timer_seconds(uint32_t elapsed_seconds)
 
     if (elapsed_seconds) {
         /* handle the subscription timeouts */
-        for (dev_id = 0; dev_id < Get_Num_Managed_Devices(); dev_id++) {
+        for (dev_id = 0; dev_id < cov_routed_device_count(); dev_id++) {
             Set_Routed_Device_Object_Index(dev_id);
             list_cnt = Keylist_Count(COV_Subscriptions);
             /* Iterate in reverse order due to subscription deletion */
@@ -930,7 +948,7 @@ void handler_cov_task(void)
 #ifdef BAC_ROUTING
     uint16_t current_dev_id = Routed_Device_Object_Index();
     uint16_t dev_id = 0;
-    for (dev_id = 0; dev_id < Get_Num_Managed_Devices(); dev_id++) {
+    for (dev_id = 0; dev_id < cov_routed_device_count(); dev_id++) {
         Set_Routed_Device_Object_Index(dev_id);
         handler_cov_fsm();
     }

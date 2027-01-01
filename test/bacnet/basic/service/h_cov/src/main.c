@@ -34,6 +34,36 @@ void bip_send_pdu_callback_set(int (*send_pdu)(
     BACNET_NPDU_DATA *npdu_data,
     uint8_t *pdu,
     uint16_t pdu_len));
+void Set_Num_Managed_Devices(uint16_t count);
+
+#ifdef BAC_ROUTING
+static DEVICE_OBJECT_DATA Test_Routed_Device;
+
+/**
+ * @brief Return one local device for NPDU encoding in this test
+ * @param index - routed device index, ignored by this stub
+ * @return the local test device
+ */
+DEVICE_OBJECT_DATA *Get_Routed_Device_Object(int index)
+{
+    (void)index;
+
+    return &Test_Routed_Device;
+}
+
+/**
+ * @brief Clear the local MAC address
+ * @param my_address - address to clear
+ *
+ * With BAC_ROUTING and BACDL_BIP, datalink_get_my_address maps here.
+ */
+void Routed_Device_Get_My_Address(BACNET_ADDRESS *my_address)
+{
+    if (my_address) {
+        my_address->mac_len = 0;
+    }
+}
+#endif
 
 static float Present_Value;
 static float COV_Increment;
@@ -188,6 +218,9 @@ static void cov_test_cycle(void)
  */
 static void cov_test_setup(void)
 {
+#ifdef BAC_ROUTING
+    Set_Num_Managed_Devices(1);
+#endif
     cov_test_cycle();
     handler_cov_init();
     Present_Value = 10.0f;
@@ -299,6 +332,50 @@ static void test_h_cov_timer(void)
     handler_cov_timer_seconds(1);
     zassert_true(true, NULL);
 }
+
+#ifdef BAC_ROUTING
+/**
+ * @brief Test COV task and timer processing with no managed devices
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(h_cov_tests, test_h_cov_no_managed_devices)
+#else
+static void test_h_cov_no_managed_devices(void)
+#endif
+{
+    uint8_t service_request[128] = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    BACNET_CONFIRMED_SERVICE_DATA service_data = { 0 };
+    BACNET_SUBSCRIBE_COV_DATA cov_data = { 0 };
+    uint8_t apdu[480] = { 0 };
+    unsigned i = 0;
+    int len = 0;
+
+    cov_test_setup();
+    Set_Num_Managed_Devices(0);
+    cov_data.subscriberProcessIdentifier = 1;
+    cov_data.monitoredObjectIdentifier.type = OBJECT_ANALOG_INPUT;
+    cov_data.monitoredObjectIdentifier.instance = 0;
+    cov_data.cancellationRequest = false;
+    cov_data.issueConfirmedNotifications = false;
+    cov_data.lifetime = 10;
+    len = cov_subscribe_service_request_encode(
+        service_request, sizeof(service_request), &cov_data);
+    zassert_true(len > 0, NULL);
+    handler_cov_subscribe(service_request, len, &src, &service_data);
+    zassert_equal(Notifications[1], 0, NULL);
+
+    for (i = 0; i < 5; i++) {
+        handler_cov_task();
+    }
+    handler_cov_timer_seconds(10);
+    Set_Num_Managed_Devices(1);
+    zassert_equal(Notifications[1], 1, NULL);
+    zassert_equal(
+        handler_cov_encode_subscriptions(apdu, sizeof(apdu)), 0, NULL);
+    cov_test_teardown();
+}
+#endif
 
 /**
  * @brief Test test_h_cov_fsm
@@ -662,6 +739,48 @@ static void test_h_cov_invoke_id_reuse(void)
     handler_cov_init();
 }
 
+#ifdef BAC_ROUTING
+/**
+ * @brief Expiry with no managed devices must not free a reused invoke ID
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(h_cov_tests, test_h_cov_no_managed_invoke_id)
+#else
+static void test_h_cov_no_managed_invoke_id(void)
+#endif
+{
+    uint8_t apdu[480] = { 0 };
+    BACNET_ADDRESS src = { 0 };
+    BACNET_SUBSCRIBE_COV_DATA cov_data = { 0 };
+    const uint8_t invoke_id = 200;
+    unsigned i = 0;
+
+    src.mac_len = 1;
+    src.mac[0] = 42;
+    cov_data.subscriberProcessIdentifier = 99;
+    cov_data.monitoredObjectIdentifier.type = OBJECT_ANALOG_INPUT;
+    cov_data.monitoredObjectIdentifier.instance = 1;
+    cov_data.issueConfirmedNotifications = true;
+    cov_data.cancellationRequest = false;
+    cov_data.lifetime = 60;
+
+    Set_Num_Managed_Devices(0);
+    h_cov_invoke_id_reuse_setup(&cov_data, &src, invoke_id);
+    for (i = 0; i < 5; i++) {
+        handler_cov_task();
+    }
+    handler_cov_timer_seconds(cov_data.lifetime + 1);
+    Set_Num_Managed_Devices(1);
+    /* The subscription expired, and the reused transaction is still active. */
+    zassert_equal(
+        handler_cov_encode_subscriptions(apdu, sizeof(apdu)), 0, NULL);
+    zassert_false(tsm_invoke_id_free(invoke_id), NULL);
+    zassert_false(tsm_invoke_id_failed(invoke_id), NULL);
+    tsm_free_invoke_id(invoke_id);
+    handler_cov_init();
+}
+#endif
+
 /**
  * @brief Test that a new subscription does not move the COV_Increment
  *  reference of an existing subscription
@@ -924,17 +1043,28 @@ static void test_h_cov_legacy_detection(void)
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(h_cov_tests, NULL, NULL, NULL, NULL, NULL);
 #else
+#if defined(BAC_ROUTING)
+#define TEST_H_COV_NO_MANAGED_DEVICES \
+    ztest_unit_test(test_h_cov_no_managed_devices),
+#define TEST_H_COV_NO_MANAGED_INVOKE_ID \
+    ztest_unit_test(test_h_cov_no_managed_invoke_id),
+#else
+#define TEST_H_COV_NO_MANAGED_DEVICES
+#define TEST_H_COV_NO_MANAGED_INVOKE_ID
+#endif
 void test_main(void)
 {
     ztest_test_suite(
         h_cov_tests, ztest_unit_test(test_h_cov_init_encode),
         ztest_unit_test(test_h_cov_timer), ztest_unit_test(test_h_cov_fsm),
-        ztest_unit_test(test_h_cov_subscribe_error_cases),
+        TEST_H_COV_NO_MANAGED_DEVICES ztest_unit_test(
+            test_h_cov_subscribe_error_cases),
         ztest_unit_test(test_h_cov_subscribe_out_of_space),
         ztest_unit_test(test_h_cov_timer_expiration),
         ztest_unit_test(test_h_cov_address_management),
         ztest_unit_test(test_h_cov_invoke_id_reuse),
-        ztest_unit_test(test_h_cov_per_subscription_reference),
+        TEST_H_COV_NO_MANAGED_INVOKE_ID ztest_unit_test(
+            test_h_cov_per_subscription_reference),
         ztest_unit_test(test_h_cov_initial_reference),
         ztest_unit_test(test_h_cov_zero_increment),
         ztest_unit_test(test_h_cov_renewed_reference),

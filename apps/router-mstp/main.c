@@ -1217,10 +1217,30 @@ static void control_c_hooks(void)
 
 #ifndef FUZZING
 /**
+ * @brief Print the usage of this program
+ * @param filename [in] The name of this program
+ */
+static void print_usage(const char *filename)
+{
+    printf("Usage: %s\n", filename);
+    printf("       [--version][--help]\n");
+}
+
+/**
+ * @brief Print the description of this program
+ */
+static void print_help(void)
+{
+    printf("Simulate a BACnet router between MS/TP and BACnet/IP\n"
+           "The datalinks are set up with the BACNET_* environment\n"
+           "variables, as the router-mstp.sh script does.\n");
+}
+
+/**
  * Main function of simple router demo.
  *
  * @param argc [in] Arg count.
- * @param argv [in] Takes one argument: the Device Instance #.
+ * @param argv [in] Takes the --version or --help option.
  * @return 0 on success.
  */
 int main(int argc, char *argv[])
@@ -1233,6 +1253,11 @@ int main(int argc, char *argv[])
     uint32_t elapsed_seconds = 0;
 
     filename = filename_remove_path(argv[0]);
+    if ((argc > 1) && (strcmp(argv[1], "--help") == 0)) {
+        print_usage(filename);
+        print_help();
+        return 0;
+    }
     if ((argc > 1) && (strcmp(argv[1], "--version") == 0)) {
         printf("%s %s\n", filename, BACNET_VERSION_TEXT);
         printf("Copyright (C) 2020 by Steve Karg.\n"

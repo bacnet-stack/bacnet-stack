@@ -209,6 +209,31 @@ static void test_BSRAMFS_invalid_positions(void)
         record_file.pathname, -2, 0, read_buf, sizeof(read_buf));
     zassert_false(
         status, "read_record with fileStartRecord=-2 must return false");
+
+    len = bacfile_sramfs_read_stream_data(
+        stream_file.pathname, 1, read_buf, SIZE_MAX);
+    zassert_equal(
+        len, stream_file.size - 1,
+        "read_stream with large fileDataLen must clamp to remaining bytes");
+    zassert_true(
+        memcmp(read_buf, raw_data + 1, stream_file.size - 1) == 0,
+        "read_stream clamped data mismatch");
+
+    len = bacfile_sramfs_read_stream_data(stream_file.pathname, 0, NULL, 4);
+    zassert_equal(len, 0, "read_stream with NULL buffer must return 0");
+
+    len = bacfile_sramfs_read_stream_data(
+        stream_file.pathname, (int32_t)stream_file.size, NULL, 0);
+    zassert_equal(len, 0, "read_stream at EOF with NULL buffer must return 0");
+
+    status = bacfile_sramfs_read_record_data(
+        record_file.pathname, 1, SIZE_MAX, read_buf, sizeof(read_buf));
+    zassert_false(
+        status, "read_record with overflowing index must return false");
+
+    status = bacfile_sramfs_read_record_data(
+        record_file.pathname, 0, 0, NULL, sizeof(read_buf));
+    zassert_false(status, "read_record with NULL buffer must return false");
 }
 
 /**
