@@ -177,7 +177,19 @@ static void test_text_normalize(void)
     filename_denied_path_clear();
     zassert_true(filename_denied_path_add("\\\\server\\share\\key.pem"), NULL);
     zassert_true(filename_path_denied("//SERVER/share/sub/../key.pem"), NULL);
+    zassert_true(filename_path_denied("//server/share/../key.pem"), NULL);
+    zassert_true(filename_path_denied("//server//share/../../key.pem"), NULL);
+    zassert_false(filename_path_denied("//server/other/../key.pem"), NULL);
     zassert_false(filename_path_denied("/server/share/key.pem"), NULL);
+    zassert_false(filename_denied_path_add("//server/share"), NULL);
+    zassert_false(filename_denied_path_add("//server/share/.."), NULL);
+
+    /* device path */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add("//./C:/certs/key.pem"), NULL);
+    zassert_true(
+        filename_path_denied("\\\\.\\C:\\..\\c:\\certs\\key.pem"), NULL);
+    zassert_false(filename_path_denied("//./D:/certs/key.pem"), NULL);
 
     /* relative path with mixed separators and case */
     filename_denied_path_clear();

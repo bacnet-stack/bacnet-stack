@@ -278,6 +278,32 @@ filename_path_normalize(const char *pathname, char *out, size_t out_size)
             out[0] = '/';
             out[1] = '/';
             prefix_len = 2U;
+            while ((pos < len) && is_path_sep(pathname[pos])) {
+                pos++;
+            }
+            /* ".." does not go above the server and share names, or above
+               the "." or "?" of a device path */
+            for (i = 0U; (i < 2U) && (pos < len); i++) {
+                seg_begin = pos;
+                while ((pos < len) && !is_path_sep(pathname[pos])) {
+                    pos++;
+                }
+                seg_len = pos - seg_begin;
+                if ((prefix_len + seg_len + 1U) >= out_size) {
+                    return false;
+                }
+                memcpy(&out[prefix_len], &pathname[seg_begin], seg_len);
+                prefix_len += seg_len;
+                out[prefix_len++] = '/';
+                while ((pos < len) && is_path_sep(pathname[pos])) {
+                    pos++;
+                }
+                if ((i == 0U) && (seg_len == 1U) &&
+                    ((pathname[seg_begin] == '.') ||
+                     (pathname[seg_begin] == '?'))) {
+                    break;
+                }
+            }
         } else
 #endif
         {
