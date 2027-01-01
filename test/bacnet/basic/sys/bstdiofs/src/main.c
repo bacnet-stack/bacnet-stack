@@ -14,6 +14,8 @@
 #include <bacnet/basic/sys/filename.h>
 #include <bacnet/basic/sys/bstdiofs.h>
 #include <bacfile-init.h>
+/* deprecated names */
+#include <bacfile-posix.h>
 
 static const char *test_dir = "files";
 static const char *test_file = "files/bacfile_stdio_validation.tmp";
@@ -686,6 +688,137 @@ static void test_denied_path_resolution(void)
     (void)unlink(future_rel);
 }
 
+static void test_denied_path_missing_target(void)
+{
+    const char *key = "files/bacfile_stdio_missing_key.tmp";
+    const char *key_case = "files/BACFILE_stdio_missing_KEY.tmp";
+    const char *alias = "files/bacfile_stdio_alias.tmp";
+    const char *alias2 = "files/bacfile_stdio_alias2.tmp";
+    const char *other = "files/bacfile_stdio_missing_other.tmp";
+    const char *accent = "files/bacfile_stdio_\xC3\xA9.tmp";
+    const uint8_t data[] = "DATA";
+    struct stat st;
+
+    (void)unlink(key);
+    (void)unlink(alias);
+    (void)unlink(alias2);
+    (void)unlink(other);
+    (void)unlink(accent);
+    bacfile_port_init();
+
+    /* the requested path is a chain of dangling links to the denied path */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(key), NULL);
+    zassert_equal(symlink("bacfile_stdio_missing_key.tmp", alias), 0, NULL);
+    zassert_equal(symlink("../files/bacfile_stdio_alias.tmp", alias2), 0, NULL);
+    zassert_true(filename_path_denied(alias), NULL);
+    zassert_true(filename_path_denied(alias2), NULL);
+    zassert_equal(
+        bacfile_stdio_write_stream_data(alias2, 0, data, sizeof(data)), 0U,
+        NULL);
+    zassert_not_equal(stat(key, &st), 0, NULL);
+    zassert_false(filename_path_denied(other), NULL);
+
+    /* the denied path is a dangling link to the requested path */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(alias2), NULL);
+    zassert_true(filename_path_denied(key), NULL);
+    zassert_true(filename_path_denied(alias), NULL);
+    zassert_false(filename_path_denied(other), NULL);
+    (void)unlink(alias);
+    (void)unlink(alias2);
+
+    /* a link loop ends, and does not match an unrelated file */
+    zassert_equal(symlink("bacfile_stdio_alias2.tmp", alias), 0, NULL);
+    zassert_equal(symlink("bacfile_stdio_alias.tmp", alias2), 0, NULL);
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(key), NULL);
+    zassert_false(filename_path_denied(alias), NULL);
+    (void)unlink(alias);
+    (void)unlink(alias2);
+
+    /* names that a file system could treat as equal are ambiguous */
+    zassert_true(filename_path_denied(key_case), NULL);
+    zassert_true(filename_path_denied(accent), NULL);
+    /* a file that exists is not the missing denied file */
+    zassert_equal(
+        bacfile_stdio_local_write_stream_data(accent, 0, data, sizeof(data)),
+        sizeof(data), NULL);
+    zassert_false(filename_path_denied(accent), NULL);
+
+    filename_denied_path_clear();
+    (void)unlink(accent);
+}
+
+static void test_denied_path_symlink_parent(void)
+{
+    const char *key = "files/real/key.tmp";
+    const char *decoy = "files/key.tmp";
+    const char *configured = "files/link/../key.tmp";
+    const uint8_t data[] = "DATA";
+    uint8_t buffer[8] = { 0 };
+
+    (void)mkdir("files/real", 0755);
+    (void)mkdir("files/real/sub", 0755);
+    (void)unlink("files/link");
+    (void)unlink(key);
+    (void)unlink(decoy);
+    zassert_equal(symlink("real/sub", "files/link"), 0, NULL);
+    bacfile_port_init();
+
+    /* the host resolves the configured path to files/real/key.tmp */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(configured), NULL);
+    zassert_true(filename_path_denied(key), NULL);
+    zassert_equal(
+        bacfile_stdio_local_write_stream_data(
+            configured, 0, data, sizeof(data)),
+        sizeof(data), NULL);
+    zassert_true(filename_path_denied(key), NULL);
+    zassert_equal(
+        bacfile_stdio_read_stream_data(key, 0, buffer, sizeof(buffer)), 0U,
+        NULL);
+
+    /* the same holds when the request is spelled through the link, and a
+       denied path that normalizes to the same text stays separate */
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(decoy), NULL);
+    zassert_false(filename_path_denied(key), NULL);
+    zassert_true(filename_denied_path_add(configured), NULL);
+    zassert_true(filename_path_denied(key), NULL);
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(key), NULL);
+    zassert_true(filename_path_denied(configured), NULL);
+
+    filename_denied_path_clear();
+    (void)unlink(key);
+    (void)unlink("files/link");
+    (void)rmdir("files/real/sub");
+    (void)rmdir("files/real");
+}
+
+static void test_deprecated_names(void)
+{
+    const char *key = "files/bacfile_stdio_deprecated.tmp";
+
+    zassert_equal(
+        BACNET_FILE_POSIX_MAX_PAD_BYTES, BACNET_FILE_STDIO_MAX_PAD_BYTES, NULL);
+    zassert_equal(
+        BACNET_FILE_POSIX_MAX_PAD_RECORDS, BACNET_FILE_STDIO_MAX_PAD_RECORDS,
+        NULL);
+    /* the deprecated initializer registers the file-identity check */
+    filename_path_same_file_callback_set(NULL);
+    filename_denied_path_clear();
+    zassert_true(filename_denied_path_add(key), NULL);
+    zassert_false(
+        filename_path_denied("files/BACFILE_stdio_deprecated.tmp"), NULL);
+    bacfile_posix_init();
+    zassert_true(
+        filename_path_denied("files/BACFILE_stdio_deprecated.tmp"), NULL);
+    zassert_equal(bacfile_posix_file_size(key), 0U, NULL);
+    filename_denied_path_clear();
+}
+
 void test_main(void)
 {
     (void)mkdir(test_dir, 0755);
@@ -707,7 +840,10 @@ void test_main(void)
         ztest_unit_test(test_record_count),
         ztest_unit_test(test_local_isolated_from_allowlist),
         ztest_unit_test(test_local_record_and_size_set),
-        ztest_unit_test(test_denied_path_resolution));
+        ztest_unit_test(test_denied_path_resolution),
+        ztest_unit_test(test_denied_path_missing_target),
+        ztest_unit_test(test_denied_path_symlink_parent),
+        ztest_unit_test(test_deprecated_names));
 
     ztest_run_test_suite(bacfile_stdio_tests);
     filename_allowed_dir_clear();

@@ -11,7 +11,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
@@ -19,6 +21,9 @@
 #include "bacnet/basic/sys/bstdiofs.h"
 /* me! */
 #include "bacfile-init.h"
+
+/* maximum number of symbolic links to follow in the final path component */
+#define BACFILE_SYMLINK_MAX 40U
 
 /**
  * @brief Split a pathname into its parent directory and basename.
@@ -91,9 +96,87 @@ static bool make_absolute_path(
 }
 
 /**
+ * @brief Follow the symbolic links in the final component of a pathname, so
+ *  that a dangling link yields the file that opening it would create.
+ * @param pathname Input pathname.
+ * @param out Output buffer for the resolved pathname.
+ * @param out_size Size of output buffer in bytes (including NUL).
+ * @return true if output buffer holds the result, false if the result does
+ *  not fit.
+ * @note A chain longer than BACFILE_SYMLINK_MAX is left partly resolved,
+ *  since the host refuses to open it.
+ */
+static bool
+resolve_final_symlink(const char *pathname, char *out, size_t out_size)
+{
+    char target[1024];
+    const char *slash;
+    ssize_t target_len;
+    size_t dir_len;
+    unsigned depth;
+
+    if (strlen(pathname) >= out_size) {
+        return false;
+    }
+    strcpy(out, pathname);
+    for (depth = 0U; depth < BACFILE_SYMLINK_MAX; depth++) {
+        target_len = readlink(out, target, sizeof(target));
+        if (target_len <= 0) {
+            /* not a symbolic link, or the name does not exist */
+            break;
+        }
+        if ((size_t)target_len >= sizeof(target)) {
+            return false;
+        }
+        /* a relative target starts from the directory that holds the link */
+        slash = strrchr(out, '/');
+        dir_len = 0U;
+        if (slash && (target[0] != '/')) {
+            dir_len = (size_t)(slash - out) + 1U;
+        }
+        if ((dir_len + (size_t)target_len) >= out_size) {
+            return false;
+        }
+        memcpy(&out[dir_len], target, (size_t)target_len);
+        out[dir_len + (size_t)target_len] = '\0';
+    }
+
+    return true;
+}
+
+/**
+ * @brief Determine whether two names in one directory could name the same
+ *  file when neither exists yet.
+ * @param base1 First basename.
+ * @param base2 Second basename.
+ * @return true if the names are equal, or if a file system that ignores case
+ *  or normalizes Unicode could treat them as equal.
+ * @note Without a file to inspect, the naming rules of the file system are
+ *  unknown, so an ambiguous pair is reported as the same file.
+ */
+static bool missing_name_equal(const char *base1, const char *base2)
+{
+    const char *p;
+
+    for (p = base1; *p != '\0'; p++) {
+        if ((unsigned char)*p > 0x7FU) {
+            return true;
+        }
+    }
+    for (p = base2; *p != '\0'; p++) {
+        if ((unsigned char)*p > 0x7FU) {
+            return true;
+        }
+    }
+
+    return strcasecmp(base1, base2) == 0;
+}
+
+/**
  * @brief Determine whether two pathnames refer to the same underlying file.
  *  Resolves relative vs. absolute paths, redundant segments, symlinks,
- *  and hard links.
+ *  and hard links. Fails closed when neither file exists and the names
+ *  are ambiguous.
  * @param path1 First pathname.
  * @param path2 Second pathname.
  * @return true if both paths resolve to the same file, false otherwise.
@@ -102,6 +185,8 @@ bool bacfile_same_file(const char *path1, const char *path2)
 {
     struct stat st1;
     struct stat st2;
+    char file1[1024];
+    char file2[1024];
     char dir1[1024];
     char dir2[1024];
     const char *base1 = NULL;
@@ -109,27 +194,41 @@ bool bacfile_same_file(const char *path1, const char *path2)
     char cwd[1024];
     char abs1[1024];
     char abs2[1024];
+    bool exists1;
+    bool exists2;
+    bool same_name;
 
     if (!path1 || !path2 || (path1[0] == '\0') || (path2[0] == '\0')) {
         return false;
     }
-    if ((stat(path1, &st1) == 0) && (stat(path2, &st2) == 0)) {
+    exists1 = (stat(path1, &st1) == 0);
+    exists2 = (stat(path2, &st2) == 0);
+    if (exists1 && exists2) {
         return (st1.st_dev == st2.st_dev) && (st1.st_ino == st2.st_ino);
     }
     /* One or both files may not exist yet. Compare the parent directory
        identity and the basename so a future file in an existing directory
        still matches. */
-    if (split_parent_and_base(path1, dir1, sizeof(dir1), &base1) &&
-        split_parent_and_base(path2, dir2, sizeof(dir2), &base2) &&
-        (strcmp(base1, base2) == 0)) {
-        if ((stat(dir1, &st1) == 0) && (stat(dir2, &st2) == 0)) {
+    if (!resolve_final_symlink(path1, file1, sizeof(file1)) ||
+        !resolve_final_symlink(path2, file2, sizeof(file2))) {
+        /* the identity is unknown */
+        return true;
+    }
+    if (split_parent_and_base(file1, dir1, sizeof(dir1), &base1) &&
+        split_parent_and_base(file2, dir2, sizeof(dir2), &base2)) {
+        if (exists1 || exists2) {
+            same_name = (strcmp(base1, base2) == 0);
+        } else {
+            same_name = missing_name_equal(base1, base2);
+        }
+        if (same_name && (stat(dir1, &st1) == 0) && (stat(dir2, &st2) == 0)) {
             return (st1.st_dev == st2.st_dev) && (st1.st_ino == st2.st_ino);
         }
     }
     /* Final fallback when even the parent directory does not exist yet. */
     if (getcwd(cwd, sizeof(cwd)) != NULL) {
-        if (make_absolute_path(path1, cwd, abs1, sizeof(abs1)) &&
-            make_absolute_path(path2, cwd, abs2, sizeof(abs2))) {
+        if (make_absolute_path(file1, cwd, abs1, sizeof(abs1)) &&
+            make_absolute_path(file2, cwd, abs2, sizeof(abs2))) {
             return strcmp(abs1, abs2) == 0;
         }
     }

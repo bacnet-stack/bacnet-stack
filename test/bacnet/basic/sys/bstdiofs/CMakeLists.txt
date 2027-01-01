@@ -43,6 +43,7 @@ add_compile_definitions(
 include_directories(
     ${SRC_DIR}
     ${BACFILE_PORT_DIR}
+    ${PORTS_DIR}/posix
     ${TST_DIR}/ztest/include
     )
 

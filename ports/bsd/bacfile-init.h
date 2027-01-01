@@ -5,6 +5,7 @@
  */
 #ifndef BACNET_BACFILE_INIT_H
 #define BACNET_BACFILE_INIT_H
+#include <stdbool.h>
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
 

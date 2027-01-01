@@ -232,6 +232,16 @@ static void testFilenameAllowedDirs(void)
     zassert_false(filename_denied_path_add("certs/bad\nkey.pem"), NULL);
     filename_denied_path_clear();
 
+    /* a drive prefix is an ordinary directory name except on Windows */
+    zassert_true(
+        filename_denied_path_add("x:folder/../certs/server_key.pem"), NULL);
+#if defined(_WIN32)
+    zassert_false(filename_path_denied("certs/server_key.pem"), NULL);
+#else
+    zassert_true(filename_path_denied("certs/server_key.pem"), NULL);
+#endif
+    filename_denied_path_clear();
+
     /* platform same-file callback catches resolved aliases (e.g. abs vs rel) */
     zassert_true(
         filename_denied_path_add("/abs/path/certs/server_key.pem"), NULL);

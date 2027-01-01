@@ -17,15 +17,25 @@
 #include "bacnet/bacdef.h"
 
 /* maximum number of empty records added by one write past the end of a file;
-   0 disables the padding */
+   0 disables the padding.
+   BACNET_FILE_POSIX_MAX_PAD_RECORDS is the deprecated name. */
 #ifndef BACNET_FILE_STDIO_MAX_PAD_RECORDS
+#ifdef BACNET_FILE_POSIX_MAX_PAD_RECORDS
+#define BACNET_FILE_STDIO_MAX_PAD_RECORDS BACNET_FILE_POSIX_MAX_PAD_RECORDS
+#else
 #define BACNET_FILE_STDIO_MAX_PAD_RECORDS 1024
+#endif
 #endif
 
 /* maximum number of zero bytes added by one stream write past the end of
-   a file; 0 disables the padding */
+   a file; 0 disables the padding.
+   BACNET_FILE_POSIX_MAX_PAD_BYTES is the deprecated name. */
 #ifndef BACNET_FILE_STDIO_MAX_PAD_BYTES
+#ifdef BACNET_FILE_POSIX_MAX_PAD_BYTES
+#define BACNET_FILE_STDIO_MAX_PAD_BYTES BACNET_FILE_POSIX_MAX_PAD_BYTES
+#else
 #define BACNET_FILE_STDIO_MAX_PAD_BYTES 1024
+#endif
 #endif
 
 #ifdef __cplusplus

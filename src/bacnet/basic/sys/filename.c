@@ -31,6 +31,8 @@
 #define BACNET_FILE_DENIED_PATHS_MAX 8U
 #endif
 
+/* stored as configured, since the platform same-file callback needs the path
+   that the host opens */
 static char Denied_Paths[BACNET_FILE_DENIED_PATHS_MAX]
                         [BACNET_FILE_ALLOWED_DIR_LEN_MAX];
 static size_t Denied_Path_Count;
@@ -246,7 +248,9 @@ filename_path_normalize(const char *pathname, char *out, size_t out_size)
         }
     }
 
-    /* Handle drive prefix (e.g. "C:/" or "C:") or root separator ("/") */
+    /* Handle root separator ("/") or, on Windows, a drive prefix
+       (e.g. "C:/" or "C:"). "C:" is an ordinary name on other systems. */
+#if defined(_WIN32)
     if ((len >= 2U) && isalpha((unsigned char)pathname[0]) &&
         (pathname[1] == ':')) {
         if ((2U + 1U) >= out_size) {
@@ -263,7 +267,9 @@ filename_path_normalize(const char *pathname, char *out, size_t out_size)
                 pos++;
             }
         }
-    } else if (is_path_sep(pathname[0])) {
+    } else
+#endif
+        if (is_path_sep(pathname[0])) {
 #if defined(_WIN32)
         if ((len >= 2U) && is_path_sep(pathname[1])) {
             if ((2U + 1U) >= out_size) {
@@ -364,6 +370,17 @@ void filename_path_same_file_callback_set(filename_path_same_file_cb cb)
 }
 
 /**
+ * @brief Ask the platform whether two pathnames refer to the same file.
+ * @param path1 First pathname.
+ * @param path2 Second pathname.
+ * @return true if the platform reports the same file, false otherwise.
+ */
+static bool filename_path_same_file(const char *path1, const char *path2)
+{
+    return Path_Same_File_Callback && Path_Same_File_Callback(path1, path2);
+}
+
+/**
  * @brief Check whether a pathname matches an explicitly denied path.
  *  Remains active even when BACNET_FILE_PATH_RESTRICTED is 0.
  * @param pathname Pathname to check.
@@ -372,6 +389,7 @@ void filename_path_same_file_callback_set(filename_path_same_file_cb cb)
 bool filename_path_denied(const char *pathname)
 {
     char normalized[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
+    char denied[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
     bool has_normalized;
     size_t i;
     size_t j;
@@ -387,10 +405,22 @@ bool filename_path_denied(const char *pathname)
         path_len = strlen(normalized);
     }
     for (i = 0; i < Denied_Path_Count; i++) {
-        if (has_normalized && (strlen(Denied_Paths[i]) == path_len)) {
+        /* compare the paths as written first, because folding ".." changes
+           the file that is named when the previous segment is a symlink */
+        if (filename_path_same_file(pathname, Denied_Paths[i])) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr, "Path resolves to denied file: %s\n",
+                pathname);
+            return true;
+        }
+        if (!has_normalized ||
+            !filename_path_normalize(Denied_Paths[i], denied, sizeof(denied))) {
+            continue;
+        }
+        if (strlen(denied) == path_len) {
             same = true;
             for (j = 0; j < path_len; j++) {
-                if (!path_char_equal(normalized[j], Denied_Paths[i][j])) {
+                if (!path_char_equal(normalized[j], denied[j])) {
                     same = false;
                     break;
                 }
@@ -402,9 +432,9 @@ bool filename_path_denied(const char *pathname)
                 return true;
             }
         }
-        if (Path_Same_File_Callback &&
-            Path_Same_File_Callback(
-                has_normalized ? normalized : pathname, Denied_Paths[i])) {
+        /* the platform cannot resolve redundant segments below a directory
+           that does not exist */
+        if (filename_path_same_file(normalized, denied)) {
             debug_log_fprintf(
                 DEBUG_LOG_ERROR, stderr, "Path resolves to denied file: %s\n",
                 pathname);
@@ -616,25 +646,19 @@ bool filename_denied_path_add(const char *pathname)
     char normalized[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
     size_t len;
     size_t i;
-    size_t j;
-    bool same;
 
     if (!filename_path_normalize(pathname, normalized, sizeof(normalized))) {
         return false;
     }
-    len = strlen(normalized);
+    len = strlen(pathname);
+    if (len >= sizeof(Denied_Paths[0])) {
+        return false;
+    }
+    /* deduplicate by the path as written, since two paths that normalize
+       to the same text can name different files */
     for (i = 0; i < Denied_Path_Count; i++) {
-        if (strlen(Denied_Paths[i]) == len) {
-            same = true;
-            for (j = 0; j < len; j++) {
-                if (!path_char_equal(Denied_Paths[i][j], normalized[j])) {
-                    same = false;
-                    break;
-                }
-            }
-            if (same) {
-                return true;
-            }
+        if (strcmp(Denied_Paths[i], pathname) == 0) {
+            return true;
         }
     }
     if (Denied_Path_Count >= BACNET_FILE_DENIED_PATHS_MAX) {
@@ -643,7 +667,7 @@ bool filename_denied_path_add(const char *pathname)
             (unsigned)BACNET_FILE_DENIED_PATHS_MAX);
         return false;
     }
-    memcpy(Denied_Paths[Denied_Path_Count], normalized, len + 1U);
+    memcpy(Denied_Paths[Denied_Path_Count], pathname, len + 1U);
     Denied_Path_Count++;
     return true;
 }
