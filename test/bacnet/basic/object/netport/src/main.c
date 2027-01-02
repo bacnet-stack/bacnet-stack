@@ -1219,7 +1219,7 @@ struct test_cert_mem {
     bool unreadable;
 };
 
-#define TEST_CERT_MEM_MAX 4
+#define TEST_CERT_MEM_MAX 6
 static struct test_cert_mem Test_Cert_Mem[TEST_CERT_MEM_MAX];
 static const char *Test_Cert_Write_Fail;
 /* octets that all files can use together, or 0 for no limit */
@@ -1389,6 +1389,9 @@ static void test_network_port_sc_certificate_dirty_file(void)
     const char *dirty = "certs/oper.pem.dirty";
     const char *ca_active = "certs/ca.pem";
     const char *ca_dirty = "certs/ca.pem.dirty";
+    const char *ca2_active = "certs/ca2.pem";
+    const char *ca2_dirty = "certs/ca2.pem.dirty";
+    const uint8_t nul_data[4] = { 0 };
     const uint8_t ca_old[] = "CA-OLD";
     const uint8_t ca_new[] = "CA-NEW";
     const uint8_t key[] = "PRIVATE-KEY";
@@ -1411,6 +1414,8 @@ static void test_network_port_sc_certificate_dirty_file(void)
     Test_Cert_Mem[1].name = dirty;
     Test_Cert_Mem[2].name = ca_active;
     Test_Cert_Mem[3].name = ca_dirty;
+    Test_Cert_Mem[4].name = ca2_active;
+    Test_Cert_Mem[5].name = ca2_dirty;
     Test_Cert_Write_Fail = NULL;
     Test_Cert_Space = 0;
     Test_Cert_Alias = NULL;
@@ -1602,7 +1607,25 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_new) - 1, NULL);
 
     /* clearing an issuer certificate to File_Size = 0 removes it on
-       activation and reloads the datalink (135-2024 12.56.101, AB.7.4.1.3) */
+       activation and reloads the datalink (135-2024 12.56.101, AB.7.4.1.3).
+       A second issuer certificate stays, because the datalink needs one. */
+    zassert_equal(
+        bacfile_create(BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE),
+        BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, NULL);
+    zassert_true(
+        bacfile_pathname_set(BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, ca2_dirty),
+        NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Set(
+            instance, 1, BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE),
+        NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Path_Set(instance, 1, ca2_active),
+        NULL);
+    n = bacfile_pathname_write(ca2_active, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    n = bacfile_pathname_write(ca2_dirty, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
     zassert_true(bacfile_file_size_set(ca_instance, 0), NULL);
     zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
     Network_Port_SC_Certificate_File_Reload_Set(instance, false);
@@ -1623,6 +1646,15 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[0].len, sizeof(old_cert) - 1, NULL);
     zassert_equal(Test_Cert_Mem[2].len, 0, NULL);
+
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Set(
+            instance, 1, BACNET_MAX_INSTANCE),
+        NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Path_Set(instance, 1, NULL), NULL);
+    zassert_true(bacfile_pathname_file_delete(ca2_active), NULL);
+    zassert_true(bacfile_pathname_file_delete(ca2_dirty), NULL);
 
     /* File instance 0 is a valid operational certificate.
        135-2024 Clause 12. An unset issuer slot stays 4194303. */
@@ -1890,6 +1922,58 @@ static void test_network_port_sc_certificate_dirty_file(void)
         zassert_false(Network_Port_Changes_Pending(instance), NULL);
         zassert_equal(Test_Cert_Mem[1].len, sizeof(new_cert) - 1, NULL);
     }
+
+    /* The datalink needs one issuer certificate. Activation does not clear
+       the last one, also when the file holds only NUL characters. */
+    n = bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
+    zassert_equal(n, sizeof(ca_old) - 1, NULL);
+    Network_Port_Changes_Pending_Set(instance, false);
+    for (i = 0; i < 2; i++) {
+        zassert_true(bacfile_pathname_file_size_set(ca_dirty, 0), NULL);
+        if (i == 1) {
+            n = bacfile_pathname_write(ca_dirty, nul_data, sizeof(nul_data));
+            zassert_equal(n, sizeof(nul_data), NULL);
+        }
+        Network_Port_Changes_Pending_Set(instance, true);
+        Network_Port_Changes_Pending_Activate(instance);
+        zassert_true(Network_Port_Changes_Pending(instance), NULL);
+        zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+    }
+    /* one of two issuer certificates can be cleared, but not both */
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Set(
+            instance, 1, BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE),
+        NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Path_Set(instance, 1, ca2_active),
+        NULL);
+    n = bacfile_pathname_write(ca2_active, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    Network_Port_Changes_Pending_Set(instance, false);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_true(bacfile_pathname_file_size_set(ca_dirty, 0), NULL);
+    zassert_true(bacfile_pathname_file_size_set(ca2_dirty, 0), NULL);
+    Network_Port_Changes_Pending_Set(instance, true);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+    zassert_equal(Test_Cert_Mem[4].len, sizeof(ca_new) - 1, NULL);
+    n = bacfile_pathname_write(ca2_dirty, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, 0, NULL);
+    zassert_equal(Test_Cert_Mem[4].len, sizeof(ca_new) - 1, NULL);
+    /* An issuer File object without an active pathname is used directly.
+       It is not staged, and the other issuer can be cleared. */
+    n = bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
+    zassert_equal(n, sizeof(ca_old) - 1, NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Path_Set(instance, 1, NULL), NULL);
+    Network_Port_Changes_Pending_Set(instance, true);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, 0, NULL);
 
     /* The datalink loads the live certificate and not the staged one, for
        each protocol revision. */

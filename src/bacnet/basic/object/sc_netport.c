@@ -2032,6 +2032,8 @@ struct sc_cert_copy {
     size_t old_len;
     /* an empty source must not replace a destination that has data */
     bool keep_data;
+    /* one of the entries with this flag must keep data */
+    bool issuer;
     /* the destination did not exist before the copy */
     bool created;
     bool replace;
@@ -2175,6 +2177,25 @@ static bool sc_buffer_has_private_key(const uint8_t *buf, size_t len)
 }
 
 /**
+ * @brief Check whether certificate data is more than NUL characters.
+ *  The datalink ignores NUL characters at the end of an issuer certificate.
+ * @param buf File data.
+ * @param len Number of bytes in buf.
+ * @return true when the data is not empty.
+ */
+static bool sc_buffer_has_data(const uint8_t *buf, size_t len)
+{
+    while (buf && (len > 0)) {
+        len--;
+        if (buf[len] != 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
  * @brief Copy a set of local files all-or-nothing.
  *  Every source is read before any destination changes. A failed write
  *  restores the destinations that were already modified, and removes
@@ -2200,6 +2221,8 @@ static bool sc_local_files_copy(
     unsigned i = 0;
     bool dst_exists = false;
     bool same_bytes = false;
+    bool issuer_before = false;
+    bool issuer_after = false;
     bool ok = true;
     size_t dest_max = SC_CERT_FILE_COPY_MAX;
 
@@ -2239,6 +2262,14 @@ static bool sc_local_files_copy(
                 ok = false;
             }
         }
+        if (ok && copy[i].issuer) {
+            if (sc_buffer_has_data(copy[i].old_buf, copy[i].old_len)) {
+                issuer_before = true;
+            }
+            if (sc_buffer_has_data(copy[i].new_buf, copy[i].new_len)) {
+                issuer_after = true;
+            }
+        }
         if (ok) {
             same_bytes = (copy[i].new_len == copy[i].old_len) &&
                 ((copy[i].new_len == 0) ||
@@ -2253,6 +2284,13 @@ static bool sc_local_files_copy(
                 copy[i].changed = !same_bytes;
             }
         }
+    }
+    if (ok && issuer_before && !issuer_after) {
+        /* the datalink cannot start without an issuer certificate */
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "The last issuer certificate cannot be cleared.\n");
+        ok = false;
     }
     for (i = 0; ok && (i < count); i++) {
         if (!copy[i].replace) {
@@ -2508,12 +2546,25 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     const char *active = NULL;
     const char *dirty = NULL;
     const char *key = NULL;
+    uint32_t file_instance = 0;
+    bool staged = false;
+    bool direct_issuer = false;
     bool changed = false;
     bool ok = false;
 
     memset(copy, 0, sizeof(copy));
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
-        if (!sc_certificate_paths(object_instance, index, &active, &dirty)) {
+        staged = sc_certificate_paths(object_instance, index, &active, &dirty);
+        if ((index > 0) && (!staged || (strcmp(active, dirty) == 0))) {
+            /* the datalink uses this issuer File object directly */
+            file_instance = Network_Port_Issuer_Certificate_File(
+                object_instance, index - 1);
+            if ((file_instance != BACNET_MAX_INSTANCE) &&
+                (bacfile_file_size(file_instance) > 0)) {
+                direct_issuer = true;
+            }
+        }
+        if (!staged) {
             continue;
         }
         /* One PEM file can hold the certificate and the private key. A
@@ -2546,7 +2597,12 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
            start without the operational certificate, so an empty staged
            file does not replace it. */
         copy[count].keep_data = to_active && (index == 0);
+        copy[count].issuer = to_active && (index > 0);
         count++;
+    }
+    for (index = 0; direct_issuer && (index < count); index++) {
+        /* another issuer certificate stays in use */
+        copy[index].issuer = false;
     }
     ok = sc_local_files_copy(copy, count, !to_active, &changed);
     if (!ok) {
