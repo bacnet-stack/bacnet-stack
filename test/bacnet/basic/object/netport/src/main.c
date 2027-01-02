@@ -1263,6 +1263,19 @@ static bool test_cert_exists(const char *pathname)
     return file && file->exists;
 }
 
+static bool test_cert_delete(const char *pathname)
+{
+    struct test_cert_mem *file = test_cert_mem_find(pathname);
+
+    if (!file || !file->exists) {
+        return false;
+    }
+    file->exists = false;
+    file->len = 0;
+
+    return true;
+}
+
 static size_t test_cert_size(const char *pathname)
 {
     size_t file_size = 0;
@@ -1378,6 +1391,7 @@ static void test_network_port_sc_certificate_dirty_file(void)
     bacfile_file_size_set_callback_set(test_cert_remote_size_set);
     bacfile_local_file_size_callback_set(test_cert_size_get);
     bacfile_local_file_exists_callback_set(test_cert_exists);
+    bacfile_local_file_delete_callback_set(test_cert_delete);
     bacfile_local_file_size_set_callback_set(test_cert_local_size_set);
     bacfile_local_read_stream_data_callback_set(test_cert_read);
     bacfile_local_write_stream_data_callback_set(test_cert_write);
@@ -1617,9 +1631,24 @@ static void test_network_port_sc_certificate_dirty_file(void)
         memcmp(Test_Cert_Mem[1].data, old_cert, sizeof(old_cert) - 1), 0, NULL);
     Test_Cert_Mem[1].unreadable = false;
 
-    /* Discard still creates a missing dirty file from the active PEM. */
+    /* A failed discard removes the dirty file that it created. An empty
+       dirty file would clear the active PEM on the next activation. */
     Test_Cert_Mem[1].exists = false;
     Test_Cert_Mem[1].len = 0;
+    n = bacfile_write(ca_instance, ca_old, sizeof(ca_old) - 1);
+    zassert_equal(n, sizeof(ca_old) - 1, NULL);
+    Test_Cert_Write_Fail = ca_dirty;
+    Network_Port_Changes_Pending_Discard(instance);
+    Test_Cert_Write_Fail = NULL;
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_false(Test_Cert_Mem[1].exists, NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[0].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
+
+    /* Discard still creates a missing dirty file from the active PEM. */
     Network_Port_Changes_Pending_Discard(instance);
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_true(Test_Cert_Mem[1].exists, NULL);

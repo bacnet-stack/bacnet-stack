@@ -168,6 +168,8 @@ bool bacfile_pathname_file_size(
 BACNET_STACK_EXPORT
 bool bacfile_pathname_file_exists(const char *pathname);
 BACNET_STACK_EXPORT
+bool bacfile_pathname_file_delete(const char *pathname);
+BACNET_STACK_EXPORT
 bool bacfile_pathname_file_size_set(
     const char *pathname, BACNET_UNSIGNED_INTEGER file_size);
 BACNET_STACK_EXPORT
@@ -181,6 +183,8 @@ void bacfile_local_file_size_callback_set(
     bool (*callback)(const char *, size_t *));
 BACNET_STACK_EXPORT
 void bacfile_local_file_exists_callback_set(bool (*callback)(const char *));
+BACNET_STACK_EXPORT
+void bacfile_local_file_delete_callback_set(bool (*callback)(const char *));
 BACNET_STACK_EXPORT
 void bacfile_local_file_size_set_callback_set(
     bool (*callback)(const char *, size_t));

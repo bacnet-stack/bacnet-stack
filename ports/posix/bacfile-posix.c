@@ -103,6 +103,20 @@ bool bacfile_posix_local_file_exists(const char *pathname)
 }
 
 /**
+ * @brief Removes a device-local file.
+ * @param pathname - name of the file to remove
+ * @return true if the file existed and was removed
+ */
+bool bacfile_posix_local_file_delete(const char *pathname)
+{
+    if (!bacfile_posix_local_file_exists(pathname)) {
+        return false;
+    }
+
+    return remove(pathname) == 0;
+}
+
+/**
  * @brief Determines the file size for a given file
  * @param  pathname - name of the file to get the size for
  * @return  file size in bytes, or 0 if not found
@@ -908,6 +922,7 @@ void bacfile_posix_init(void)
     bacfile_file_size_set_callback_set(bacfile_posix_file_size_set);
     bacfile_local_file_size_callback_set(bacfile_posix_local_file_size);
     bacfile_local_file_exists_callback_set(bacfile_posix_local_file_exists);
+    bacfile_local_file_delete_callback_set(bacfile_posix_local_file_delete);
     bacfile_local_file_size_set_callback_set(bacfile_posix_local_file_size_set);
     bacfile_local_read_stream_data_callback_set(
         bacfile_posix_local_read_stream_data);

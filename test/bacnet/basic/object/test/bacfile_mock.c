@@ -97,6 +97,11 @@ void bacfile_local_file_exists_callback_set(bool (*callback)(const char *))
     (void)callback;
 }
 
+void bacfile_local_file_delete_callback_set(bool (*callback)(const char *))
+{
+    (void)callback;
+}
+
 /**
  * @brief Sets the device-local callback function for setting file size
  * @param callback - function pointer to the callback

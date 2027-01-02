@@ -2018,6 +2018,8 @@ struct sc_cert_copy {
     uint8_t *old_buf;
     size_t new_len;
     size_t old_len;
+    /* the destination did not exist before the copy */
+    bool created;
     bool replace;
     bool changed;
     bool written;
@@ -2135,7 +2137,8 @@ sc_local_file_store(const char *pathname, const uint8_t *buf, size_t len)
 /**
  * @brief Copy a set of local files all-or-nothing.
  *  Every source is read before any destination changes. A failed write
- *  restores the destinations that were already modified.
+ *  restores the destinations that were already modified, and removes
+ *  the destinations that did not exist before the copy.
  *  Uses the device-local file API, so a denied active path can be updated
  *  and the File changed callback is not invoked.
  * @param copy Array of source and destination pairs.
@@ -2179,6 +2182,7 @@ static bool sc_local_files_copy(
                 allow_missing_dst, dest_max);
         }
         if (ok) {
+            copy[i].created = !dst_exists;
             same_bytes = (copy[i].new_len == copy[i].old_len) &&
                 ((copy[i].new_len == 0) ||
                  (memcmp(copy[i].new_buf, copy[i].old_buf, copy[i].new_len) ==
@@ -2208,7 +2212,15 @@ static bool sc_local_files_copy(
         }
     } else {
         for (i = 0; i < count; i++) {
-            if (copy[i].written) {
+            if (!copy[i].written) {
+                continue;
+            }
+            if (copy[i].created) {
+                /* An empty file is a cleared certificate. Do not leave
+                   one where no file existed, because the next activation
+                   would clear the live PEM. */
+                (void)bacfile_pathname_file_delete(copy[i].dst);
+            } else {
                 (void)sc_local_file_store(
                     copy[i].dst, copy[i].old_buf, copy[i].old_len);
             }

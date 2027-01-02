@@ -868,6 +868,7 @@ uint32_t bacfile_write_offset(
    private keys) that are isolated from the remote BACnet File allowlist. */
 static bool (*bacfile_local_file_size_cb)(const char *, size_t *) = NULL;
 static bool (*bacfile_local_file_exists_cb)(const char *) = NULL;
+static bool (*bacfile_local_file_delete_cb)(const char *) = NULL;
 static bool (*bacfile_local_file_size_set_cb)(const char *, size_t) = NULL;
 static size_t (*bacfile_local_read_stream_data_cb)(
     const char *, int32_t, uint8_t *, size_t) = NULL;
@@ -892,6 +893,15 @@ void bacfile_local_file_size_callback_set(
 void bacfile_local_file_exists_callback_set(bool (*callback)(const char *))
 {
     bacfile_local_file_exists_cb = callback;
+}
+
+/**
+ * @brief Sets the device-local callback function for file removal
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_file_delete_callback_set(bool (*callback)(const char *))
+{
+    bacfile_local_file_delete_cb = callback;
 }
 
 /**
@@ -981,6 +991,22 @@ bool bacfile_pathname_file_exists(const char *pathname)
     /* Without an existence callback, a readable file exists.
        A missing file and an unreadable file both look absent. */
     return bacfile_pathname_file_size(pathname, &file_size);
+}
+
+/**
+ * @brief Removes a device-local file via the bacfile backend
+ *  without requiring a BACnet File object or remote allowlist entry.
+ * @param pathname - internal file system path and name
+ * @return true if the file was removed, false when the file does not exist,
+ *  cannot be removed, or the backend has no delete callback
+ */
+bool bacfile_pathname_file_delete(const char *pathname)
+{
+    if (pathname && bacfile_local_file_delete_cb) {
+        return bacfile_local_file_delete_cb(pathname);
+    }
+
+    return false;
 }
 
 /**
