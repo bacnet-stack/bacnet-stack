@@ -2558,9 +2558,27 @@ static bool sc_apply_mark_set(
 }
 
 /**
+ * @brief Check if the mark still has the data of the live files.
+ * @param mark Pathname of the mark.
+ * @return true when the live files can be restored from the mark.
+ */
+static bool sc_apply_mark_complete(const char *mark)
+{
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    bool status = false;
+
+    status = (sc_apply_mark_load(mark, &buf, &len) == SC_APPLY_MARK_COMPLETE);
+    free(buf);
+
+    return status;
+}
+
+/**
  * @brief Mark that no live file is incomplete.
  * @param mark Pathname of the mark.
- * @return true when no mark remains, also after a power failure.
+ * @return true when no mark remains, also after a power failure. When false,
+ *  the mark can be empty already. See sc_apply_mark_complete().
  */
 static bool sc_apply_mark_clear(const char *mark)
 {
@@ -2592,7 +2610,8 @@ static bool sc_apply_mark_clear(const char *mark)
  * @param mark File that marks an incomplete activation, or NULL.
  * @param changed Set when at least one destination's bytes changed.
  * @return false when the copy cannot be completed. The destinations are
- *  restored when this happens.
+ *  restored when this happens. When changed is set, they have the new data,
+ *  and only the mark cannot be removed.
  */
 static bool sc_local_files_copy(
     struct sc_cert_copy *copy,
@@ -2609,6 +2628,7 @@ static bool sc_local_files_copy(
     bool issuer_after = false;
     bool ok = true;
     bool restored = true;
+    bool applied = false;
     size_t dest_max = SC_CERT_FILE_COPY_MAX;
 
     *changed = false;
@@ -2664,6 +2684,16 @@ static bool sc_local_files_copy(
         }
         if (ok) {
             copy[i].created = !dst_exists;
+            if (mark &&
+                sc_buffer_has_private_key(copy[i].old_buf, copy[i].old_len)) {
+                /* the backup of the live file can have weaker permissions */
+                debug_log_fprintf(
+                    DEBUG_LOG_ERROR, stderr,
+                    "Certificate file %s holds a private key. Store the key "
+                    "in a separate file.\n",
+                    copy[i].dst);
+                ok = false;
+            }
             /* Only NUL characters are not a certificate. Two empty files are
                not a change, so that is not a failure. */
             if (copy[i].keep_data &&
@@ -2729,10 +2759,20 @@ static bool sc_local_files_copy(
             ok = bacfile_pathname_file_sync(copy[i].dst);
         }
     }
-    if (ok && mark_set) {
-        ok = sc_apply_mark_clear(mark);
+    if (ok && mark_set && !sc_apply_mark_clear(mark)) {
+        ok = false;
+        /* Without the backup, a failed rollback could not be repaired. All
+           new live files are stored and verified, so keep them. */
+        applied = !sc_apply_mark_complete(mark);
+        if (applied) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "The certificate files are applied, but %s cannot be "
+                "removed. Activate the changes again.\n",
+                mark);
+        }
     }
-    if (ok) {
+    if (ok || applied) {
         for (i = 0; i < count; i++) {
             if (copy[i].changed) {
                 *changed = true;
@@ -3174,7 +3214,8 @@ static bool sc_apply_mark_recover(uint32_t object_instance, const char *mark)
         }
     }
     free(buf);
-    ok = ok && sc_apply_mark_clear(mark);
+    /* without its data, the mark does not restore the files again */
+    ok = ok && (sc_apply_mark_clear(mark) || !sc_apply_mark_complete(mark));
     if (ok) {
         debug_log_fprintf(
             DEBUG_LOG_NOTICE, stderr,
@@ -3246,6 +3287,9 @@ bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance)
     }
     if (!incomplete) {
         /* remove a mark that was not fully stored */
+        if (bacfile_pathname_file_exists(mark)) {
+            (void)sc_apply_mark_clear(mark);
+        }
         (void)bacfile_pathname_file_delete(mark);
     } else {
         incomplete = !sc_apply_mark_recover(object_instance, mark);
@@ -3380,14 +3424,16 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     if (!mark) {
         return false;
     }
-    if (mark_before && !sc_apply_mark_recover(object_instance, mark)) {
+    if ((mark_before && !sc_apply_mark_recover(object_instance, mark)) ||
+        (bacfile_pathname_file_exists(mark) && !sc_apply_mark_clear(mark))) {
+        /* an old mark could be there again after a power failure */
         free(mark);
         return false;
     }
     ok = sc_local_files_copy(
         copy, count, !to_active, to_active ? mark : NULL, &changed);
     free(mark);
-    if (!ok) {
+    if (!ok && !changed) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
             "Network Port %lu: certificate file %s failed. "

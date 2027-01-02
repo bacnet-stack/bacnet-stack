@@ -1231,6 +1231,9 @@ static const char *Test_Cert_Write_Cut;
    storage had its data. After a power failure it could be there again. */
 static bool Test_Cert_Apply_Unsafe;
 static size_t Test_Cert_Apply_Stored;
+/* The sync of the empty file that shows that an activation is complete fails,
+   and each later write to this file stores one octet and then fails. */
+static const char *Test_Cert_Clear_Fail;
 /* a sync of this file fails, and each later write to it fails */
 static const char *Test_Cert_Sync_Fail;
 /* octets that all files can use together, or 0 for no limit. This does not
@@ -1289,6 +1292,11 @@ static bool test_cert_exists(const char *pathname)
 
 static bool test_cert_sync(const char *pathname)
 {
+    if (Test_Cert_Clear_Fail && strstr(pathname, ".apply") &&
+        (Test_Cert_Mem[TEST_CERT_MEM_APPLY].len == 0)) {
+        Test_Cert_Write_Cut = Test_Cert_Clear_Fail;
+        return false;
+    }
     if (Test_Cert_Sync_Fail && (strcmp(Test_Cert_Sync_Fail, pathname) == 0)) {
         Test_Cert_Write_Fail = Test_Cert_Sync_Fail;
         return false;
@@ -1975,6 +1983,12 @@ static void test_network_port_sc_certificate_dirty_file(void)
         zassert_equal(
             memcmp(Test_Cert_Mem[1].data, old_cert, sizeof(old_cert) - 1), 0,
             NULL);
+        /* An activation does not replace a live file with a key. The backup
+           of that file could be readable for other users. */
+        Network_Port_Changes_Pending_Set(instance, true);
+        Network_Port_Changes_Pending_Activate(instance);
+        zassert_true(Network_Port_Changes_Pending(instance), NULL);
+        zassert_equal(Test_Cert_Mem[0].len, strlen(combined), NULL);
         /* A staged PEM with a key does not become the live file, because
            the next startup would refuse it. A discard removes it. */
         n = bacfile_pathname_write(active, new_cert, sizeof(new_cert) - 1);
@@ -2324,6 +2338,26 @@ static void test_network_port_sc_certificate_dirty_file(void)
     Network_Port_Changes_Pending_Activate(instance);
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_true(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_false(bacfile_pathname_file_exists(apply), NULL);
+    zassert_false(Test_Cert_Apply_Unsafe, NULL);
+    /* When the backup is empty but not stored, a rollback is not safe. The
+       new live files stay, and the next activation stores the empty file. */
+    n = bacfile_pathname_write(dirty, new_cert, sizeof(new_cert) - 1);
+    zassert_equal(n, sizeof(new_cert) - 1, NULL);
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Test_Cert_Clear_Fail = active;
+    for (i = 0; i < 2; i++) {
+        Network_Port_Changes_Pending_Set(instance, true);
+        Network_Port_Changes_Pending_Activate(instance);
+        zassert_true(Network_Port_Changes_Pending(instance), NULL);
+        zassert_true(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+        zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    }
+    Test_Cert_Clear_Fail = NULL;
+    Test_Cert_Write_Cut = NULL;
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
     zassert_false(bacfile_pathname_file_exists(apply), NULL);
     zassert_false(Test_Cert_Apply_Unsafe, NULL);
     /* The process can stop before the file of the activation is complete. No
