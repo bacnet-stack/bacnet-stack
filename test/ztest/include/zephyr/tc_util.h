@@ -96,23 +96,30 @@ static inline const char *TC_RESULT_TO_STR(int result)
 static uint32_t tc_start_time;
 static uint32_t tc_spend_time;
 
+static inline uint32_t tc_time_ms(void)
+{
+    struct timespec ts;
+#ifdef _MSC_VER
+    /* MSVC has no clock_gettime() */
+    timespec_get(&ts, TIME_UTC);
+#else
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+#endif
+    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
 static inline void get_start_time_cyc(void)
 {
 	/* Besides the ztest framework, some testcase will also call
 	 * TC_START() in their code. But the caller thread cannot be
 	 * in userspace.
 	 */
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    tc_start_time = (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+    tc_start_time = tc_time_ms();
 }
 
 static inline void test_time_ms(void)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint32_t now = (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
-    tc_spend_time = now - tc_start_time;
+    tc_spend_time = tc_time_ms() - tc_start_time;
 }
 
 #ifndef TC_ERROR
