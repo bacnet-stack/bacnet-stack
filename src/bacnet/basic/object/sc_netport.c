@@ -2362,6 +2362,75 @@ static bool sc_cert_copy_verify(const struct sc_cert_copy *copy, unsigned count)
     return ok;
 }
 
+/* An activation makes this file before it writes the first live file, and
+   removes it after the last one. The dirty files do not change in that time.
+   When the file remains after the process stopped, the next startup can
+   complete the activation from the dirty files. */
+#define SC_CERT_FILE_APPLY_SUFFIX ".apply"
+
+/**
+ * @brief Make the pathname of the file that marks an incomplete activation.
+ * @param dirty Dirty pathname of the first staged slot.
+ * @return allocated pathname, or NULL.
+ */
+static char *sc_apply_mark_pathname(const char *dirty)
+{
+    const size_t suffix_size = sizeof(SC_CERT_FILE_APPLY_SUFFIX);
+    const size_t len = filename_length_limit(
+        dirty, BACNET_FILE_NAME_LEN_MAX - (suffix_size - 1));
+    char *mark = calloc(1, len + suffix_size);
+
+    if (mark) {
+        memcpy(mark, dirty, len);
+        memcpy(&mark[len], SC_CERT_FILE_APPLY_SUFFIX, suffix_size);
+    }
+
+    return mark;
+}
+
+/**
+ * @brief Check if an activation is not complete.
+ * @param mark Pathname of the mark.
+ * @return true when the mark exists. An empty file is not a mark, because
+ *  the live files are written after the mark is complete.
+ */
+static bool sc_apply_mark_exists(const char *mark)
+{
+    BACNET_UNSIGNED_INTEGER size = 0;
+
+    if (bacfile_pathname_file_size(mark, &size)) {
+        return size > 0;
+    }
+
+    return bacfile_pathname_file_exists(mark);
+}
+
+/**
+ * @brief Mark that an activation starts to write the live files.
+ * @param mark Pathname of the mark.
+ * @return true when the mark is stored.
+ */
+static bool sc_apply_mark_set(const char *mark)
+{
+    const uint8_t data[1] = { '1' };
+
+    /* remove a link, or the write would change the link target */
+    return !filename_path_denied(mark) && bacfile_pathname_file_delete(mark) &&
+        sc_local_file_store(mark, data, sizeof(data)) &&
+        bacfile_pathname_file_sync(mark);
+}
+
+/**
+ * @brief Mark that no live file is incomplete.
+ * @param mark Pathname of the mark.
+ * @return true when no mark remains.
+ */
+static bool sc_apply_mark_clear(const char *mark)
+{
+    return bacfile_pathname_file_delete(mark) ||
+        sc_local_file_store(mark, NULL, 0);
+}
+
 /**
  * @brief Copy a set of local files all-or-nothing.
  *  A read-only entry is not written. It must keep its data.
@@ -2376,6 +2445,7 @@ static bool sc_cert_copy_verify(const struct sc_cert_copy *copy, unsigned count)
  *  file that discard can create. An existing unreadable destination
  *  still fails before any write. false when the destination is a live
  *  file that must be backed up before it is replaced.
+ * @param mark File that marks an incomplete activation, or NULL.
  * @param changed Set when at least one destination's bytes changed.
  * @return false when the copy cannot be completed. The destinations are
  *  restored when this happens.
@@ -2384,14 +2454,18 @@ static bool sc_local_files_copy(
     struct sc_cert_copy *copy,
     unsigned count,
     bool allow_missing_dst,
+    const char *mark,
     bool *changed)
 {
+    bool mark_before = mark && sc_apply_mark_exists(mark);
+    bool mark_set = false;
     unsigned i = 0;
     bool dst_exists = false;
     bool same_bytes = false;
     bool issuer_before = false;
     bool issuer_after = false;
     bool ok = true;
+    bool restored = true;
     size_t dest_max = SC_CERT_FILE_COPY_MAX;
 
     *changed = false;
@@ -2489,6 +2563,19 @@ static bool sc_local_files_copy(
             "The last issuer certificate cannot be cleared.\n");
         ok = false;
     }
+    for (i = 0; mark && (i < count); i++) {
+        if (copy[i].replace) {
+            mark_set = true;
+        }
+    }
+    if (mark_set) {
+        /* the dirty files must be complete in the storage before a live file
+           is not */
+        for (i = 0; ok && (i < count); i++) {
+            ok = copy[i].read_only || bacfile_pathname_file_sync(copy[i].src);
+        }
+        ok = ok && (mark_before || sc_apply_mark_set(mark));
+    }
     for (i = 0; ok && (i < count); i++) {
         if (!copy[i].replace) {
             continue;
@@ -2498,6 +2585,12 @@ static bool sc_local_files_copy(
     }
     if (ok) {
         ok = sc_cert_copy_verify(copy, count);
+    }
+    for (i = 0; mark_set && ok && (i < count); i++) {
+        ok = !copy[i].written || bacfile_pathname_file_sync(copy[i].dst);
+    }
+    if (ok && (mark_set || mark_before)) {
+        ok = sc_apply_mark_clear(mark);
     }
     if (ok) {
         for (i = 0; i < count; i++) {
@@ -2516,11 +2609,18 @@ static bool sc_local_files_copy(
                 /* An empty file is a cleared certificate. Do not leave
                    one where no file existed, because the next activation
                    would clear the live PEM. */
-                (void)bacfile_pathname_file_delete(copy[i].dst);
+                restored =
+                    bacfile_pathname_file_delete(copy[i].dst) && restored;
             } else {
-                (void)sc_local_file_store(
-                    copy[i].dst, copy[i].old_buf, copy[i].old_len);
+                restored = sc_local_file_store(
+                               copy[i].dst, copy[i].old_buf, copy[i].old_len) &&
+                    bacfile_pathname_file_sync(copy[i].dst) && restored;
             }
+        }
+        /* Keep the mark when a live file is not restored, or was incomplete
+           before. The dirty files then hold the only complete data. */
+        if (mark_set && restored && !mark_before) {
+            (void)sc_apply_mark_clear(mark);
         }
     }
     sc_cert_copy_free(copy, count);
@@ -2756,12 +2856,16 @@ static bool sc_dirty_file_remove(
     return ok;
 }
 
+static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active);
+
 /**
  * @brief Remove leftover dirty certificate files at startup.
  *  A leftover dirty file can be a symbolic link or a hard link to the live
  *  PEM or to the private key. A BACnet client could then read or write that
  *  file through the File object. The next discard creates independent dirty
  *  files from the live PEM files.
+ *  When the process stopped during an activation, a live file can be
+ *  incomplete. Then complete that activation from the dirty files first.
  * @note Call this once before the first discard, after the certificate and
  *  private key pathnames are set. Staged data does not survive a restart.
  *  The file backend must have a delete callback and a rename callback.
@@ -2775,6 +2879,9 @@ bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance)
     const char *active = NULL;
     const char *dirty = NULL;
     const char *key = NULL;
+    const char *staged = NULL;
+    char *mark = NULL;
+    bool incomplete = false;
     unsigned count = 0;
     uint8_t index = 0;
 
@@ -2785,7 +2892,37 @@ bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance)
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
         if (sc_certificate_paths(object_instance, index, &active, &dirty)) {
             protect[count++] = active;
+            if (!staged) {
+                staged = dirty;
+            }
         }
+    }
+    if (!staged) {
+        return true;
+    }
+    mark = sc_apply_mark_pathname(staged);
+    if (!mark) {
+        return false;
+    }
+    incomplete = sc_apply_mark_exists(mark);
+    if (!incomplete) {
+        /* remove an empty file */
+        (void)bacfile_pathname_file_delete(mark);
+    } else if (sc_certificate_files_copy(object_instance, true)) {
+        /* the datalink starts after this, and loads the new files */
+        Network_Port_SC_Certificate_File_Reload_Set(object_instance, false);
+        incomplete = false;
+    } else {
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "Network Port %lu: the last activation of the certificate files "
+            "is not complete. The dirty files are kept. Correct the live "
+            "files, and then remove %s.\n",
+            (unsigned long)object_instance, mark);
+    }
+    free(mark);
+    if (incomplete) {
+        return false;
     }
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
         if (!sc_certificate_paths(object_instance, index, &active, &dirty)) {
@@ -2825,7 +2962,8 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     uint8_t live_slot[SC_CERT_FILE_SLOTS] = { 0 };
     bool keep_data[SC_CERT_FILE_SLOTS] = { false };
     bool issuer[SC_CERT_FILE_SLOTS] = { false };
-    bool staged = false;
+    const char *staged = NULL;
+    char *mark = NULL;
     bool changed = false;
     bool ok = false;
 
@@ -2899,13 +3037,22 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         copy[count].keep_data = keep_data[index];
         copy[count].issuer = issuer[index];
         count++;
-        staged = true;
+        if (!staged) {
+            staged = dirty;
+        }
     }
     if (!staged) {
         /* no certificate is copied */
         return true;
     }
-    ok = sc_local_files_copy(copy, count, !to_active, &changed);
+    if (to_active) {
+        mark = sc_apply_mark_pathname(staged);
+        if (!mark) {
+            return false;
+        }
+    }
+    ok = sc_local_files_copy(copy, count, !to_active, mark, &changed);
+    free(mark);
     if (!ok) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,

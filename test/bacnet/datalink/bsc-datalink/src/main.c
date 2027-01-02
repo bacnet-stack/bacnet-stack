@@ -2902,6 +2902,36 @@ static bool file_rename_fail(const char *pathname, const char *new_pathname)
     return false;
 }
 
+/* The process stops after it truncated this file. After that, the callbacks
+   below cannot change a file. */
+static const char *Crash_File;
+static bool Crashed;
+
+static size_t file_write_crash(
+    const char *pathname, int32_t pos, const uint8_t *data, size_t len)
+{
+    if (Crashed) {
+        return 0;
+    }
+    if (strcmp(pathname, Crash_File) == 0) {
+        (void)bacfile_posix_local_file_size_set(pathname, 0);
+        Crashed = true;
+        return 0;
+    }
+
+    return bacfile_posix_local_write_stream_data(pathname, pos, data, len);
+}
+
+static bool file_size_set_crash(const char *pathname, size_t file_size)
+{
+    return !Crashed && bacfile_posix_local_file_size_set(pathname, file_size);
+}
+
+static bool file_delete_crash(const char *pathname)
+{
+    return !Crashed && bacfile_posix_local_file_delete(pathname);
+}
+
 /* a pathname that the callbacks below report as not accessible */
 static const char *File_No_Access;
 
@@ -2941,6 +2971,8 @@ static void test_sc_certificate_dirty_file_links(void)
     struct stat stat_after = { 0 };
     char aside[64] = { 0 };
     char long_name[300] = { 0 };
+    const uint8_t new_data[] = { 'N', 'E', 'W' };
+    const uint8_t new_ca[] = { 'N', 'E', 'W', '-', 'C', 'A' };
     unsigned i;
     int rc;
 
@@ -2996,6 +3028,52 @@ static void test_sc_certificate_dirty_file_links(void)
         verify_file(active_cert, server_cert, sizeof(server_cert));
         verify_file(filename_key, server_key, sizeof(server_key));
     }
+
+    /* The process can stop while the activation writes the live files. The
+       next startup completes the activation from the dirty files before it
+       removes them. */
+    (void)unlink(dirty_cert);
+    bacfile_pathname_write(dirty_cert, new_data, sizeof(new_data));
+    bacfile_pathname_write(dirty_ca_cert, new_ca, sizeof(new_ca));
+    Crash_File = active_ca_cert;
+    Crashed = false;
+    bacfile_local_write_stream_data_callback_set(file_write_crash);
+    bacfile_local_file_size_set_callback_set(file_size_set_crash);
+    bacfile_local_file_delete_callback_set(file_delete_crash);
+    zassert_true(
+        Network_Port_Changes_Pending_Set(SC_DATALINK_INSTANCE, true), NULL);
+    Network_Port_Changes_Pending_Activate(SC_DATALINK_INSTANCE);
+    zassert_true(Crashed, NULL);
+    verify_file(active_cert, new_data, sizeof(new_data));
+    verify_file(active_ca_cert, new_ca, 0);
+    /* the startup fails and keeps the dirty files when it cannot write */
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    verify_file(dirty_cert, new_data, sizeof(new_data));
+    verify_file(dirty_ca_cert, new_ca, sizeof(new_ca));
+    bacfile_posix_init();
+    Network_Port_SC_Certificate_File_Reload_Set(SC_DATALINK_INSTANCE, false);
+    zassert_true(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    verify_file(active_cert, new_data, sizeof(new_data));
+    verify_file(active_ca_cert, new_ca, sizeof(new_ca));
+    zassert_false(bacfile_pathname_file_exists(dirty_cert), NULL);
+    zassert_false(bacfile_pathname_file_exists(dirty_ca_cert), NULL);
+    /* the datalink did not start yet, so a reload is not necessary */
+    zassert_false(
+        Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
+    /* the next startup does not activate staged data */
+    bacfile_pathname_write(dirty_cert, server_cert, sizeof(server_cert));
+    zassert_true(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    verify_file(active_cert, new_data, sizeof(new_data));
+    bacfile_pathname_write(active_cert, server_cert, sizeof(server_cert));
+    bacfile_pathname_write(active_ca_cert, ca_cert, sizeof(ca_cert));
+    bacfile_pathname_write(dirty_cert, server_cert, sizeof(server_cert));
+    bacfile_pathname_write(dirty_ca_cert, ca_cert, sizeof(ca_cert));
 
     /* A symbolic link to a missing file looks like a missing file. The
        reset removes it, so a write does not create the link target. */

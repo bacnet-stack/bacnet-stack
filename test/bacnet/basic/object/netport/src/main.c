@@ -1220,7 +1220,9 @@ struct test_cert_mem {
     bool unreadable;
 };
 
-#define TEST_CERT_MEM_MAX 6
+#define TEST_CERT_MEM_MAX 7
+/* the file that shows that an activation is not complete */
+#define TEST_CERT_MEM_APPLY 6
 static struct test_cert_mem Test_Cert_Mem[TEST_CERT_MEM_MAX];
 static const char *Test_Cert_Write_Fail;
 /* octets that all files can use together, or 0 for no limit */
@@ -1235,6 +1237,9 @@ static struct test_cert_mem *test_cert_mem_find(const char *pathname)
 
     if (!pathname) {
         return NULL;
+    }
+    if (strstr(pathname, ".apply")) {
+        return &Test_Cert_Mem[TEST_CERT_MEM_APPLY];
     }
     if (Test_Cert_Alias && (strcmp(Test_Cert_Alias, pathname) == 0)) {
         return &Test_Cert_Mem[Test_Cert_Alias_Index];
@@ -1277,7 +1282,7 @@ static bool test_cert_delete(const char *pathname)
 {
     struct test_cert_mem *file = test_cert_mem_find(pathname);
 
-    if (!file || !file->exists) {
+    if (!file) {
         return false;
     }
     file->exists = false;
@@ -1456,6 +1461,7 @@ static void test_network_port_sc_certificate_dirty_file(void)
     bacfile_local_file_size_callback_set(test_cert_size_get);
     bacfile_local_file_exists_callback_set(test_cert_exists);
     bacfile_local_file_delete_callback_set(test_cert_delete);
+    bacfile_local_file_sync_callback_set(test_cert_exists);
     bacfile_local_file_size_set_callback_set(test_cert_local_size_set);
     bacfile_local_read_stream_data_callback_set(test_cert_read);
     bacfile_local_write_stream_data_callback_set(test_cert_write);
@@ -1815,6 +1821,8 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_equal(n, sizeof(ca_long) - 1, NULL);
     Test_Cert_Space = Test_Cert_Mem[0].len + Test_Cert_Mem[1].len +
         Test_Cert_Mem[2].len + Test_Cert_Mem[3].len;
+    /* one octet for the file that shows an incomplete activation */
+    Test_Cert_Space++;
     zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
     Network_Port_SC_Certificate_File_Reload_Set(instance, false);
     Network_Port_Changes_Pending_Activate(instance);

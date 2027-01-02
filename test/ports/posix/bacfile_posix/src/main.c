@@ -599,6 +599,18 @@ static void test_local_record_and_size_set(void)
     zassert_equal(current_size, 0U, NULL);
     zassert_equal(bacfile_posix_local_record_count(local_file), 0U, NULL);
 
+    /* local sync, for a file with and without a directory */
+    zassert_false(bacfile_posix_local_file_sync(NULL), NULL);
+    zassert_false(bacfile_posix_local_file_sync(""), NULL);
+    zassert_false(bacfile_posix_local_file_sync("local_missing.txt"), NULL);
+    zassert_true(bacfile_posix_local_file_sync(local_file), NULL);
+    zassert_equal(
+        bacfile_posix_local_write_stream_data(
+            "bacfile_sync_dir.txt", 0, (const uint8_t *)"x", 1),
+        1U, NULL);
+    zassert_true(bacfile_posix_local_file_sync("./bacfile_sync_dir.txt"), NULL);
+    zassert_true(bacfile_posix_local_file_delete("bacfile_sync_dir.txt"), NULL);
+
     /* local rename keeps the file, and fails for a missing file */
     zassert_false(
         bacfile_posix_local_file_rename(NULL, "local_renamed.txt"), NULL);

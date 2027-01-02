@@ -13,6 +13,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#if defined(_WIN32)
+#include <io.h>
+#elif defined(__unix__) || defined(__APPLE__)
+#include <fcntl.h>
+#include <unistd.h>
+#define BACNET_FILE_POSIX_FSYNC 1
+#endif
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
 #include "bacnet/basic/object/bacfile.h"
@@ -128,6 +135,76 @@ bool bacfile_posix_local_file_delete(const char *pathname)
     }
 
     return errno == ENOENT;
+}
+
+#ifdef BACNET_FILE_POSIX_FSYNC
+/**
+ * @brief Write the cached data of one file or directory to the storage
+ * @param pathname - name of the file or directory
+ * @return true if the data is stored, or the file system cannot do this
+ */
+static bool posix_path_sync(const char *pathname)
+{
+    bool status = false;
+    int fd = open(pathname, O_RDONLY);
+
+    if (fd >= 0) {
+        status = (fsync(fd) == 0) || (errno == EINVAL);
+        (void)close(fd);
+    }
+
+    return status;
+}
+#endif
+
+/**
+ * @brief Writes the cached data of a device-local file to the storage, so
+ *  that the data is not lost when the power fails.
+ * @param pathname - name of the file
+ * @return true if the data is stored. Also true on a system that has no
+ *  function to do this.
+ */
+bool bacfile_posix_local_file_sync(const char *pathname)
+{
+    bool status = false;
+#ifdef BACNET_FILE_POSIX_FSYNC
+    const char *name = NULL;
+    char *dir = NULL;
+    size_t len = 0;
+#elif defined(_WIN32)
+    FILE *pFile = NULL;
+#endif
+
+    if (!bacfile_posix_local_file_exists(pathname)) {
+        return false;
+    }
+#ifdef BACNET_FILE_POSIX_FSYNC
+    status = posix_path_sync(pathname);
+    /* A new name is stored in the directory. Not each file system can sync
+       a directory, so that is not a failure. */
+    name = strrchr(pathname, '/');
+    len = name ? (size_t)(name - pathname) + 1U : 0U;
+    dir = calloc(1, len + 2U);
+    if (dir) {
+        if (name) {
+            memcpy(dir, pathname, len);
+        } else {
+            dir[0] = '.';
+        }
+        (void)posix_path_sync(dir);
+        free(dir);
+    }
+#elif defined(_WIN32)
+    pFile = fopen(pathname, "rb+");
+    if (pFile) {
+        status = (_commit(_fileno(pFile)) == 0);
+        fclose(pFile);
+    }
+#else
+    status = true;
+#endif
+
+    return status;
 }
 
 /**
@@ -962,6 +1039,7 @@ void bacfile_posix_init(void)
     bacfile_local_file_exists_callback_set(bacfile_posix_local_file_exists);
     bacfile_local_file_delete_callback_set(bacfile_posix_local_file_delete);
     bacfile_local_file_rename_callback_set(bacfile_posix_local_file_rename);
+    bacfile_local_file_sync_callback_set(bacfile_posix_local_file_sync);
     bacfile_local_file_size_set_callback_set(bacfile_posix_local_file_size_set);
     bacfile_local_read_stream_data_callback_set(
         bacfile_posix_local_read_stream_data);

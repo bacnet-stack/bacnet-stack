@@ -902,6 +902,7 @@ static bool (*bacfile_local_file_size_cb)(const char *, size_t *) = NULL;
 static bool (*bacfile_local_file_exists_cb)(const char *) = NULL;
 static bool (*bacfile_local_file_delete_cb)(const char *) = NULL;
 static bool (*bacfile_local_file_rename_cb)(const char *, const char *) = NULL;
+static bool (*bacfile_local_file_sync_cb)(const char *) = NULL;
 static bool (*bacfile_local_file_size_set_cb)(const char *, size_t) = NULL;
 static size_t (*bacfile_local_read_stream_data_cb)(
     const char *, int32_t, uint8_t *, size_t) = NULL;
@@ -935,6 +936,17 @@ void bacfile_local_file_exists_callback_set(bool (*callback)(const char *))
 void bacfile_local_file_delete_callback_set(bool (*callback)(const char *))
 {
     bacfile_local_file_delete_cb = callback;
+}
+
+/**
+ * @brief Sets the callback function that writes the cached data of a
+ *  device-local file to the storage
+ * @param callback - function pointer to the callback. It is optional. Use it
+ *  when the backend can lose written data at a power failure.
+ */
+void bacfile_local_file_sync_callback_set(bool (*callback)(const char *))
+{
+    bacfile_local_file_sync_cb = callback;
 }
 
 /**
@@ -1052,6 +1064,20 @@ bool bacfile_pathname_file_delete(const char *pathname)
     }
 
     return false;
+}
+
+/**
+ * @brief Writes the cached data of a device-local file to the storage
+ * @param pathname - internal file system path and name
+ * @return true if the data is stored, or the backend has no sync callback
+ */
+bool bacfile_pathname_file_sync(const char *pathname)
+{
+    if (pathname && bacfile_local_file_sync_cb) {
+        return bacfile_local_file_sync_cb(pathname);
+    }
+
+    return pathname != NULL;
 }
 
 /**

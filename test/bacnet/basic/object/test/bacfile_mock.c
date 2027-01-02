@@ -103,6 +103,11 @@ void bacfile_local_file_rename_callback_set(
     (void)callback;
 }
 
+void bacfile_local_file_sync_callback_set(bool (*callback)(const char *))
+{
+    (void)callback;
+}
+
 void bacfile_local_file_delete_callback_set(bool (*callback)(const char *))
 {
     (void)callback;
