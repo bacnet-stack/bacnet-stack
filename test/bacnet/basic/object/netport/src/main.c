@@ -2468,6 +2468,31 @@ static void test_network_port_sc_certificate_dirty_file(void)
     Test_Cert_Space = 0;
     bacfile_pathname_write(active, new_cert, sizeof(new_cert) - 1);
 
+    /* On a full disk, a write can store only the first octets of the new
+       certificate. These can be the same as the old certificate, but are
+       possibly not in the storage. The backup stays until they are synced. */
+    Test_Cert_Apply_Stored = 0;
+    bacfile_pathname_write(dirty, new_cert, sizeof(new_cert) - 1);
+    bacfile_pathname_write(active, new_cert, sizeof(new_cert) - 2);
+    bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
+    bacfile_write(ca_instance, ca_old, sizeof(ca_old) - 1);
+    for (i = 0; i < 2; i++) {
+        Test_Cert_Space = Test_Cert_Mem[0].len + Test_Cert_Mem[1].len +
+            Test_Cert_Mem[2].len + Test_Cert_Mem[3].len + Test_Cert_Mem[4].len +
+            Test_Cert_Mem[5].len;
+        Test_Cert_Sync_Fail = (i == 0) ? active : NULL;
+        Network_Port_Changes_Pending_Set(instance, true);
+        Network_Port_Changes_Pending_Activate(instance);
+        zassert_true(Network_Port_Changes_Pending(instance), NULL);
+        zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 2, NULL);
+        zassert_equal(bacfile_pathname_file_exists(apply), (i == 0), NULL);
+        Test_Cert_Write_Fail = NULL;
+    }
+    Test_Cert_Space = 0;
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+
     /* The activation does not remove another file that has the pathname of
        its mark, such as the private key. */
     for (i = 0; i < 2; i++) {

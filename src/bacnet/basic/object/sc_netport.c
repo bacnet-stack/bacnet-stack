@@ -2812,11 +2812,15 @@ static bool sc_local_files_copy(
                    would clear the live PEM. */
                 restored =
                     bacfile_pathname_file_delete(copy[i].dst) && restored;
-            } else if (!sc_local_file_same(
-                           copy[i].dst, copy[i].old_buf, copy[i].old_len)) {
-                /* a file that cannot be written can still have its data */
-                restored = sc_local_file_store(
-                               copy[i].dst, copy[i].old_buf, copy[i].old_len) &&
+            } else {
+                /* A file that cannot be written can still have its data. A
+                   short write can also leave the same data, but not yet in
+                   the storage, so always sync the file. */
+                restored =
+                    (sc_local_file_same(
+                         copy[i].dst, copy[i].old_buf, copy[i].old_len) ||
+                     sc_local_file_store(
+                         copy[i].dst, copy[i].old_buf, copy[i].old_len)) &&
                     bacfile_pathname_file_sync(copy[i].dst) && restored;
             }
         }

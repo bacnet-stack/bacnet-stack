@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -310,6 +311,10 @@ bool bacfile_port_local_file_sync(const char *pathname)
     if (pFile) {
         status = (_commit(_fileno(pFile)) == 0);
         fclose(pFile);
+    } else {
+        /* This process cannot write to the file, for example because it is
+           read-only, so there is no data to store. */
+        status = (_doserrno == ERROR_ACCESS_DENIED);
     }
 
     return status;
