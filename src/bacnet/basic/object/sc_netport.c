@@ -2972,7 +2972,79 @@ struct sc_protected_file {
     /* live PEM or private key, or NULL to read the File object */
     const char *pathname;
     uint32_t file_instance;
+    /* A file of another port. It can be missing before the first use. */
+    bool other_port;
+    /* data that sc_dirty_file_remove() compares */
+    bool skip;
+    uint8_t *buf;
+    size_t len;
 };
+
+/* largest number of files that the datalinks of all ports load */
+#define SC_PROTECTED_FILES_MAX \
+    ((size_t)(SC_CERT_FILE_SLOTS + 1) * Network_Port_Count())
+
+/**
+ * @brief Add the files that the datalink of one port loads.
+ * @param port Network Port instance.
+ * @param other_port true when this is not the port with the dirty files.
+ * @param protect Receives the files. It has space for all files of the port.
+ * @return number of files added.
+ */
+static unsigned sc_protected_files_add(
+    uint32_t port, bool other_port, struct sc_protected_file *protect)
+{
+    const char *pathname = Network_Port_Certificate_Key_File_Path(port);
+    uint32_t file_instance = 0;
+    uint8_t live_slot = 0;
+    uint8_t slot = 0;
+    unsigned count = 0;
+
+    if (pathname && (pathname[0] != '\0')) {
+        protect[count].pathname = pathname;
+        protect[count].other_port = other_port;
+        count++;
+    }
+    for (slot = 0; slot < SC_CERT_FILE_SLOTS; slot++) {
+        file_instance = sc_certificate_slot_file(port, slot);
+        /* The datalink can also load a file without a dirty file. A slot
+           with the File object of another slot uses the live file of that
+           slot, which is protected already. */
+        pathname =
+            Network_Port_SC_Certificate_Live_Path(port, slot, &live_slot);
+        if ((file_instance != BACNET_MAX_INSTANCE) && (live_slot == slot)) {
+            protect[count].pathname = pathname;
+            protect[count].file_instance = file_instance;
+            protect[count].other_port = other_port;
+            count++;
+        }
+    }
+
+    return count;
+}
+
+/**
+ * @brief Add the files that the datalinks of the other ports load.
+ * @param object_instance Network Port instance that has the dirty files.
+ * @param protect Receives the files. It has space for all files of the ports.
+ * @return number of files added.
+ */
+static unsigned sc_protected_files_add_others(
+    uint32_t object_instance, struct sc_protected_file *protect)
+{
+    uint32_t port = 0;
+    unsigned count = 0;
+    unsigned i = 0;
+
+    for (i = 0; i < Network_Port_Count(); i++) {
+        port = Network_Port_Index_To_Instance(i);
+        if ((port != object_instance) && Network_Port_SC_Params(port)) {
+            count += sc_protected_files_add(port, true, &protect[count]);
+        }
+    }
+
+    return count;
+}
 
 /**
  * @brief Read a protected file.
@@ -3118,10 +3190,8 @@ static bool sc_protected_file_same(
  * @return true when no dirty file remains and no protected file changed.
  */
 static bool sc_dirty_file_remove(
-    const char *dirty, const struct sc_protected_file *protect, unsigned count)
+    const char *dirty, struct sc_protected_file *protect, unsigned count)
 {
-    uint8_t *buf[SC_CERT_FILE_SLOTS + 1] = { NULL };
-    size_t len[SC_CERT_FILE_SLOTS + 1] = { 0 };
     BACNET_UNSIGNED_INTEGER size = 0;
     char *aside = NULL;
     unsigned i = 0;
@@ -3138,11 +3208,19 @@ static bool sc_dirty_file_remove(
        the existence check here. The datalink cannot start without these
        files. Only the size is known for a file that is too large. */
     for (i = 0; readable && (i < count); i++) {
-        if (!sc_protected_file_load(&protect[i], &buf[i], &len[i])) {
-            readable = protect[i].pathname &&
-                bacfile_pathname_file_size(protect[i].pathname, &size) &&
-                (size > SC_CERT_FILE_BACKUP_MAX);
-            len[i] = (size_t)size;
+        protect[i].skip = false;
+        if (!sc_protected_file_load(
+                &protect[i], &protect[i].buf, &protect[i].len)) {
+            /* another port does not need to have its files yet */
+            protect[i].skip = protect[i].other_port && protect[i].pathname &&
+                !bacfile_pathname_file_exists(protect[i].pathname);
+            if (!protect[i].skip) {
+                size = 0;
+                readable = protect[i].pathname &&
+                    bacfile_pathname_file_size(protect[i].pathname, &size) &&
+                    (size > SC_CERT_FILE_BACKUP_MAX);
+                protect[i].len = (size_t)size;
+            }
         }
     }
     if (!readable) {
@@ -3159,7 +3237,9 @@ static bool sc_dirty_file_remove(
         ok = aside && bacfile_pathname_file_rename(dirty, aside);
         if (ok) {
             for (i = 0; ok && (i < count); i++) {
-                ok = sc_protected_file_same(&protect[i], buf[i], len[i]);
+                ok = protect[i].skip ||
+                    sc_protected_file_same(
+                         &protect[i], protect[i].buf, protect[i].len);
             }
             ok = ok && bacfile_pathname_file_delete(aside);
             if (!ok && !bacfile_pathname_file_rename(aside, dirty)) {
@@ -3171,7 +3251,8 @@ static bool sc_dirty_file_remove(
     }
     free(aside);
     for (i = 0; i < count; i++) {
-        free(buf[i]);
+        free(protect[i].buf);
+        protect[i].buf = NULL;
     }
 
     return ok;
@@ -3340,67 +3421,38 @@ static bool sc_apply_mark_recover(uint32_t object_instance, const char *mark)
 }
 
 /**
- * @brief Remove leftover dirty certificate files at startup.
- *  A leftover dirty file can be a symbolic link or a hard link to the live
- *  PEM or to the private key. A BACnet client could then read or write that
- *  file through the File object. The next discard creates independent dirty
- *  files from the live PEM files.
- *  When the process stopped during an activation, a live file can be
- *  incomplete. Then restore the live files first.
- * @note Call this once before the first discard, after the certificate and
- *  private key pathnames and File objects of all ports are set. Staged data
- * does not survive a restart. The file backend must have a delete callback and
- * a rename callback.
+ * @brief Remove the dirty files of one port.
  * @param object_instance Network Port instance.
- * @return false when a dirty file cannot be replaced safely. The caller must
- *  not give BACnet clients access to the File objects.
+ * @param protect Receives the files of all ports that the datalinks load. It
+ *  has space for SC_PROTECTED_FILES_MAX files.
+ * @return false when a dirty file cannot be replaced safely.
  */
-bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance)
+static bool sc_dirty_files_reset(
+    uint32_t object_instance, struct sc_protected_file *protect)
 {
-    struct sc_protected_file protect[SC_CERT_FILE_SLOTS + 1] = { 0 };
-    uint32_t file_instance = 0;
-    uint8_t live_slot = 0;
     const char *active = NULL;
     const char *dirty = NULL;
-    const char *key = NULL;
     const char *staged = NULL;
     char *mark = NULL;
     bool incomplete = false;
     unsigned count = 0;
     uint8_t index = 0;
 
-    key = Network_Port_Certificate_Key_File_Path(object_instance);
-    if (key && (key[0] != '\0')) {
-        protect[count++].pathname = key;
-    }
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
         if (sc_certificate_paths(object_instance, index, &active, &dirty)) {
             if (sc_dirty_file_other_port(object_instance, index, dirty)) {
                 return false;
             }
-            protect[count++].pathname = active;
             if (!staged) {
                 staged = dirty;
             }
-            continue;
-        }
-        /* The datalink can also load a file without a dirty file. A slot
-           with the File object of another slot uses the live file of that
-           slot, which is protected already. */
-        file_instance = sc_certificate_slot_file(object_instance, index);
-        (void)Network_Port_SC_Certificate_Live_Path(
-            object_instance, index, &live_slot);
-        if ((file_instance != BACNET_MAX_INSTANCE) && (live_slot == index)) {
-            if (active && (active[0] != '\0')) {
-                protect[count].pathname = active;
-            }
-            protect[count].file_instance = file_instance;
-            count++;
         }
     }
     if (!staged) {
         return true;
     }
+    count = sc_protected_files_add(object_instance, false, protect);
+    count += sc_protected_files_add_others(object_instance, &protect[count]);
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
         if (sc_certificate_paths(object_instance, index, &active, &dirty)) {
             sc_dirty_file_rename_undo(dirty, protect, count);
@@ -3441,18 +3493,55 @@ bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance)
 }
 
 /**
+ * @brief Remove leftover dirty certificate files at startup.
+ *  A leftover dirty file can be a symbolic link or a hard link to the live
+ *  PEM or to the private key. A BACnet client could then read or write that
+ *  file through the File object. The next discard creates independent dirty
+ *  files from the live PEM files.
+ *  When the process stopped during an activation, a live file can be
+ *  incomplete. Then restore the live files first.
+ * @note Call this once before the first discard, after the certificate and
+ *  private key pathnames and File objects of all ports are set. Staged data
+ * does not survive a restart. The file backend must have a delete callback and
+ * a rename callback.
+ * @param object_instance Network Port instance.
+ * @return false when a dirty file cannot be replaced safely. The caller must
+ *  not give BACnet clients access to the File objects.
+ */
+bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance)
+{
+    struct sc_protected_file *protect = NULL;
+    bool status = false;
+
+    protect = calloc(SC_PROTECTED_FILES_MAX, sizeof(*protect));
+    if (protect) {
+        status = sc_dirty_files_reset(object_instance, protect);
+        free(protect);
+    }
+
+    return status;
+}
+
+/**
  * @brief Copy between the dirty File objects and the active certificate paths.
  *  The copy is all-or-nothing across the operational and issuer files.
  * @param object_instance Network Port instance.
  * @param to_active true copies dirty onto active. false copies active onto
  * dirty.
+ * @param copy Entries set to zero, for the slots and the files of all ports.
+ * @param protect Entries set to zero, for the files of all ports.
  * @return false when a configured certificate file fails to copy. No file
  *  is modified in that case.
  */
-static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
+static bool sc_certificate_files_copy_all(
+    uint32_t object_instance,
+    bool to_active,
+    struct sc_cert_copy *copy,
+    struct sc_protected_file *protect)
 {
-    struct sc_cert_copy copy[SC_CERT_FILE_SLOTS];
     unsigned count = 0;
+    unsigned others = 0;
+    unsigned i = 0;
     uint8_t index = 0;
     const char *active = NULL;
     const char *dirty = NULL;
@@ -3469,7 +3558,6 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
     bool ok = false;
 
-    memset(copy, 0, sizeof(copy));
     /* The datalink can load one live file for more than one slot. The file
        must then keep what each of those slots needs. */
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
@@ -3550,6 +3638,19 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         /* no certificate is copied */
         return true;
     }
+    if (!to_active) {
+        /* A live file of another port can be a link to a dirty file. Verify
+           these files after the copy. */
+        others = sc_protected_files_add_others(object_instance, protect);
+        for (i = 0; i < others; i++) {
+            copy[count].read_only = true;
+            copy[count].file_instance = protect[i].file_instance;
+            copy[count].file_object = !protect[i].pathname;
+            copy[count].dst =
+                protect[i].pathname ? protect[i].pathname : "File object";
+            count++;
+        }
+    }
     if (to_active && params && params->Dirty_Files_Invalid) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
@@ -3586,9 +3687,9 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
             /* A live file can already have the new data, and is then not
                written again. It was possibly not synced, and the datalink
                did not load it. */
-            for (index = 0; ok && (index < count); index++) {
-                if (!copy[index].read_only) {
-                    ok = bacfile_pathname_file_sync(copy[index].dst);
+            for (i = 0; ok && (i < count); i++) {
+                if (!copy[i].read_only) {
+                    ok = bacfile_pathname_file_sync(copy[i].dst);
                 }
             }
             if (ok) {
@@ -3610,6 +3711,33 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     }
 
     return ok;
+}
+
+/**
+ * @brief Copy between the dirty File objects and the active certificate paths.
+ *  The copy is all-or-nothing across the operational and issuer files.
+ * @param object_instance Network Port instance.
+ * @param to_active true copies dirty onto active. false copies active onto
+ * dirty.
+ * @return false when a configured certificate file fails to copy. No file
+ *  is modified in that case.
+ */
+static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
+{
+    struct sc_cert_copy *copy = NULL;
+    struct sc_protected_file *protect = NULL;
+    bool status = false;
+
+    copy = calloc(SC_CERT_FILE_SLOTS + SC_PROTECTED_FILES_MAX, sizeof(*copy));
+    protect = calloc(SC_PROTECTED_FILES_MAX, sizeof(*protect));
+    if (copy && protect) {
+        status = sc_certificate_files_copy_all(
+            object_instance, to_active, copy, protect);
+    }
+    free(copy);
+    free(protect);
+
+    return status;
 }
 
 void Network_Port_SC_Pending_Params_Apply(uint32_t object_instance)
