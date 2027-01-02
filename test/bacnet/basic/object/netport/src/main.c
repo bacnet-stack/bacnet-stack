@@ -1417,6 +1417,7 @@ static void test_network_port_sc_certificate_dirty_file(void)
     uint32_t instance = 1234;
     const char *active = "certs/oper.pem";
     const char *dirty = "certs/oper.pem.dirty";
+    const char *apply = "certs/oper.pem.dirty.apply";
     const char *ca_active = "certs/ca.pem";
     const char *ca_dirty = "certs/ca.pem.dirty";
     const char *ca2_active = "certs/ca2.pem";
@@ -1585,6 +1586,9 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_equal(
         memcmp(Test_Cert_Mem[0].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
     zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+
+    /* the live files have their data, so the activation is not incomplete */
+    zassert_false(bacfile_pathname_file_exists(apply), NULL);
 
     /* a missing dirty file never truncates the active file */
     Test_Cert_Mem[3].exists = false;
@@ -2219,6 +2223,58 @@ static void test_network_port_sc_certificate_dirty_file(void)
         memcmp(conf.cert_chain, new_cert, sizeof(new_cert) - 1), 0, NULL);
     bsc_node_conf_cleanup(&conf);
     Test_Cert_Alias = NULL;
+
+    /* When an activation is not complete, the dirty files can hold the only
+       complete data. A discard does not replace them. The next activation
+       completes, and then a discard is possible. */
+    zassert_true(
+        Network_Port_Certificate_Key_File_Path_Set(instance, NULL), NULL);
+    n = bacfile_pathname_write(active, old_cert, 1);
+    zassert_equal(n, 1, NULL);
+    n = bacfile_pathname_write(dirty, new_cert, sizeof(new_cert) - 1);
+    zassert_equal(n, sizeof(new_cert) - 1, NULL);
+    n = bacfile_pathname_write(ca_dirty, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    n = bacfile_pathname_write(apply, (const uint8_t *)"1", 1);
+    zassert_equal(n, 1, NULL);
+    Network_Port_Changes_Pending_Set(instance, true);
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[1].len, sizeof(new_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[1].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    zassert_false(bacfile_pathname_file_exists(apply), NULL);
+    Network_Port_Changes_Pending_Set(instance, true);
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+
+    /* The activation does not remove another file that has the pathname of
+       its mark, such as the private key. */
+    for (i = 0; i < 2; i++) {
+        if (i == 1) {
+            zassert_true(
+                Network_Port_Certificate_Key_File_Path_Set(instance, apply),
+                NULL);
+        }
+        n = bacfile_pathname_write(apply, key, (i == 0) ? sizeof(key) - 1 : 1);
+        zassert_equal(n, (i == 0) ? sizeof(key) - 1 : 1, NULL);
+        n = bacfile_pathname_write(dirty, old_cert, sizeof(old_cert) - 1);
+        zassert_equal(n, sizeof(old_cert) - 1, NULL);
+        Network_Port_Changes_Pending_Set(instance, true);
+        Network_Port_Changes_Pending_Activate(instance);
+        zassert_true(Network_Port_Changes_Pending(instance), NULL);
+        zassert_true(bacfile_pathname_file_exists(apply), NULL);
+        zassert_false(
+            Network_Port_SC_Certificate_Dirty_Files_Reset(instance), NULL);
+        zassert_true(bacfile_pathname_file_exists(apply), NULL);
+        zassert_equal(Test_Cert_Mem[TEST_CERT_MEM_APPLY].data[0], key[0], NULL);
+        zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    }
+    zassert_true(
+        Network_Port_Certificate_Key_File_Path_Set(instance, NULL), NULL);
 
     bacfile_posix_init();
     bacfile_cleanup();

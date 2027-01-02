@@ -2200,26 +2200,25 @@ static bool sc_local_file_load(
 }
 
 /**
- * @brief Write bytes onto a device-local file and verify the result.
- * @return true when the file holds exactly the bytes afterwards.
+ * @brief Check if a local file has the given data.
+ * @param pathname Local file path.
+ * @param buf Data to compare.
+ * @param len Number of octets in buf.
+ * @return true when the file can be read and has the same data.
  */
 static bool
-sc_local_file_store(const char *pathname, const uint8_t *buf, size_t len)
+sc_local_file_same(const char *pathname, const uint8_t *buf, size_t len)
 {
-    BACNET_UNSIGNED_INTEGER check_size = 0;
+    BACNET_UNSIGNED_INTEGER size = 0;
     uint8_t *check = NULL;
     size_t check_len = 0;
     bool status = false;
 
-    if (len == 0) {
-        if (!bacfile_pathname_file_size_set(pathname, 0)) {
-            return false;
-        }
-        return bacfile_pathname_file_size(pathname, &check_size) &&
-            (check_size == 0);
-    }
-    if (bacfile_pathname_write(pathname, buf, (uint32_t)len) != (uint32_t)len) {
+    if (!bacfile_pathname_file_size(pathname, &size) || (size != len)) {
         return false;
+    }
+    if (len == 0) {
+        return true;
     }
     if (sc_local_file_load(
             pathname, &check, &check_len, NULL, false,
@@ -2229,6 +2228,25 @@ sc_local_file_store(const char *pathname, const uint8_t *buf, size_t len)
     free(check);
 
     return status;
+}
+
+/**
+ * @brief Write bytes onto a device-local file and verify the result.
+ * @return true when the file holds exactly the bytes afterwards.
+ */
+static bool
+sc_local_file_store(const char *pathname, const uint8_t *buf, size_t len)
+{
+    if (len == 0) {
+        if (!bacfile_pathname_file_size_set(pathname, 0)) {
+            return false;
+        }
+    } else if (
+        bacfile_pathname_write(pathname, buf, (uint32_t)len) != (uint32_t)len) {
+        return false;
+    }
+
+    return sc_local_file_same(pathname, buf, len);
 }
 
 /**
@@ -2368,21 +2386,41 @@ static bool sc_cert_copy_verify(const struct sc_cert_copy *copy, unsigned count)
    complete the activation from the dirty files. */
 #define SC_CERT_FILE_APPLY_SUFFIX ".apply"
 
+/* the mark has this size, and another file with its pathname is not a mark */
+#define SC_CERT_FILE_APPLY_SIZE 1
+
 /**
  * @brief Make the pathname of the file that marks an incomplete activation.
  * @param dirty Dirty pathname of the first staged slot.
- * @return allocated pathname, or NULL.
+ * @return allocated pathname, or NULL when another file has the pathname. The
+ *  caller removes the mark, and must not remove that file.
  */
 static char *sc_apply_mark_pathname(const char *dirty)
 {
     const size_t suffix_size = sizeof(SC_CERT_FILE_APPLY_SUFFIX);
     const size_t len = filename_length_limit(
         dirty, BACNET_FILE_NAME_LEN_MAX - (suffix_size - 1));
+    BACNET_UNSIGNED_INTEGER size = 0;
+    bool other = false;
     char *mark = calloc(1, len + suffix_size);
 
     if (mark) {
         memcpy(mark, dirty, len);
         memcpy(&mark[len], SC_CERT_FILE_APPLY_SUFFIX, suffix_size);
+        if (bacfile_pathname_file_size(mark, &size)) {
+            other = (size > SC_CERT_FILE_APPLY_SIZE);
+        } else {
+            other = bacfile_pathname_file_exists(mark);
+        }
+        if (other || filename_path_denied(mark)) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "File %s is not from a certificate activation. Move it to "
+                "another name.\n",
+                mark);
+            free(mark);
+            mark = NULL;
+        }
     }
 
     return mark;
@@ -2398,11 +2436,7 @@ static bool sc_apply_mark_exists(const char *mark)
 {
     BACNET_UNSIGNED_INTEGER size = 0;
 
-    if (bacfile_pathname_file_size(mark, &size)) {
-        return size > 0;
-    }
-
-    return bacfile_pathname_file_exists(mark);
+    return bacfile_pathname_file_size(mark, &size) && (size > 0);
 }
 
 /**
@@ -2412,10 +2446,10 @@ static bool sc_apply_mark_exists(const char *mark)
  */
 static bool sc_apply_mark_set(const char *mark)
 {
-    const uint8_t data[1] = { '1' };
+    const uint8_t data[SC_CERT_FILE_APPLY_SIZE] = { '1' };
 
     /* remove a link, or the write would change the link target */
-    return !filename_path_denied(mark) && bacfile_pathname_file_delete(mark) &&
+    return bacfile_pathname_file_delete(mark) &&
         sc_local_file_store(mark, data, sizeof(data)) &&
         bacfile_pathname_file_sync(mark);
 }
@@ -2611,7 +2645,9 @@ static bool sc_local_files_copy(
                    would clear the live PEM. */
                 restored =
                     bacfile_pathname_file_delete(copy[i].dst) && restored;
-            } else {
+            } else if (!sc_local_file_same(
+                           copy[i].dst, copy[i].old_buf, copy[i].old_len)) {
+                /* a file that cannot be written can still have its data */
                 restored = sc_local_file_store(
                                copy[i].dst, copy[i].old_buf, copy[i].old_len) &&
                     bacfile_pathname_file_sync(copy[i].dst) && restored;
@@ -3045,13 +3081,23 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         /* no certificate is copied */
         return true;
     }
-    if (to_active) {
-        mark = sc_apply_mark_pathname(staged);
-        if (!mark) {
-            return false;
-        }
+    mark = sc_apply_mark_pathname(staged);
+    if (!mark) {
+        return false;
     }
-    ok = sc_local_files_copy(copy, count, !to_active, mark, &changed);
+    if (!to_active && sc_apply_mark_exists(mark)) {
+        /* a live file can be incomplete, and must not replace the dirty file */
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "Network Port %lu: certificate file discard is not possible, "
+            "because the last activation is not complete. Activate the "
+            "changes again.\n",
+            (unsigned long)object_instance);
+        free(mark);
+        return false;
+    }
+    ok = sc_local_files_copy(
+        copy, count, !to_active, to_active ? mark : NULL, &changed);
     free(mark);
     if (!ok) {
         debug_log_fprintf(
