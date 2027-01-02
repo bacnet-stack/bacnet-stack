@@ -51,10 +51,10 @@ typedef struct BACnetSCAttributes_T {
     BACNET_SC_HUB_CONNECTOR_STATE SC_Hub_Connector_State;
     uint32_t Operational_Certificate_File;
     /* Active PEM. The File object pathname is the dirty temp file. */
-    char Operational_Certificate_File_Path[BACNET_URI_LENGTH];
+    char Operational_Certificate_File_Path[BACNET_SC_CERT_FILE_PATH_SIZE];
     uint32_t Issuer_Certificate_Files[BACNET_ISSUER_CERT_FILE_MAX];
     char Issuer_Certificate_File_Path[BACNET_ISSUER_CERT_FILE_MAX]
-                                     [BACNET_URI_LENGTH];
+                                     [BACNET_SC_CERT_FILE_PATH_SIZE];
     uint32_t Certificate_Signing_Request_File;
     /* Set when apply copies a certificate file. The datalink reloads it. */
     bool Certificate_File_Reload;
@@ -102,7 +102,7 @@ typedef struct BACnetSCAttributes_T {
     uint8_t SC_Failed_Connection_Requests_Count;
     /* Local-only private key path; never exposed as a BACnet File object
        or Network_Port property (ANSI/ASHRAE 135-2024 AB.7.4.1.3). */
-    char Certificate_Key_File_Path[BACNET_URI_LENGTH];
+    char Certificate_Key_File_Path[BACNET_SC_CERT_FILE_PATH_SIZE];
     BACNET_UUID Local_UUID;
 } BACNET_SC_PARAMS;
 

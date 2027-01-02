@@ -730,7 +730,7 @@ static void dlenv_bsc_allow_cert_parent_dir(const char *pathname)
 }
 
 /* active pathname, ".", device instance of up to 10 digits, ".dirty" */
-#define DLENV_BSC_DIRTY_PATH_SIZE (BACNET_URI_LENGTH + 20)
+#define DLENV_BSC_DIRTY_PATH_SIZE (BACNET_SC_CERT_FILE_PATH_SIZE + 20)
 /* operational certificate plus each issuer certificate */
 static char DLENV_BSC_Dirty_Path[1 + BACNET_ISSUER_CERT_FILE_MAX]
                                 [DLENV_BSC_DIRTY_PATH_SIZE];

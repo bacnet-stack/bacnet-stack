@@ -66,6 +66,12 @@ extern "C" {
 #endif
 
 #define BACNET_ISSUER_CERT_FILE_MAX 2
+
+/* Size of a certificate or private key pathname, including the NUL. This is
+   also the largest pathname that filename_denied_path_add() accepts. */
+#ifndef BACNET_SC_CERT_FILE_PATH_SIZE
+#define BACNET_SC_CERT_FILE_PATH_SIZE 256
+#endif
 #define BACNET_BINDING_STRING_LENGTH 80
 
 #define BACNET_SC_BINDING_SEPARATOR ':'

@@ -2191,6 +2191,46 @@ static void test_network_port_sc_certificate_dirty_file(void)
 }
 
 /**
+ * @brief A certificate pathname can be longer than a hub URI.
+ */
+static void test_network_port_sc_certificate_path_length(void)
+{
+#ifdef BACDL_BSC
+    const uint32_t instance = 1234;
+    char path[257] = { 0 };
+
+    filename_denied_path_clear();
+    Network_Port_Init();
+    zassert_true(Network_Port_Object_Instance_Number_Set(0, instance), NULL);
+    zassert_true(Network_Port_Type_Set(instance, PORT_TYPE_BSC), NULL);
+    memset(path, 'a', 255);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Path_Set(instance, path),
+        NULL);
+    zassert_equal(
+        strcmp(Network_Port_Operational_Certificate_File_Path(instance), path),
+        0, NULL);
+    path[0] = 'b';
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Path_Set(instance, 1, path), NULL);
+    zassert_equal(
+        strcmp(Network_Port_Issuer_Certificate_File_Path(instance, 1), path), 0,
+        NULL);
+    path[0] = 'c';
+    zassert_true(
+        Network_Port_Certificate_Key_File_Path_Set(instance, path), NULL);
+    zassert_true(filename_path_denied(path), NULL);
+    /* too long */
+    path[255] = 'd';
+    zassert_false(
+        Network_Port_Operational_Certificate_File_Path_Set(instance, path),
+        NULL);
+    filename_denied_path_clear();
+    Network_Port_Cleanup();
+#endif
+}
+
+/**
  * @brief Two ports can use the same File object. Each port loads the
  *  certificates from its own slots.
  */
@@ -2888,6 +2928,7 @@ void test_main(void)
         ztest_unit_test(test_network_port_sc_direct_connect_accept_uri),
         ztest_unit_test(test_network_port_sc_certificates),
         ztest_unit_test(test_network_port_sc_certificate_dirty_file),
+        ztest_unit_test(test_network_port_sc_certificate_path_length),
         ztest_unit_test(test_network_port_sc_certificate_port_scope),
         ztest_unit_test(test_network_port_sc_status_encode_decode),
         ztest_unit_test(test_network_port_name_description_write),
