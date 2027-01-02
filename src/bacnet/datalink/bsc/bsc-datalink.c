@@ -43,8 +43,14 @@ static BSC_NODE_CONF bsc_conf;
 static BSC_DATALINK_STATE bsc_datalink_state = BSC_DATALINK_STATE_IDLE;
 /* The datalink was stopped for a certificate reload and must restart. */
 static bool bsc_reload_restart = false;
+/* One thread starts, stops, or reloads the datalink. Only that thread changes
+   bsc_datalink_state and bsc_reload_restart. */
+static bool bsc_lifecycle_busy = false;
 static BSC_EVENT *bsc_event = NULL;
 static BSC_EVENT *bsc_data_event = NULL;
+
+/* time between two checks for the end of a start or stop in another thread */
+#define BSC_LIFECYCLE_WAIT_MS 5
 
 /**
  * @brief bsc_node_event() is a callback function which is called by
@@ -109,17 +115,53 @@ static void bsc_deinit_resources(void)
 }
 
 /**
- * @brief Initialize the BACnet/SC datalink layer
- * @param ifname - name of the network interface
- * @return true if the initialization was successful, otherwise false
+ * @brief Reserve the start and stop of the datalink for this thread. The
+ *  dispatch lock is not sufficient, because a start and a stop release it
+ *  while they wait for the node.
+ * @param wait - true to wait for another thread
+ * @return true if this thread has the reservation
  */
-bool bsc_init(const char *ifname)
+static bool bsc_lifecycle_reserve(bool wait)
+{
+    bool reserved = false;
+
+    while (!reserved) {
+        bws_dispatch_lock();
+        if (!bsc_lifecycle_busy) {
+            bsc_lifecycle_busy = true;
+            reserved = true;
+        }
+        bws_dispatch_unlock();
+        if (!reserved) {
+            if (!wait) {
+                break;
+            }
+            bsc_wait_ms(BSC_LIFECYCLE_WAIT_MS);
+        }
+    }
+
+    return reserved;
+}
+
+/**
+ * @brief Release the reservation of bsc_lifecycle_reserve()
+ */
+static void bsc_lifecycle_release(void)
+{
+    bws_dispatch_lock();
+    bsc_lifecycle_busy = false;
+    bws_dispatch_unlock();
+}
+
+/**
+ * @brief Start the datalink. The caller has the lifecycle reservation.
+ * @return true if the datalink started
+ */
+static bool bsc_start(void)
 {
     BSC_SC_RET r;
     bool ret = false;
     BACNET_LOG(DEBUG_LOG_DEBUG, stderr, "bsc_init() >>>\n");
-
-    (void)ifname;
 
     bws_dispatch_lock();
 
@@ -198,37 +240,63 @@ bool bsc_init(const char *ifname)
 }
 
 /**
- * @brief Blocking thread-safe bsc_cleanup() function
- *  de-initializes BACnet/SC datalink.
+ * @brief Initialize the BACnet/SC datalink layer
+ * @param ifname - name of the network interface
+ * @return true if the initialization was successful, otherwise false. Also
+ *  false while another thread starts or stops the datalink.
+ */
+bool bsc_init(const char *ifname)
+{
+    bool ret = false;
+
+    (void)ifname;
+    if (!bsc_lifecycle_reserve(false)) {
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr, "bsc_init() <<< ret = %d\n", ret);
+        return ret;
+    }
+    ret = bsc_start();
+    bsc_lifecycle_release();
+
+    return ret;
+}
+
+/**
+ * @brief Stop the datalink. The caller has the lifecycle reservation, so no
+ *  other thread starts or stops the datalink at this time.
+ */
+static void bsc_stop(void)
+{
+    bws_dispatch_lock();
+    if (bsc_datalink_state == BSC_DATALINK_STATE_STARTED) {
+        bsc_datalink_state = BSC_DATALINK_STATE_STOPPING;
+        bsc_event_signal(bsc_data_event);
+        bsc_node_stop(bsc_node);
+        bws_dispatch_unlock();
+        bsc_event_wait(bsc_event);
+        bsc_event_wait(bsc_data_event);
+        bws_dispatch_lock();
+        bsc_deinit_resources();
+        (void)bsc_node_deinit(bsc_node);
+        bsc_node_conf_cleanup(&bsc_conf);
+        bsc_node = NULL;
+        bsc_datalink_state = BSC_DATALINK_STATE_IDLE;
+    }
+    bws_dispatch_unlock();
+}
+
+/**
+ * @brief Cleanup the BACnet/SC datalink layer. When another thread starts,
+ *  stops, or reloads the datalink, this waits for it. The datalink is stopped
+ *  after this, and a pending reload does not start it.
  */
 void bsc_cleanup(void)
 {
     BACNET_LOG(DEBUG_LOG_DEBUG, stderr, "bsc_cleanup() >>>\n");
+    (void)bsc_lifecycle_reserve(true);
     bsc_reload_restart = false;
-    bws_dispatch_lock();
-    if (bsc_datalink_state != BSC_DATALINK_STATE_IDLE &&
-        bsc_datalink_state != BSC_DATALINK_STATE_STOPPING) {
-        if (bsc_datalink_state == BSC_DATALINK_STATE_STARTING) {
-            bws_dispatch_unlock();
-            bsc_event_wait(bsc_event);
-            bws_dispatch_lock();
-        }
-        if (bsc_datalink_state != BSC_DATALINK_STATE_STOPPING) {
-            bsc_datalink_state = BSC_DATALINK_STATE_STOPPING;
-            bsc_event_signal(bsc_data_event);
-            bsc_node_stop(bsc_node);
-            bws_dispatch_unlock();
-            bsc_event_wait(bsc_event);
-            bsc_event_wait(bsc_data_event);
-            bws_dispatch_lock();
-            bsc_deinit_resources();
-            (void)bsc_node_deinit(bsc_node);
-            bsc_node_conf_cleanup(&bsc_conf);
-            bsc_node = NULL;
-            bsc_datalink_state = BSC_DATALINK_STATE_IDLE;
-        }
-    }
-    bws_dispatch_unlock();
+    bsc_stop();
+    bsc_lifecycle_release();
     BACNET_LOG(DEBUG_LOG_DEBUG, stderr, "bsc_cleanup() <<<\n");
 }
 
@@ -672,23 +740,26 @@ void bsc_maintenance_timer(uint16_t seconds)
     /* This datalink serves only the first port, the same as bsc_init(). A
        reload request of another port is not for this datalink.
        Reload only a running datalink, and only after certificate apply
-       copied a dirty file onto the active PEM. cleanup and init take the
-       dispatch lock themselves, so do this before the timer lock.
+       copied a dirty file onto the active PEM. The stop and the start
+       take the dispatch lock themselves, so do this before the timer lock.
+       A shutdown in another thread is before or after the complete reload.
        The reload stays pending until init succeeds, so a failed init is
        retried on the next timer call. */
     if (Network_Port_Type_SC(instance) &&
-        Network_Port_SC_Certificate_File_Reload(instance)) {
+        Network_Port_SC_Certificate_File_Reload(instance) &&
+        bsc_lifecycle_reserve(false)) {
         if (bsc_datalink_state == BSC_DATALINK_STATE_STARTED) {
-            bsc_cleanup();
+            bsc_stop();
             bsc_reload_restart = true;
         }
         if (bsc_reload_restart &&
             (bsc_datalink_state == BSC_DATALINK_STATE_IDLE)) {
-            if (bsc_init(NULL)) {
+            if (bsc_start()) {
                 bsc_reload_restart = false;
                 Network_Port_SC_Certificate_File_Reload_Set(instance, false);
             }
         }
+        bsc_lifecycle_release();
     }
     bws_dispatch_lock();
     bsc_node_maintenance_timer(seconds);

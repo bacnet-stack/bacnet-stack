@@ -17,6 +17,7 @@
 #if defined(_WIN32)
 #include <direct.h>
 #else
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -2694,6 +2695,15 @@ static void test_sc_datalink_failed_requests(void)
     bacfile_cleanup();
 }
 
+#if !defined(ZEPHYR_PLATFORM) && !defined(_WIN32)
+static void *reload_thread(void *arg)
+{
+    bsc_maintenance_timer(1);
+
+    return arg;
+}
+#endif
+
 /**
  * @brief Stage an operational certificate in the File object and activate it
  * @param cert - certificate bytes
@@ -2754,6 +2764,9 @@ static void test_sc_datalink_certificate_reload(void)
     BACNET_SC_VMAC_ADDRESS vmac1;
     BACNET_SC_VMAC_ADDRESS vmac2;
     BACNET_SC_VMAC_ADDRESS vmac3;
+#if !defined(ZEPHYR_PLATFORM) && !defined(_WIN32)
+    unsigned i = 0;
+#endif
 
 #ifdef ZEPHYR_PLATFORM
     init_zephyr_env();
@@ -2858,6 +2871,26 @@ static void test_sc_datalink_certificate_reload(void)
     if (Network_Port_Count() > 1) {
         zassert_true(Network_Port_SC_Certificate_File_Reload(other_port), NULL);
     }
+
+#if !defined(ZEPHYR_PLATFORM) && !defined(_WIN32)
+    /* A shutdown from another thread can occur at each step of the reload.
+       The datalink stays stopped after it. */
+    for (i = 0; i < 20; i++) {
+        pthread_t thread;
+
+        bsc_cleanup();
+        zassert_true(bsc_init(NULL), NULL);
+        Network_Port_SC_Certificate_File_Reload_Set(SC_DATALINK_INSTANCE, true);
+        zassert_equal(
+            pthread_create(&thread, NULL, reload_thread, NULL), 0, NULL);
+        usleep((useconds_t)i * 200);
+        bsc_cleanup();
+        verify_datalink_vmac(NULL);
+        zassert_equal(pthread_join(thread, NULL), 0, NULL);
+        bsc_maintenance_timer(1);
+        verify_datalink_vmac(NULL);
+    }
+#endif
 
     bsc_cleanup();
     Network_Port_Cleanup();
