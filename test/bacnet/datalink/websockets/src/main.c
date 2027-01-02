@@ -1403,11 +1403,11 @@ static void fill_buf(uint8_t *buf, size_t bufsize, uint8_t shift)
     }
 }
 
-#if defined(CONFIG_ZTEST_NEW_API)
-ZTEST(websocket_srv_test_1, test_simple)
-#else
-static void test_simple(void)
-#endif
+static void check_connection(
+    const char *host,
+    uint8_t *issuer,
+    size_t issuer_size,
+    BSC_WEBSOCKET_EVENT expected)
 {
     BSC_WEBSOCKET_RET ret;
     static test_ctx_t cli_ctx;
@@ -1425,8 +1425,7 @@ static void test_simple(void)
     srv_ctx.ev = -1;
     srv_ctx.h = BSC_WEBSOCKET_INVALID_HANDLE;
     snprintf(
-        url, sizeof(url), "wss://%s:%d", BACNET_WEBSOCKET_SERVER_ADDR,
-        BACNET_WEBSOCKET_SERVER_PORT);
+        url, sizeof(url), "wss://%s:%d", host, BACNET_WEBSOCKET_SERVER_PORT);
 
     ret = bws_srv_start(
         BSC_WEBSOCKET_HUB_PROTOCOL, BACNET_WEBSOCKET_SERVER_PORT,
@@ -1438,12 +1437,19 @@ static void test_simple(void)
     wait_for_event(&srv_ctx, BSC_WEBSOCKET_SERVER_STARTED);
 
     ret = bws_cli_connect(
-        BSC_WEBSOCKET_HUB_PROTOCOL, url, ca_cert, sizeof(ca_cert), client_cert,
+        BSC_WEBSOCKET_HUB_PROTOCOL, url, issuer, issuer_size, client_cert,
         sizeof(client_cert), CLIENT_KEY, sizeof(CLIENT_KEY), DEFAULT_TIMEOUT,
         cli_event, &cli_ctx, &h);
 
     zassert_equal(ret, BSC_WEBSOCKET_SUCCESS, NULL);
-    wait_for_event(&cli_ctx, BSC_WEBSOCKET_CONNECTED);
+    wait_for_event(&cli_ctx, expected);
+    if (expected == BSC_WEBSOCKET_DISCONNECTED) {
+        zassert_equal(srv_ctx.h, BSC_WEBSOCKET_INVALID_HANDLE, NULL);
+        ret = bws_srv_stop(srv_ctx.sh);
+        zassert_equal(ret, BSC_WEBSOCKET_SUCCESS, NULL);
+        wait_for_event(&srv_ctx, BSC_WEBSOCKET_SERVER_STOPPED);
+        return;
+    }
     res = bws_srv_get_peer_ip_addr(
         srv_ctx.sh, srv_ctx.h, (uint8_t *)ip_addr, sizeof(ip_addr), &port);
     zassert_equal(res, true, NULL);
@@ -1474,6 +1480,47 @@ static void test_simple(void)
     ret = bws_srv_stop(srv_ctx.sh);
     zassert_equal(ret, BSC_WEBSOCKET_SUCCESS, NULL);
     wait_for_event(&srv_ctx, BSC_WEBSOCKET_SERVER_STOPPED);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(websocket_srv_test_1, test_simple)
+#else
+static void test_simple(void)
+#endif
+{
+    /* The server has CN=localhost and no IP SAN. By default an IP
+       connection must still exchange data with this trusted server. */
+    check_connection(
+        BACNET_WEBSOCKET_SERVER_ADDR, ca_cert, sizeof(ca_cert),
+        BSC_WEBSOCKET_CONNECTED);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(websocket_srv_test_1, test_hostname_check_enabled)
+#else
+static void test_hostname_check_enabled(void)
+#endif
+{
+    /* The issuer is trusted, but 127.0.0.1 does not match localhost. */
+    bws_cli_set_verify_hostname(true);
+    check_connection(
+        BACNET_WEBSOCKET_SERVER_ADDR, ca_cert, sizeof(ca_cert),
+        BSC_WEBSOCKET_DISCONNECTED);
+    check_connection(
+        "localhost", ca_cert, sizeof(ca_cert), BSC_WEBSOCKET_CONNECTED);
+    bws_cli_set_verify_hostname(false);
+}
+
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(websocket_srv_test_1, test_untrusted_server)
+#else
+static void test_untrusted_server(void)
+#endif
+{
+    /* Trust only the client certificate, leaving the server CA untrusted. */
+    check_connection(
+        BACNET_WEBSOCKET_SERVER_ADDR, client_cert, sizeof(client_cert),
+        BSC_WEBSOCKET_DISCONNECTED);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -1516,22 +1563,18 @@ static void test_onoff(void)
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
-static void *suite_setup(void)
-{
-    bws_cli_set_selfsigned_enabled(true);
-    return NULL;
-}
-
-ZTEST_SUITE(websocket_srv_test_1, NULL, suite_setup, NULL, NULL, NULL);
-ZTEST_SUITE(websocket_srv_test_2, NULL, suite_setup, NULL, NULL, NULL);
+ZTEST_SUITE(websocket_srv_test_1, NULL, NULL, NULL, NULL, NULL);
+ZTEST_SUITE(websocket_srv_test_2, NULL, NULL, NULL, NULL, NULL);
 #else
 void test_main(void)
 {
-    bws_cli_set_selfsigned_enabled(true);
     // Tests must not be run in parallel threads!
     // Thats why tests functions are in different suites.
 
-    ztest_test_suite(websocket_srv_test_1, ztest_unit_test(test_simple));
+    ztest_test_suite(
+        websocket_srv_test_1, ztest_unit_test(test_simple),
+        ztest_unit_test(test_hostname_check_enabled),
+        ztest_unit_test(test_untrusted_server));
     ztest_test_suite(websocket_srv_test_2, ztest_unit_test(test_onoff));
     ztest_run_test_suite(websocket_srv_test_1);
     ztest_run_test_suite(websocket_srv_test_2);

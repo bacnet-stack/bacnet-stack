@@ -6,6 +6,8 @@ export BACNET_SC_PRIMARY_HUB_URI
 BACNET_SC_FAILOVER_HUB_URI="wss://127.0.0.1:50050"
 export BACNET_SC_FAILOVER_HUB_URI
 
+# The example CA signed both operational certificates.
+# BACNET_SC_VERIFY_HOSTNAME controls hostname and IP matching separately.
 BACNET_SC_ISSUER_1_CERTIFICATE_FILE="certs/ca_cert.pem"
 export BACNET_SC_ISSUER_1_CERTIFICATE_FILE
 
@@ -18,12 +20,6 @@ export BACNET_SC_OPERATIONAL_CERTIFICATE_FILE
 
 BACNET_SC_OPERATIONAL_CERTIFICATE_PRIVATE_KEY_FILE="certs/server_key.pem"
 export BACNET_SC_OPERATIONAL_CERTIFICATE_PRIVATE_KEY_FILE
-
-# The certs/ files above are self-signed example certificates, so accept
-# self-signed peer certificates and skip hostname validation. Do NOT set
-# this in production deployments using CA-issued certificates.
-BACNET_SC_SELFSIGNED_ENABLED="1"
-export BACNET_SC_SELFSIGNED_ENABLED
 
 # Need if the device is HUB.
 # Possible values: or port number, like "9999" or pair interface name and
