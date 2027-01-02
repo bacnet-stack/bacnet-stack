@@ -189,6 +189,8 @@ BACNET_STACK_EXPORT
 bool Network_Port_Issuer_Certificate_File_Path_Set(
     uint32_t object_instance, uint8_t index, const char *pathname);
 BACNET_STACK_EXPORT
+bool Network_Port_Type_SC(uint32_t object_instance);
+BACNET_STACK_EXPORT
 bool Network_Port_SC_Certificate_File_Reload(uint32_t object_instance);
 BACNET_STACK_EXPORT
 void Network_Port_SC_Certificate_File_Reload_Set(

@@ -840,7 +840,7 @@ static void dlenv_bsc_certificate_file_changed(uint32_t file_instance)
     port_count = Network_Port_Count();
     for (port_index = 0; port_index < port_count; port_index++) {
         port_instance = Network_Port_Index_To_Instance(port_index);
-        if (Network_Port_Type(port_instance) != PORT_TYPE_BSC) {
+        if (!Network_Port_Type_SC(port_instance)) {
             continue;
         }
         if (file_instance ==

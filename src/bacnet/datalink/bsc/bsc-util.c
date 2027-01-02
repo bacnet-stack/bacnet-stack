@@ -121,7 +121,7 @@ static const char *bsc_node_cert_active_pathname(uint32_t file_instance)
     port_count = Network_Port_Count();
     for (port_index = 0; port_index < port_count; port_index++) {
         port = Network_Port_Index_To_Instance(port_index);
-        if (Network_Port_Type(port) != PORT_TYPE_BSC) {
+        if (!Network_Port_Type_SC(port)) {
             continue;
         }
         if (file_instance == Network_Port_Operational_Certificate_File(port)) {

@@ -582,6 +582,18 @@ bool Network_Port_Issuer_Certificate_File_Set(
 }
 
 /**
+ * @brief Check whether a Network Port object is a BACnet/SC port.
+ *  Network_Port_Type() returns PORT_TYPE_BSC_INTERIM for protocol revisions
+ *  17 through 23. This function is correct for every protocol revision.
+ * @param object_instance Network Port instance.
+ * @return true when the port is a BACnet/SC port.
+ */
+bool Network_Port_Type_SC(uint32_t object_instance)
+{
+    return Network_Port_SC_Params(object_instance) != NULL;
+}
+
+/**
  * @brief Store a local certificate path and deny it as a BACnet File target.
  * @param dest Destination buffer.
  * @param dest_size Size of dest, including the NUL.

@@ -103,3 +103,20 @@ add_executable(${PROJECT_NAME}
     ${ZTST_DIR}/ztest_mock.c
     ${ZTST_DIR}/ztest.c
     )
+
+# Protocol revisions 17 through 23 report a BACnet/SC port with the
+# proprietary type PORT_TYPE_BSC_INTERIM. Run the same tests for that range.
+get_target_property(TEST_NETPORT_SOURCES ${PROJECT_NAME} SOURCES)
+add_executable(${PROJECT_NAME}_interim ${TEST_NETPORT_SOURCES})
+target_compile_definitions(${PROJECT_NAME}_interim PRIVATE
+    BACNET_PROTOCOL_REVISION=20
+    )
+add_test(NAME build_${basename}_interim
+    COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --config $<CONFIG>
+            --target ${PROJECT_NAME}_interim)
+add_test(NAME test_${basename}_interim
+    COMMAND $<TARGET_FILE:${PROJECT_NAME}_interim>)
+set_tests_properties(test_${basename}_interim PROPERTIES
+    FIXTURES_REQUIRED fixture_${basename}_interim)
+set_tests_properties(build_${basename}_interim PROPERTIES
+    FIXTURES_SETUP fixture_${basename}_interim)

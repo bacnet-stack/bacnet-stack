@@ -13,6 +13,7 @@
 #include <bacnet/basic/object/sc_netport.h>
 #include <bacnet/basic/object/bacfile.h>
 #include <bacnet/basic/sys/filename.h>
+#include <bacnet/datalink/bsc/bsc-util.h>
 #include <bacfile-posix.h>
 #include <property_test.h>
 #ifndef BACDL_BSC
@@ -1395,6 +1396,7 @@ static void test_network_port_sc_certificate_dirty_file(void)
     uint32_t ca_instance = 0;
     const uint8_t old_cert[] = "OLD-CERT";
     const uint8_t new_cert[] = "NEW-CERT-DATA";
+    BSC_NODE_CONF conf;
     uint8_t read_buf[32] = { 0 };
     uint32_t n = 0;
     uint32_t file_instance = 0;
@@ -1837,6 +1839,27 @@ static void test_network_port_sc_certificate_dirty_file(void)
     Network_Port_Changes_Pending_Discard(instance);
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[1].len, sizeof(new_cert) - 1, NULL);
+
+    /* The datalink loads the live certificate and not the staged one, for
+       each protocol revision. */
+    Test_Cert_Alias = "certs/key.pem";
+    Test_Cert_Alias_Index = 3;
+    zassert_true(
+        Network_Port_Certificate_Key_File_Path_Set(instance, Test_Cert_Alias),
+        NULL);
+    n = bacfile_pathname_write(Test_Cert_Alias, key, sizeof(key) - 1);
+    zassert_equal(n, sizeof(key) - 1, NULL);
+    n = bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
+    zassert_equal(n, sizeof(ca_old) - 1, NULL);
+    n = bacfile_pathname_write(dirty, old_cert, sizeof(old_cert) - 1);
+    zassert_equal(n, sizeof(old_cert) - 1, NULL);
+    memset(&conf, 0, sizeof(conf));
+    zassert_true(bsc_node_conf_fill_from_netport(&conf, NULL), NULL);
+    zassert_true(conf.cert_chain_size >= sizeof(new_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(conf.cert_chain, new_cert, sizeof(new_cert) - 1), 0, NULL);
+    bsc_node_conf_cleanup(&conf);
+    Test_Cert_Alias = NULL;
 
     bacfile_posix_init();
     bacfile_cleanup();
