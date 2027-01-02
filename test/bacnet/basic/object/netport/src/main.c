@@ -2360,6 +2360,29 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_true(Network_Port_SC_Certificate_File_Reload(instance), NULL);
     zassert_false(bacfile_pathname_file_exists(apply), NULL);
     zassert_false(Test_Cert_Apply_Unsafe, NULL);
+    /* The backup can be removed before the retry. The live file then already
+       has the new data, but the datalink did not load it. The retry syncs the
+       file, and requests a reload. */
+    n = bacfile_pathname_write(dirty, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Test_Cert_Sync_Fail = active;
+    Network_Port_Changes_Pending_Set(instance, true);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(ca_new) - 1, NULL);
+    /* this removal is complete in the storage */
+    Test_Cert_Apply_Stored = 0;
+    zassert_true(bacfile_pathname_file_delete(apply), NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    Test_Cert_Sync_Fail = NULL;
+    Test_Cert_Write_Fail = NULL;
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_true(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(ca_new) - 1, NULL);
     /* When the backup is empty but not stored, a rollback is not safe. The
        new live files stay, and the next activation stores the empty file. */
     n = bacfile_pathname_write(dirty, new_cert, sizeof(new_cert) - 1);

@@ -3517,8 +3517,19 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
             params->Dirty_Files_Invalid = true;
         }
     } else if (params) {
-        if (ok) {
-            params->Live_Files_Invalid = false;
+        if (ok && params->Live_Files_Invalid) {
+            /* A live file can already have the new data, and is then not
+               written again. It was possibly not synced, and the datalink
+               did not load it. */
+            for (index = 0; ok && (index < count); index++) {
+                if (!copy[index].read_only) {
+                    ok = bacfile_pathname_file_sync(copy[index].dst);
+                }
+            }
+            if (ok) {
+                params->Live_Files_Invalid = false;
+                changed = true;
+            }
         } else if (damaged) {
             params->Live_Files_Invalid = true;
         }
