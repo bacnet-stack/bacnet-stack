@@ -2196,6 +2196,40 @@ static bool sc_buffer_has_data(const uint8_t *buf, size_t len)
 }
 
 /**
+ * @brief Check whether an issuer that is not staged holds a certificate.
+ *  The datalink loads the active pathname, or the File object when there is
+ *  no active pathname. This function reads the same data.
+ * @param file_instance File object instance of the issuer certificate.
+ * @param active Active pathname, or NULL.
+ * @return true when the data can be read and is not empty.
+ */
+static bool
+sc_direct_issuer_has_data(uint32_t file_instance, const char *active)
+{
+    BACNET_UNSIGNED_INTEGER size = 0;
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    bool status = false;
+
+    if (active && (active[0] != '\0')) {
+        (void)sc_local_file_load(
+            active, &buf, &len, NULL, false, SC_CERT_FILE_BACKUP_MAX);
+    } else {
+        size = bacfile_file_size(file_instance);
+        if ((size > 0) && (size <= SC_CERT_FILE_BACKUP_MAX)) {
+            buf = calloc(1, (size_t)size);
+        }
+        if (buf) {
+            len = bacfile_read(file_instance, buf, (uint32_t)size);
+        }
+    }
+    status = sc_buffer_has_data(buf, len);
+    free(buf);
+
+    return status;
+}
+
+/**
  * @brief Copy a set of local files all-or-nothing.
  *  Every source is read before any destination changes. A failed write
  *  restores the destinations that were already modified, and removes
@@ -2560,7 +2594,7 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
             file_instance = Network_Port_Issuer_Certificate_File(
                 object_instance, index - 1);
             if ((file_instance != BACNET_MAX_INSTANCE) &&
-                (bacfile_file_size(file_instance) > 0)) {
+                sc_direct_issuer_has_data(file_instance, active)) {
                 direct_issuer = true;
             }
         }

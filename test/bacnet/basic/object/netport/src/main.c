@@ -1970,6 +1970,16 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_equal(n, sizeof(ca_old) - 1, NULL);
     zassert_true(
         Network_Port_Issuer_Certificate_File_Path_Set(instance, 1, NULL), NULL);
+    /* only NUL characters in the direct file are not a certificate */
+    zassert_true(bacfile_pathname_file_size_set(ca2_dirty, 0), NULL);
+    n = bacfile_pathname_write(ca2_dirty, nul_data, sizeof(nul_data));
+    zassert_equal(n, sizeof(nul_data), NULL);
+    Network_Port_Changes_Pending_Set(instance, true);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+    n = bacfile_pathname_write(ca2_dirty, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
     Network_Port_Changes_Pending_Set(instance, true);
     Network_Port_Changes_Pending_Activate(instance);
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
