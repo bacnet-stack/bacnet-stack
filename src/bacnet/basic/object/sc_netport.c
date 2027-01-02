@@ -2953,21 +2953,56 @@ static char *sc_dirty_file_aside(const char *dirty)
     return NULL;
 }
 
+/* a file that the datalink loads, which the reset must not remove */
+struct sc_protected_file {
+    /* live PEM or private key, or NULL to read the File object */
+    const char *pathname;
+    uint32_t file_instance;
+};
+
+/**
+ * @brief Read a protected file.
+ * @param file Protected file.
+ * @param buf Receives the data, or NULL when there is none. The caller frees
+ *  it.
+ * @param len Receives the number of octets.
+ * @return true when the file was read. A File object without data is an empty
+ *  file, the same as for the datalink.
+ */
+static bool sc_protected_file_load(
+    const struct sc_protected_file *file, uint8_t **buf, size_t *len)
+{
+    struct sc_cert_copy copy = { 0 };
+
+    if (file->pathname) {
+        return sc_local_file_load(
+            file->pathname, buf, len, NULL, false, SC_CERT_FILE_BACKUP_MAX);
+    }
+    copy.file_object = true;
+    copy.file_instance = file->file_instance;
+
+    return sc_cert_copy_dst_load(&copy, buf, len);
+}
+
 /**
  * @brief Count the protected files that are missing or not accessible.
- * @param protect Live PEM and private key pathnames.
+ * @param protect Files that the datalink loads.
  * @param count Number of entries in protect.
  * @return number of files without a known size
  */
-static unsigned
-sc_protected_files_missing(const char *const *protect, unsigned count)
+static unsigned sc_protected_files_missing(
+    const struct sc_protected_file *protect, unsigned count)
 {
     BACNET_UNSIGNED_INTEGER size = 0;
     unsigned missing = 0;
     unsigned i = 0;
 
     for (i = 0; i < count; i++) {
-        if (!bacfile_pathname_file_size(protect[i], &size)) {
+        if (!protect[i].pathname) {
+            if (bacfile_file_size(protect[i].file_instance) == 0) {
+                missing++;
+            }
+        } else if (!bacfile_pathname_file_size(protect[i].pathname, &size)) {
             missing++;
         }
     }
@@ -2980,11 +3015,11 @@ sc_protected_files_missing(const char *const *protect, unsigned count)
  *  the process stopped. A live PEM or the private key can be a link to the
  *  dirty file, and is missing until the file has its name again.
  * @param dirty Dirty pathname.
- * @param protect Live PEM and private key pathnames.
+ * @param protect Files that the datalink loads.
  * @param count Number of entries in protect.
  */
 static void sc_dirty_file_rename_undo(
-    const char *dirty, const char *const *protect, unsigned count)
+    const char *dirty, const struct sc_protected_file *protect, unsigned count)
 {
     const unsigned missing = sc_protected_files_missing(protect, count);
     char *aside = NULL;
@@ -3029,29 +3064,28 @@ static void sc_dirty_file_rename_undo(
 
 /**
  * @brief Check that a protected file still has the same data.
- * @param pathname Protected pathname.
+ * @param file Protected file.
  * @param buf Data read before, or NULL when only the size is known.
  * @param len Number of octets read before.
  * @return true when the file is readable and not different.
  */
-static bool
-sc_protected_file_same(const char *pathname, const uint8_t *buf, size_t len)
+static bool sc_protected_file_same(
+    const struct sc_protected_file *file, const uint8_t *buf, size_t len)
 {
     BACNET_UNSIGNED_INTEGER size = 0;
     uint8_t *check = NULL;
     size_t check_len = 0;
     bool same = false;
 
-    if (!bacfile_pathname_file_size(pathname, &size) || (size != len)) {
+    if (file->pathname &&
+        (!bacfile_pathname_file_size(file->pathname, &size) || (size != len))) {
         return false;
     }
-    if (!buf) {
+    if (file->pathname && !buf) {
         return true;
     }
-    same = sc_local_file_load(
-               pathname, &check, &check_len, NULL, false,
-               SC_CERT_FILE_BACKUP_MAX) &&
-        (check_len == len) && (memcmp(check, buf, len) == 0);
+    same = sc_protected_file_load(file, &check, &check_len) &&
+        (check_len == len) && ((len == 0) || (memcmp(check, buf, len) == 0));
     free(check);
 
     return same;
@@ -3065,12 +3099,12 @@ sc_protected_file_same(const char *pathname, const uint8_t *buf, size_t len)
  *  back restores the same file. A new copy of a private key could get
  *  permissions that let other users read it.
  * @param dirty Dirty pathname.
- * @param protect Live PEM and private key pathnames.
+ * @param protect Files that the datalink loads.
  * @param count Number of protected pathnames.
  * @return true when no dirty file remains and no protected file changed.
  */
 static bool sc_dirty_file_remove(
-    const char *dirty, const char *const *protect, unsigned count)
+    const char *dirty, const struct sc_protected_file *protect, unsigned count)
 {
     uint8_t *buf[SC_CERT_FILE_SLOTS + 1] = { NULL };
     size_t len[SC_CERT_FILE_SLOTS + 1] = { 0 };
@@ -3089,10 +3123,9 @@ static bool sc_dirty_file_remove(
        the existence check here. The datalink cannot start without these
        files. Only the size is known for a file that is too large. */
     for (i = 0; readable && (i < count); i++) {
-        if (!sc_local_file_load(
-                protect[i], &buf[i], &len[i], NULL, false,
-                SC_CERT_FILE_BACKUP_MAX)) {
-            readable = bacfile_pathname_file_size(protect[i], &size) &&
+        if (!sc_protected_file_load(&protect[i], &buf[i], &len[i])) {
+            readable = protect[i].pathname &&
+                bacfile_pathname_file_size(protect[i].pathname, &size) &&
                 (size > SC_CERT_FILE_BACKUP_MAX);
             len[i] = (size_t)size;
         }
@@ -3111,7 +3144,7 @@ static bool sc_dirty_file_remove(
         ok = aside && bacfile_pathname_file_rename(dirty, aside);
         if (ok) {
             for (i = 0; ok && (i < count); i++) {
-                ok = sc_protected_file_same(protect[i], buf[i], len[i]);
+                ok = sc_protected_file_same(&protect[i], buf[i], len[i]);
             }
             ok = ok && bacfile_pathname_file_delete(aside);
             if (!ok && !bacfile_pathname_file_rename(aside, dirty)) {
@@ -3251,7 +3284,9 @@ static bool sc_apply_mark_recover(uint32_t object_instance, const char *mark)
  */
 bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance)
 {
-    const char *protect[SC_CERT_FILE_SLOTS + 1] = { NULL };
+    struct sc_protected_file protect[SC_CERT_FILE_SLOTS + 1] = { 0 };
+    uint32_t file_instance = 0;
+    uint8_t live_slot = 0;
     const char *active = NULL;
     const char *dirty = NULL;
     const char *key = NULL;
@@ -3263,14 +3298,28 @@ bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance)
 
     key = Network_Port_Certificate_Key_File_Path(object_instance);
     if (key && (key[0] != '\0')) {
-        protect[count++] = key;
+        protect[count++].pathname = key;
     }
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
         if (sc_certificate_paths(object_instance, index, &active, &dirty)) {
-            protect[count++] = active;
+            protect[count++].pathname = active;
             if (!staged) {
                 staged = dirty;
             }
+            continue;
+        }
+        /* The datalink can also load a file without a dirty file. A slot
+           with the File object of another slot uses the live file of that
+           slot, which is protected already. */
+        file_instance = sc_certificate_slot_file(object_instance, index);
+        (void)Network_Port_SC_Certificate_Live_Path(
+            object_instance, index, &live_slot);
+        if ((file_instance != BACNET_MAX_INSTANCE) && (live_slot == index)) {
+            if (active && (active[0] != '\0')) {
+                protect[count].pathname = active;
+            }
+            protect[count].file_instance = file_instance;
+            count++;
         }
     }
     if (!staged) {
@@ -3345,11 +3394,13 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     memset(copy, 0, sizeof(copy));
     /* The datalink can load one live file for more than one slot. The file
        must then keep what each of those slots needs. */
-    for (index = 0; to_active && (index < SC_CERT_FILE_SLOTS); index++) {
+    for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
         (void)Network_Port_SC_Certificate_Live_Path(
             object_instance, index, &live_slot[index]);
-        if (sc_certificate_slot_file(object_instance, index) ==
-            BACNET_MAX_INSTANCE) {
+        if (!to_active ||
+            (sc_certificate_slot_file(object_instance, index) ==
+             BACNET_MAX_INSTANCE)) {
+            /* a dirty file can be empty */
             continue;
         }
         if (index == 0) {
@@ -3360,22 +3411,19 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     }
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
         if (!sc_certificate_paths(object_instance, index, &active, &dirty)) {
-            if (to_active) {
-                file_instance =
-                    sc_certificate_slot_file(object_instance, index);
-                if ((file_instance != BACNET_MAX_INSTANCE) &&
-                    (live_slot[index] == index)) {
-                    /* The datalink uses this file directly. It is not
-                       copied, and it must keep its data. */
-                    copy[count].read_only = true;
-                    copy[count].keep_data = keep_data[index];
-                    copy[count].issuer = issuer[index];
-                    copy[count].file_instance = file_instance;
-                    copy[count].file_object = !active || (active[0] == '\0');
-                    copy[count].dst =
-                        copy[count].file_object ? "File object" : active;
-                    count++;
-                }
+            file_instance = sc_certificate_slot_file(object_instance, index);
+            if ((file_instance != BACNET_MAX_INSTANCE) &&
+                (live_slot[index] == index)) {
+                /* The datalink uses this file directly. It is not copied, and
+                   it must keep its data. */
+                copy[count].read_only = true;
+                copy[count].keep_data = keep_data[index];
+                copy[count].issuer = issuer[index];
+                copy[count].file_instance = file_instance;
+                copy[count].file_object = !active || (active[0] == '\0');
+                copy[count].dst =
+                    copy[count].file_object ? "File object" : active;
+                count++;
             }
             continue;
         }

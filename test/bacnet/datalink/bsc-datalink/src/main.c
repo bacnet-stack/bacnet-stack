@@ -3073,6 +3073,73 @@ static void test_sc_certificate_dirty_file_links(void)
         verify_file(filename_key, server_key, sizeof(server_key));
     }
 
+    /* Without an active pathname, the datalink loads the operational
+       certificate from the File object. That file can be a link to the dirty
+       file of an issuer. A discard and a reset do not change it. */
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Path_Set(
+            SC_DATALINK_INSTANCE, NULL),
+        NULL);
+    (void)unlink(dirty_cert);
+    bacfile_pathname_write(dirty_ca_cert, server_cert, sizeof(server_cert));
+    zassert_equal(
+        symlink(dirty_ca_cert + strlen(FILE_PREFIX), dirty_cert), 0, NULL);
+    zassert_true(
+        Network_Port_Changes_Pending_Set(SC_DATALINK_INSTANCE, true), NULL);
+    Network_Port_Changes_Pending_Discard(SC_DATALINK_INSTANCE);
+    verify_file(dirty_cert, server_cert, sizeof(server_cert));
+    zassert_true(Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    verify_file(dirty_cert, server_cert, sizeof(server_cert));
+    /* also when the process stops after the reset renamed the dirty file */
+    Crashed = false;
+    bacfile_local_file_rename_callback_set(file_rename_crash);
+    bacfile_local_file_delete_callback_set(file_delete_crash);
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    bacfile_posix_init();
+    zassert_true(Crashed, NULL);
+    zassert_false(bacfile_pathname_file_exists(dirty_cert), NULL);
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    verify_file(dirty_cert, server_cert, sizeof(server_cert));
+    /* an independent file does not stop the reset and the discard */
+    (void)unlink(dirty_cert);
+    bacfile_pathname_write(dirty_cert, server_cert, sizeof(server_cert));
+    zassert_true(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    Network_Port_Changes_Pending_Discard(SC_DATALINK_INSTANCE);
+    zassert_false(Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
+    verify_file(dirty_cert, server_cert, sizeof(server_cert));
+    verify_file(dirty_ca_cert, ca_cert, sizeof(ca_cert));
+    /* With the File object of the issuer, the datalink loads the live file of
+       the issuer. The dirty file is then not a live file. */
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Set(
+            SC_DATALINK_INSTANCE,
+            Network_Port_Issuer_Certificate_File(SC_DATALINK_INSTANCE, 0)),
+        NULL);
+    zassert_true(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    zassert_false(bacfile_pathname_file_exists(dirty_ca_cert), NULL);
+    Network_Port_Changes_Pending_Discard(SC_DATALINK_INSTANCE);
+    zassert_false(Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
+    verify_file(dirty_ca_cert, ca_cert, sizeof(ca_cert));
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Set(
+            SC_DATALINK_INSTANCE, BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE),
+        NULL);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Path_Set(
+            SC_DATALINK_INSTANCE, active_cert),
+        NULL);
+
     /* The process can stop while the activation writes the live files. The
        next startup restores the live files before it removes the dirty
        files. */
