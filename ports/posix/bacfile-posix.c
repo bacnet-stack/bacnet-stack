@@ -5,6 +5,7 @@
  * @date 2005
  * @copyright SPDX-License-Identifier: MIT
  */
+#include <errno.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -103,17 +104,30 @@ bool bacfile_posix_local_file_exists(const char *pathname)
 }
 
 /**
- * @brief Removes a device-local file.
+ * @brief Removes a device-local file, or a symbolic link to a missing file.
+ *  stat() follows a symbolic link, so a link to a missing file looks like a
+ *  missing file. remove() removes the link and not its target.
  * @param pathname - name of the file to remove
- * @return true if the file existed and was removed
+ * @return true if nothing remains at the pathname, also when the file was
+ *  missing before. false if the pathname is not a file, or cannot be removed.
  */
 bool bacfile_posix_local_file_delete(const char *pathname)
 {
-    if (!bacfile_posix_local_file_exists(pathname)) {
+    struct stat file_stat;
+
+    if (!pathname || (pathname[0] == '\0')) {
         return false;
     }
+    if ((stat(pathname, &file_stat) == 0) &&
+        !bacfile_posix_local_file_exists(pathname)) {
+        /* a directory or a device */
+        return false;
+    }
+    if (remove(pathname) == 0) {
+        return true;
+    }
 
-    return remove(pathname) == 0;
+    return errno == ENOENT;
 }
 
 /**

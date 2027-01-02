@@ -607,7 +607,8 @@ static void test_local_record_and_size_set(void)
     zassert_false(
         bacfile_posix_local_file_size(local_file, &current_size), NULL);
     zassert_false(bacfile_posix_local_file_exists(local_file), NULL);
-    zassert_false(bacfile_posix_local_file_delete(local_file), NULL);
+    /* nothing remains at the pathname of a missing file */
+    zassert_true(bacfile_posix_local_file_delete(local_file), NULL);
     zassert_true(filename_allowed_dir_add(test_dir), NULL);
 }
 

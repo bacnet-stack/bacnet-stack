@@ -2336,12 +2336,14 @@ static bool sc_dirty_file_remove(
     bool all_loaded = true;
     bool ok = false;
 
-    if (!bacfile_pathname_file_exists(dirty)) {
-        return true;
-    }
     /* never remove a file that is a protected file by name */
     if (filename_path_denied(dirty)) {
         return false;
+    }
+    if (!bacfile_pathname_file_exists(dirty)) {
+        /* A symbolic link to a missing file also looks like a missing file.
+           Remove the link, or a write would create the link target. */
+        return bacfile_pathname_file_delete(dirty);
     }
     dirty_loaded = sc_local_file_load(
         dirty, &dirty_buf, &dirty_len, NULL, false, SC_CERT_FILE_BACKUP_MAX);
@@ -2391,6 +2393,7 @@ static bool sc_dirty_file_remove(
  *  files from the live PEM files.
  * @note Call this once before the first discard, after the certificate and
  *  private key pathnames are set. Staged data does not survive a restart.
+ *  The file backend must have a delete callback.
  * @param object_instance Network Port instance.
  * @return false when a dirty file cannot be replaced safely. The caller must
  *  not give BACnet clients access to the File objects.

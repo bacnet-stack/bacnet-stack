@@ -997,8 +997,9 @@ bool bacfile_pathname_file_exists(const char *pathname)
  * @brief Removes a device-local file via the bacfile backend
  *  without requiring a BACnet File object or remote allowlist entry.
  * @param pathname - internal file system path and name
- * @return true if the file was removed, false when the file does not exist,
- *  cannot be removed, or the backend has no delete callback
+ * @return true if nothing remains at the pathname, also when the file was
+ *  missing before. false when it cannot be removed, or the backend has no
+ *  delete callback
  */
 bool bacfile_pathname_file_delete(const char *pathname)
 {

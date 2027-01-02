@@ -2866,6 +2866,16 @@ static void verify_file(const char *pathname, const uint8_t *data, size_t size)
 }
 
 /**
+ * @brief A delete callback that cannot remove the file
+ */
+static bool file_delete_fail(const char *pathname)
+{
+    (void)pathname;
+
+    return false;
+}
+
+/**
  * @brief A leftover dirty file can be a link to a live file. The reset at
  *  startup makes the dirty file independent and keeps the live files.
  */
@@ -2874,6 +2884,7 @@ static void test_sc_certificate_dirty_file_links(void)
     const char *active_ca_cert = FILE_PREFIX "active_ca_cert.pem";
     const char *active_cert = FILE_PREFIX "active_cert.pem";
     const char *dirty_cert = FILE_PREFIX "cert.pem";
+    const char *dirty_ca_cert = NULL;
     const char *filename_key = FILE_PREFIX "key.pem";
     const char *targets[2];
     BACNET_SC_UUID uuid = { 0 };
@@ -2902,6 +2913,10 @@ static void test_sc_certificate_dirty_file_links(void)
             SC_DATALINK_INSTANCE, active_cert),
         NULL);
 
+    dirty_ca_cert = bacfile_pathname(
+        Network_Port_Issuer_Certificate_File(SC_DATALINK_INSTANCE, 0));
+    zassert_not_null(dirty_ca_cert, NULL);
+
     /* symbolic link and hard link to the live PEM and to the private key */
     for (i = 0; i < 4; i++) {
         (void)unlink(dirty_cert);
@@ -2929,6 +2944,45 @@ static void test_sc_certificate_dirty_file_links(void)
         verify_file(active_cert, server_cert, sizeof(server_cert));
         verify_file(filename_key, server_key, sizeof(server_key));
     }
+
+    /* A symbolic link to a missing file looks like a missing file. The
+       reset removes it, so a write does not create the link target. */
+    (void)unlink(dirty_cert);
+    zassert_false(
+        bacfile_pathname_file_exists(FILE_PREFIX "outside.pem"), NULL);
+    zassert_equal(symlink("outside.pem", dirty_cert), 0, NULL);
+    zassert_true(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    zassert_true(
+        Network_Port_Changes_Pending_Set(SC_DATALINK_INSTANCE, false), NULL);
+    verify_file(dirty_cert, server_cert, sizeof(server_cert));
+    zassert_false(
+        bacfile_pathname_file_exists(FILE_PREFIX "outside.pem"), NULL);
+
+    /* A dirty file can be a link to the dirty file of another slot, which
+       the reset removes first. The slots do not share one file. */
+    (void)unlink(dirty_ca_cert);
+    zassert_equal(
+        symlink(dirty_cert + strlen(FILE_PREFIX), dirty_ca_cert), 0, NULL);
+    zassert_true(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    zassert_true(
+        Network_Port_Changes_Pending_Set(SC_DATALINK_INSTANCE, false), NULL);
+    verify_file(dirty_cert, server_cert, sizeof(server_cert));
+    verify_file(dirty_ca_cert, ca_cert, sizeof(ca_cert));
+
+    /* the reset fails when a link to a missing file cannot be removed */
+    (void)unlink(dirty_cert);
+    zassert_equal(symlink("outside.pem", dirty_cert), 0, NULL);
+    bacfile_local_file_delete_callback_set(file_delete_fail);
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    bacfile_posix_init();
+    (void)unlink(dirty_cert);
+    bacfile_pathname_write(dirty_cert, server_cert, sizeof(server_cert));
 
     /* A client can leave a dirty file that is too large to back up. That
        must not stop the next startup. */
