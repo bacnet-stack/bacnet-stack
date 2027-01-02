@@ -38,9 +38,19 @@ add_compile_definitions(
     BACFILE=1
     )
 
+if(WIN32)
+    set(BACFILE_PORT_DIR ${PORTS_DIR}/win32)
+elseif(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" OR
+        CMAKE_SYSTEM_NAME STREQUAL "NetBSD" OR
+        CMAKE_SYSTEM_NAME STREQUAL "OpenBSD")
+    set(BACFILE_PORT_DIR ${PORTS_DIR}/bsd)
+else()
+    set(BACFILE_PORT_DIR ${PORTS_DIR}/linux)
+endif()
+
 include_directories(
     ${SRC_DIR}
-    ${PORTS_DIR}/posix
+    ${BACFILE_PORT_DIR}
     ${TST_DIR}/bacnet/basic/object/test
     ${TST_DIR}/ztest/include
     )
@@ -94,7 +104,8 @@ add_executable(${PROJECT_NAME}
     ${SRC_DIR}/bacnet/datalink/bvlc.c
     ${SRC_DIR}/bacnet/datalink/bvlc6.c
     ${SRC_DIR}/bacnet/datalink/bsc/bsc-util.c
-    ${PORTS_DIR}/posix/bacfile-posix.c
+    ${SRC_DIR}/bacnet/basic/sys/bstdiofs.c
+    ${BACFILE_PORT_DIR}/bacfile-init.c
     # Test and test library files
     ${TST_DIR}/bacnet/basic/object/test/device_mock.c
     ${TST_DIR}/bacnet/basic/object/test/datetime_local.c

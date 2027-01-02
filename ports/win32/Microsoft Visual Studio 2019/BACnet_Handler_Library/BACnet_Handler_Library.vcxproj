@@ -205,7 +205,8 @@
     <ClCompile Include="..\..\..\..\src\bacnet\basic\service\h_arf.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\basic\service\h_arf_a.c" />
     <ClCompile Include="..\..\..\..\src\bacnet\datalink\dlenv.c" />
-    <ClCompile Include="..\..\..\..\ports\posix\bacfile-posix.c" />
+    <ClCompile Include="..\..\..\..\src\bacnet\basic\sys\bstdiofs.c" />
+    <ClCompile Include="..\..\..\..\ports\win32\bacfile-init.c" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

@@ -33,7 +33,7 @@
 #include <bacnet/bacdef.h>
 #include <bacnet/basic/sys/debug.h>
 #include <bacnet/basic/sys/filename.h>
-#include <bacfile-posix.h>
+#include <bacfile-init.h>
 
 unsigned char ca_key[] = {
     0x2d, 0x2d, 0x2d, 0x2d, 0x2d, 0x42, 0x45, 0x47, 0x49, 0x4e, 0x20, 0x52,
@@ -1803,7 +1803,7 @@ static void test_sc_parameters(void)
 
     // prepare
     bacfile_init();
-    bacfile_posix_init();
+    bacfile_port_init();
     netport_object_init(
         SC_DATALINK_INSTANCE, ca_cert, sizeof(ca_cert), server_cert,
         sizeof(server_cert), server_key, sizeof(server_key),
@@ -1957,7 +1957,7 @@ static void test_sc_datalink(void)
         SC_NETPORT_DIRECT_SERVER_PORT);
 
     bacfile_init();
-    bacfile_posix_init();
+    bacfile_port_init();
     netport_object_init(
         SC_DATALINK_INSTANCE, ca_cert, sizeof(ca_cert), server_cert,
         sizeof(server_cert), server_key, sizeof(server_key),

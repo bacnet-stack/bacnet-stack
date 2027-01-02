@@ -86,3 +86,48 @@ jobs:
       shell: bash
       # Execute the build.  You can specify a specific target with "--target <NAME>"
       run: cmake --build . --config $BUILD_TYPE
+
+  windows-file-identity:
+    # The ztest framework needs POSIX headers that MSVC does not have,
+    # so build this test with the MinGW compiler of the runner image.
+    runs-on: windows-latest
+    timeout-minutes: 10
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Build the file identity test
+      shell: bash
+      run: |
+        gcc --version
+        cmake -S test/ports/win32/bacfile_init -B build -G "MinGW Makefiles" \
+          -DCMAKE_C_COMPILER=gcc \
+          -DCMAKE_C_FLAGS="-Wall -Wextra -Werror"
+        cmake --build build
+
+    - name: Run the file identity test
+      shell: bash
+      working-directory: build
+      run: ./test_bacfile_init.exe
+
+  macos-file-identity:
+    # The other macOS jobs build the unit tests but do not run them.
+    # This suite uses ports/bsd/bacfile-init.c on macOS.
+    runs-on: macos-15
+    timeout-minutes: 10
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Show if the file system ignores case
+      run: diskutil info /System/Volumes/Data | grep -i 'personality'
+
+    - name: Build the file identity test
+      run: |
+        cmake -S test/bacnet/basic/sys/bstdiofs -B build \
+          -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+        cmake --build build
+
+    - name: Run the file identity test
+      working-directory: build
+      run: ./test_bstdiofs

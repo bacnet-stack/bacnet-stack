@@ -1,6 +1,14 @@
 /**
  * @file
- * @brief A POSIX BACnet File Object implementation.
+ * @brief A stdio BACnet File object implementation.
+ * @details The public bacfile_stdio_* functions enforce filename_path_valid(),
+ *  the configured directory allowlist, and the denied paths for remote BACnet
+ *  AtomicReadFile, AtomicWriteFile, and File object requests. The
+ *  bacfile_stdio_local_* variants skip the allowlist and the denied paths, so
+ *  they can open a denied file such as a private key. They are only for
+ *  device-local access, and never for a pathname from a BACnet client. File
+ *  identity checks that need the operating system stay in the port
+ *  bacfile-init.c.
  * @author Steve Karg
  * @date 2005
  * @copyright SPDX-License-Identifier: MIT
@@ -17,7 +25,7 @@
 #include "bacnet/basic/sys/debug.h"
 #include "bacnet/basic/sys/filename.h"
 /* me! */
-#include "bacfile-posix.h"
+#include "bacnet/basic/sys/bstdiofs.h"
 
 /**
  * @brief Determines the file size for a given file
@@ -40,12 +48,13 @@ static long fsize(FILE *pFile)
 
 /**
  * @brief Determines the file size for a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  * @param pathname - name of the file to get the size for
  * @return file size in bytes, or 0 if not found
  */
-size_t bacfile_posix_local_file_size(const char *pathname)
+size_t bacfile_stdio_local_file_size(const char *pathname)
 {
     FILE *pFile = NULL;
     long file_position = 0;
@@ -74,13 +83,13 @@ size_t bacfile_posix_local_file_size(const char *pathname)
  * @param  pathname - name of the file to get the size for
  * @return  file size in bytes, or 0 if not found
  */
-size_t bacfile_posix_file_size(const char *pathname)
+size_t bacfile_stdio_file_size(const char *pathname)
 {
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return 0;
     }
 
-    return bacfile_posix_local_file_size(pathname);
+    return bacfile_stdio_local_file_size(pathname);
 }
 
 /**
@@ -99,7 +108,7 @@ static bool file_truncate(const char *pathname, size_t file_size)
     size_t chunk_size = 0;
     uint8_t buffer[256] = { 0 };
 
-    if (file_size >= bacfile_posix_local_file_size(pathname)) {
+    if (file_size >= bacfile_stdio_local_file_size(pathname)) {
         return false;
     }
     pFile = fopen(pathname, "rb");
@@ -150,15 +159,16 @@ cleanup:
 
 /**
  * @brief Sets the file size property value for a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  *  Arbitrary resizing is not supported; only truncation to zero bytes,
  *  or a size equal to the current size, succeeds.
  * @param pathname - name of the file to set the size for
  * @param file_size - value of the file size property
  * @return true if the file now has the requested size
  */
-bool bacfile_posix_local_file_size_set(const char *pathname, size_t file_size)
+bool bacfile_stdio_local_file_size_set(const char *pathname, size_t file_size)
 {
     FILE *pFile = NULL;
     size_t current_size = 0;
@@ -185,7 +195,7 @@ bool bacfile_posix_local_file_size_set(const char *pathname, size_t file_size)
     }
 
     /* Read current size and return early if no resize is needed. */
-    current_size = bacfile_posix_local_file_size(pathname);
+    current_size = bacfile_stdio_local_file_size(pathname);
     if (file_size == current_size) {
         return true;
     }
@@ -203,27 +213,28 @@ bool bacfile_posix_local_file_size_set(const char *pathname, size_t file_size)
  * @param file_size - value of the file size property
  * @return true if the file now has the requested size
  */
-bool bacfile_posix_file_size_set(const char *pathname, size_t file_size)
+bool bacfile_stdio_file_size_set(const char *pathname, size_t file_size)
 {
     /* Validate the input path before doing any file operations. */
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return false;
     }
 
-    return bacfile_posix_local_file_size_set(pathname, file_size);
+    return bacfile_stdio_local_file_size_set(pathname, file_size);
 }
 
 /**
  * @brief Reads stream data from a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  * @param pathname - name of the file to read from
  * @param fileStartPosition - starting position in the file
  * @param fileData - data buffer to read into
  * @param fileDataLen - size of the data buffer
  * @return number of bytes read, or 0 if not successful
  */
-size_t bacfile_posix_local_read_stream_data(
+size_t bacfile_stdio_local_read_stream_data(
     const char *pathname,
     int32_t fileStartPosition,
     uint8_t *fileData,
@@ -265,31 +276,32 @@ size_t bacfile_posix_local_read_stream_data(
  * @param fileDataLen - size of the data buffer
  * @return number of bytes read, or 0 if not successful
  */
-size_t bacfile_posix_read_stream_data(
+size_t bacfile_stdio_read_stream_data(
     const char *pathname,
     int32_t fileStartPosition,
     uint8_t *fileData,
     size_t fileDataLen)
 {
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return 0;
     }
 
-    return bacfile_posix_local_read_stream_data(
+    return bacfile_stdio_local_read_stream_data(
         pathname, fileStartPosition, fileData, fileDataLen);
 }
 
 /**
  * @brief Writes stream data to a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  * @param pathname - name of the file to write to
  * @param fileStartPosition - starting position in the file
  * @param fileData - data buffer to write from
  * @param fileDataLen - size of the data buffer
  * @return number of bytes written, or 0 if not successful
  */
-size_t bacfile_posix_local_write_stream_data(
+size_t bacfile_stdio_local_write_stream_data(
     const char *pathname,
     int32_t fileStartPosition,
     const uint8_t *fileData,
@@ -319,7 +331,7 @@ size_t bacfile_posix_local_write_stream_data(
             if ((size < 0) ||
                 ((fileStartPosition > size) &&
                  ((fileStartPosition - size) >
-                  BACNET_FILE_POSIX_MAX_PAD_BYTES))) {
+                  BACNET_FILE_STDIO_MAX_PAD_BYTES))) {
                 fclose(pFile);
                 return 0;
             }
@@ -354,20 +366,20 @@ size_t bacfile_posix_local_write_stream_data(
  * @param fileData - data buffer to write from
  * @param fileDataLen - size of the data buffer
  * @return number of bytes written, or 0 if not successful
- * @note A write that starts more than BACNET_FILE_POSIX_MAX_PAD_BYTES past
+ * @note A write that starts more than BACNET_FILE_STDIO_MAX_PAD_BYTES past
  *  the end of the file fails.
  */
-size_t bacfile_posix_write_stream_data(
+size_t bacfile_stdio_write_stream_data(
     const char *pathname,
     int32_t fileStartPosition,
     const uint8_t *fileData,
     size_t fileDataLen)
 {
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return 0;
     }
 
-    return bacfile_posix_local_write_stream_data(
+    return bacfile_stdio_local_write_stream_data(
         pathname, fileStartPosition, fileData, fileDataLen);
 }
 
@@ -401,12 +413,13 @@ static bool record_line_copy(FILE *src, FILE *dst)
 
 /**
  * @brief Determines the number of records in a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  * @param pathname - name of the file
  * @return number of records, or 0 if the file is not found
  */
-size_t bacfile_posix_local_record_count(const char *pathname)
+size_t bacfile_stdio_local_record_count(const char *pathname)
 {
     FILE *pFile;
     size_t count = 0;
@@ -429,13 +442,13 @@ size_t bacfile_posix_local_record_count(const char *pathname)
  * @param pathname - name of the file
  * @return number of records, or 0 if the file is not found
  */
-size_t bacfile_posix_record_count(const char *pathname)
+size_t bacfile_stdio_record_count(const char *pathname)
 {
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return 0;
     }
 
-    return bacfile_posix_local_record_count(pathname);
+    return bacfile_stdio_local_record_count(pathname);
 }
 
 /**
@@ -495,7 +508,7 @@ static bool file_move(FILE *pFile, long from, long to, long len, bool ascending)
  *  if the file has fewer records than the target record.
  * @param pathname - name of the file to write to
  * @param target - record number, 0..N; fails if padding would exceed
- *  BACNET_FILE_POSIX_MAX_PAD_RECORDS
+ *  BACNET_FILE_STDIO_MAX_PAD_RECORDS
  * @param fileData - record data
  * @param fileDataLen - size of the record data
  * @return true if successful
@@ -552,7 +565,7 @@ static bool record_replace(
         if (unterminated) {
             records++;
         }
-        if ((target - records) > BACNET_FILE_POSIX_MAX_PAD_RECORDS) {
+        if ((target - records) > BACNET_FILE_STDIO_MAX_PAD_RECORDS) {
             fclose(pFile);
             return false;
         }
@@ -671,8 +684,9 @@ record_append(const char *pathname, const uint8_t *fileData, size_t fileDataLen)
 
 /**
  * @brief Writes record data to a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  * @param pathname - name of the file to write to
  * @param fileStartRecord - starting record in the file, 0 is the first record.
  *  If 'File Start Record' parameter has the special
@@ -681,7 +695,7 @@ record_append(const char *pathname, const uint8_t *fileData, size_t fileDataLen)
  *  and fileIndexRecord can be ignored.
  *  If the parameter exceeds the actual number of records,
  *  the file is extended with empty records, up to
- *  BACNET_FILE_POSIX_MAX_PAD_RECORDS, otherwise the write fails.
+ *  BACNET_FILE_STDIO_MAX_PAD_RECORDS, otherwise the write fails.
  * @param fileIndexRecord - index of the record to write
  * @param fileData - record data to write; one trailing newline is ignored
  * @param fileDataLen - size of the record data
@@ -690,7 +704,7 @@ record_append(const char *pathname, const uint8_t *fileData, size_t fileDataLen)
  *  A record that contains a newline other than a single trailing one
  *  cannot be stored.
  */
-bool bacfile_posix_local_write_record_data(
+bool bacfile_stdio_local_write_record_data(
     const char *pathname,
     int32_t fileStartRecord,
     size_t fileIndexRecord,
@@ -734,7 +748,7 @@ bool bacfile_posix_local_write_record_data(
  *  and fileIndexRecord can be ignored.
  *  If the parameter exceeds the actual number of records,
  *  the file is extended with empty records, up to
- *  BACNET_FILE_POSIX_MAX_PAD_RECORDS, otherwise the write fails.
+ *  BACNET_FILE_STDIO_MAX_PAD_RECORDS, otherwise the write fails.
  * @param fileIndexRecord - index of the record to write
  * @param fileData - record data to write; one trailing newline is ignored
  * @param fileDataLen - size of the record data
@@ -743,25 +757,26 @@ bool bacfile_posix_local_write_record_data(
  *  A record that contains a newline other than a single trailing one
  *  cannot be stored.
  */
-bool bacfile_posix_write_record_data(
+bool bacfile_stdio_write_record_data(
     const char *pathname,
     int32_t fileStartRecord,
     size_t fileIndexRecord,
     const uint8_t *fileData,
     size_t fileDataLen)
 {
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return false;
     }
 
-    return bacfile_posix_local_write_record_data(
+    return bacfile_stdio_local_write_record_data(
         pathname, fileStartRecord, fileIndexRecord, fileData, fileDataLen);
 }
 
 /**
  * @brief Reads record data from a device-local file.
- *  Skips the remote BACnet File directory allowlist; use only for
- *  device-local files that BACnet clients cannot reach.
+ *  Skips the remote BACnet File directory allowlist and the denied path
+ *  check, so it can open a denied file such as a private key. Use only for
+ *  device-local access, and never with a pathname from a BACnet client.
  * @param pathname - name of the file to read from
  * @param fileStartRecord - starting record in the file, 0 is the first record.
  *  If the 'File Start Record' parameter is less than 0,
@@ -775,7 +790,7 @@ bool bacfile_posix_write_record_data(
  *  remainder of the buffer is zero filled. A record longer than the
  *  buffer is truncated.
  */
-bool bacfile_posix_local_read_record_data(
+bool bacfile_stdio_local_read_record_data(
     const char *pathname,
     int32_t fileStartRecord,
     size_t fileIndexRecord,
@@ -841,36 +856,37 @@ bool bacfile_posix_local_read_record_data(
  *  remainder of the buffer is zero filled. A record longer than the
  *  buffer is truncated.
  */
-bool bacfile_posix_read_record_data(
+bool bacfile_stdio_read_record_data(
     const char *pathname,
     int32_t fileStartRecord,
     size_t fileIndexRecord,
     uint8_t *fileData,
     size_t fileDataLen)
 {
-    if (!filename_path_valid(pathname)) {
+    if (!filename_path_valid(pathname) || filename_path_denied(pathname)) {
         return false;
     }
 
-    return bacfile_posix_local_read_record_data(
+    return bacfile_stdio_local_read_record_data(
         pathname, fileStartRecord, fileIndexRecord, fileData, fileDataLen);
 }
 
 /**
- * @brief Initializes the object data
+ * @brief Register the stdio file callbacks.
+ *  The port bacfile_port_init() also registers the host file-identity check.
  */
-void bacfile_posix_init(void)
+void bacfile_stdio_init(void)
 {
-    bacfile_write_stream_data_callback_set(bacfile_posix_write_stream_data);
-    bacfile_read_stream_data_callback_set(bacfile_posix_read_stream_data);
-    bacfile_write_record_data_callback_set(bacfile_posix_write_record_data);
-    bacfile_read_record_data_callback_set(bacfile_posix_read_record_data);
-    bacfile_file_size_callback_set(bacfile_posix_file_size);
-    bacfile_record_count_callback_set(bacfile_posix_record_count);
-    bacfile_file_size_set_callback_set(bacfile_posix_file_size_set);
-    bacfile_local_file_size_callback_set(bacfile_posix_local_file_size);
+    bacfile_write_stream_data_callback_set(bacfile_stdio_write_stream_data);
+    bacfile_read_stream_data_callback_set(bacfile_stdio_read_stream_data);
+    bacfile_write_record_data_callback_set(bacfile_stdio_write_record_data);
+    bacfile_read_record_data_callback_set(bacfile_stdio_read_record_data);
+    bacfile_file_size_callback_set(bacfile_stdio_file_size);
+    bacfile_record_count_callback_set(bacfile_stdio_record_count);
+    bacfile_file_size_set_callback_set(bacfile_stdio_file_size_set);
+    bacfile_local_file_size_callback_set(bacfile_stdio_local_file_size);
     bacfile_local_read_stream_data_callback_set(
-        bacfile_posix_local_read_stream_data);
+        bacfile_stdio_local_read_stream_data);
     bacfile_local_write_stream_data_callback_set(
-        bacfile_posix_local_write_stream_data);
+        bacfile_stdio_local_write_stream_data);
 }
