@@ -131,6 +131,25 @@ bool bacfile_posix_local_file_delete(const char *pathname)
 }
 
 /**
+ * @brief Renames a device-local file. The file keeps its data, permissions,
+ *  and owner.
+ * @param pathname - name of the file to rename
+ * @param new_pathname - new name, in the same directory. No file shall have
+ *  this name, because some systems replace that file and others fail.
+ * @return true if the file was renamed
+ */
+bool bacfile_posix_local_file_rename(
+    const char *pathname, const char *new_pathname)
+{
+    if (!pathname || (pathname[0] == '\0') || !new_pathname ||
+        (new_pathname[0] == '\0')) {
+        return false;
+    }
+
+    return rename(pathname, new_pathname) == 0;
+}
+
+/**
  * @brief Determines the file size for a given file
  * @param  pathname - name of the file to get the size for
  * @return  file size in bytes, or 0 if not found
@@ -942,6 +961,7 @@ void bacfile_posix_init(void)
     bacfile_local_file_size_callback_set(bacfile_posix_local_file_size);
     bacfile_local_file_exists_callback_set(bacfile_posix_local_file_exists);
     bacfile_local_file_delete_callback_set(bacfile_posix_local_file_delete);
+    bacfile_local_file_rename_callback_set(bacfile_posix_local_file_rename);
     bacfile_local_file_size_set_callback_set(bacfile_posix_local_file_size_set);
     bacfile_local_read_stream_data_callback_set(
         bacfile_posix_local_read_stream_data);

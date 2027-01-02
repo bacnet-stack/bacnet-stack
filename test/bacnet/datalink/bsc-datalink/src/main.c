@@ -2891,6 +2891,17 @@ static bool file_delete_fail(const char *pathname)
     return false;
 }
 
+/**
+ * @brief A rename callback that cannot rename the file
+ */
+static bool file_rename_fail(const char *pathname, const char *new_pathname)
+{
+    (void)pathname;
+    (void)new_pathname;
+
+    return false;
+}
+
 /* a pathname that the callbacks below report as not accessible */
 static const char *File_No_Access;
 
@@ -2926,6 +2937,8 @@ static void test_sc_certificate_dirty_file_links(void)
     const char *targets[2];
     BACNET_SC_UUID uuid = { 0 };
     BACNET_SC_VMAC_ADDRESS vmac = { 0 };
+    struct stat stat_before = { 0 };
+    struct stat stat_after = { 0 };
     unsigned i;
     int rc;
 
@@ -3040,6 +3053,54 @@ static void test_sc_certificate_dirty_file_links(void)
         Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
         NULL);
     verify_file(active_cert, server_cert, sizeof(server_cert));
+
+    /* The private key can be a symbolic link to the dirty file. The reset
+       fails and keeps the same file, so the key does not get the default
+       permissions. */
+    (void)unlink(active_cert);
+    (void)unlink(filename_key);
+    bacfile_pathname_write(active_cert, server_cert, sizeof(server_cert));
+    bacfile_pathname_write(dirty_cert, server_key, sizeof(server_key));
+    zassert_equal(chmod(dirty_cert, 0600), 0, NULL);
+    zassert_equal(stat(dirty_cert, &stat_before), 0, NULL);
+    zassert_equal(
+        symlink(dirty_cert + strlen(FILE_PREFIX), filename_key), 0, NULL);
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    verify_file(filename_key, server_key, sizeof(server_key));
+    zassert_equal(stat(filename_key, &stat_after), 0, NULL);
+    zassert_equal(stat_after.st_mode & 0777, 0600, NULL);
+    zassert_equal(stat_after.st_ino, stat_before.st_ino, NULL);
+    (void)unlink(filename_key);
+    bacfile_pathname_write(filename_key, server_key, sizeof(server_key));
+
+    /* the reset fails and keeps the dirty file when it cannot be renamed, or
+       cannot be removed after that */
+    bacfile_local_file_rename_callback_set(file_rename_fail);
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    bacfile_posix_init();
+    verify_file(dirty_cert, server_key, sizeof(server_key));
+    bacfile_local_file_delete_callback_set(file_delete_fail);
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    bacfile_posix_init();
+    verify_file(dirty_cert, server_key, sizeof(server_key));
+
+    /* also when the live file is too large to compare */
+    (void)unlink(active_cert);
+    zassert_equal(truncate(dirty_cert, 3000000), 0, NULL);
+    zassert_equal(
+        symlink(dirty_cert + strlen(FILE_PREFIX), active_cert), 0, NULL);
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    zassert_equal(stat(active_cert, &stat_after), 0, NULL);
+    zassert_equal(stat_after.st_size, 3000000, NULL);
+    bacfile_pathname_write(dirty_cert, server_cert, sizeof(server_cert));
 
     /* A live PEM that is not accessible also looks like a missing file. The
        reset cannot know that it is not a link, so it keeps the dirty file. */

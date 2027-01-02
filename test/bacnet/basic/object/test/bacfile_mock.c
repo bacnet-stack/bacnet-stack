@@ -97,6 +97,12 @@ void bacfile_local_file_exists_callback_set(bool (*callback)(const char *))
     (void)callback;
 }
 
+void bacfile_local_file_rename_callback_set(
+    bool (*callback)(const char *, const char *))
+{
+    (void)callback;
+}
+
 void bacfile_local_file_delete_callback_set(bool (*callback)(const char *))
 {
     (void)callback;

@@ -73,6 +73,9 @@ bool bacfile_posix_local_file_exists(const char *pathname);
 BACNET_STACK_EXPORT
 bool bacfile_posix_local_file_delete(const char *pathname);
 BACNET_STACK_EXPORT
+bool bacfile_posix_local_file_rename(
+    const char *pathname, const char *new_pathname);
+BACNET_STACK_EXPORT
 size_t bacfile_posix_local_record_count(const char *pathname);
 BACNET_STACK_EXPORT
 bool bacfile_posix_local_file_size_set(const char *pathname, size_t file_size);

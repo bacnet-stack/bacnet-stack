@@ -2522,8 +2522,46 @@ static bool sc_certificate_paths(
         ((*active)[0] != '\0') && *dirty && ((*dirty)[0] != '\0');
 }
 
+/* A dirty file gets this suffix while the reset checks the live files. */
+#define SC_CERT_FILE_RESET_SUFFIX ".reset"
+
+/**
+ * @brief Check that a protected file still has the same data.
+ * @param pathname Protected pathname.
+ * @param buf Data read before, or NULL when only the size is known.
+ * @param len Number of octets read before.
+ * @return true when the file is readable and not different.
+ */
+static bool
+sc_protected_file_same(const char *pathname, const uint8_t *buf, size_t len)
+{
+    BACNET_UNSIGNED_INTEGER size = 0;
+    uint8_t *check = NULL;
+    size_t check_len = 0;
+    bool same = false;
+
+    if (!bacfile_pathname_file_size(pathname, &size) || (size != len)) {
+        return false;
+    }
+    if (!buf) {
+        return true;
+    }
+    same = sc_local_file_load(
+               pathname, &check, &check_len, NULL, false,
+               SC_CERT_FILE_BACKUP_MAX) &&
+        (check_len == len) && (memcmp(check, buf, len) == 0);
+    free(check);
+
+    return same;
+}
+
 /**
  * @brief Remove one dirty file, and keep the protected files.
+ *  A protected pathname can be a link to the dirty file, and then the
+ *  dirty file holds the only data. Rename the dirty file first, and remove
+ *  it only when each protected file still has its data. If not, the rename
+ *  back restores the same file. A new copy of a private key could get
+ *  permissions that let other users read it.
  * @param dirty Dirty pathname.
  * @param protect Live PEM and private key pathnames.
  * @param count Number of protected pathnames.
@@ -2534,35 +2572,32 @@ static bool sc_dirty_file_remove(
 {
     uint8_t *buf[SC_CERT_FILE_SLOTS + 1] = { NULL };
     size_t len[SC_CERT_FILE_SLOTS + 1] = { 0 };
-    bool loaded[SC_CERT_FILE_SLOTS + 1] = { false };
-    uint8_t *dirty_buf = NULL;
-    uint8_t *check = NULL;
-    size_t dirty_len = 0;
-    size_t check_len = 0;
     BACNET_UNSIGNED_INTEGER size = 0;
+    char *aside = NULL;
+    size_t aside_size = 0;
     unsigned i = 0;
     bool readable = true;
-    bool dirty_loaded = false;
-    bool all_loaded = true;
     bool ok = false;
 
     /* never remove a file that is a protected file by name */
     if (filename_path_denied(dirty)) {
         return false;
     }
-    /* A protected pathname can be a link to the dirty file. That is not
-       known when the protected file cannot be read. A file that is not
-       accessible also looks like a missing file, so do not use the
-       existence check here. The datalink cannot start without these files. */
+    /* A link is not known when the protected file cannot be read. A file
+       that is not accessible also looks like a missing file, so do not use
+       the existence check here. The datalink cannot start without these
+       files. Only the size is known for a file that is too large. */
     for (i = 0; readable && (i < count); i++) {
-        loaded[i] = sc_local_file_load(
-            protect[i], &buf[i], &len[i], NULL, false, SC_CERT_FILE_BACKUP_MAX);
-        if (!loaded[i]) {
-            all_loaded = false;
+        if (!sc_local_file_load(
+                protect[i], &buf[i], &len[i], NULL, false,
+                SC_CERT_FILE_BACKUP_MAX)) {
             readable = bacfile_pathname_file_size(protect[i], &size) &&
                 (size > SC_CERT_FILE_BACKUP_MAX);
+            len[i] = (size_t)size;
         }
     }
+    aside_size = strlen(dirty) + sizeof(SC_CERT_FILE_RESET_SUFFIX);
+    aside = calloc(1, aside_size);
     if (!readable) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
@@ -2572,37 +2607,29 @@ static bool sc_dirty_file_remove(
         /* A symbolic link to a missing file also looks like a missing file.
            Remove the link, or a write would create the link target. */
         ok = bacfile_pathname_file_delete(dirty);
-    } else {
-        dirty_loaded = sc_local_file_load(
-            dirty, &dirty_buf, &dirty_len, NULL, false,
-            SC_CERT_FILE_BACKUP_MAX);
-        /* A client can leave a dirty file that is too large to back up. It
-           is not a protected file when all of those files can be loaded,
-           because the same file gives the same result. Then no backup is
-           necessary. */
-        ok =
-            (dirty_loaded || all_loaded) && bacfile_pathname_file_delete(dirty);
-    }
-    if (ok) {
-        /* A protected pathname can be a symbolic link to the dirty file.
-           Then the data was only in the dirty file, so put it back. */
-        for (i = 0; ok && (i < count); i++) {
-            if (loaded[i]) {
-                ok = sc_local_file_load(
-                         protect[i], &check, &check_len, NULL, false,
-                         SC_CERT_FILE_BACKUP_MAX) &&
-                    (check_len == len[i]) &&
-                    ((check_len == 0) ||
-                     (memcmp(check, buf[i], check_len) == 0));
-                free(check);
-                check = NULL;
+    } else if (aside) {
+        memcpy(aside, dirty, strlen(dirty));
+        memcpy(
+            &aside[strlen(dirty)], SC_CERT_FILE_RESET_SUFFIX,
+            sizeof(SC_CERT_FILE_RESET_SUFFIX));
+        /* An interrupted reset can leave this file. All live files are
+           readable, so it does not hold the only data of a live file. */
+        ok = !filename_path_denied(aside) &&
+            bacfile_pathname_file_delete(aside) &&
+            bacfile_pathname_file_rename(dirty, aside);
+        if (ok) {
+            for (i = 0; ok && (i < count); i++) {
+                ok = sc_protected_file_same(protect[i], buf[i], len[i]);
+            }
+            ok = ok && bacfile_pathname_file_delete(aside);
+            if (!ok && !bacfile_pathname_file_rename(aside, dirty)) {
+                debug_log_fprintf(
+                    DEBUG_LOG_ERROR, stderr,
+                    "File %s cannot be restored from %s.\n", dirty, aside);
             }
         }
-        if (!ok && dirty_loaded) {
-            (void)sc_local_file_store(dirty, dirty_buf, dirty_len);
-        }
     }
-    free(dirty_buf);
+    free(aside);
     for (i = 0; i < count; i++) {
         free(buf[i]);
     }
@@ -2618,7 +2645,7 @@ static bool sc_dirty_file_remove(
  *  files from the live PEM files.
  * @note Call this once before the first discard, after the certificate and
  *  private key pathnames are set. Staged data does not survive a restart.
- *  The file backend must have a delete callback.
+ *  The file backend must have a delete callback and a rename callback.
  * @param object_instance Network Port instance.
  * @return false when a dirty file cannot be replaced safely. The caller must
  *  not give BACnet clients access to the File objects.

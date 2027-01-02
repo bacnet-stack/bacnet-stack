@@ -599,6 +599,19 @@ static void test_local_record_and_size_set(void)
     zassert_equal(current_size, 0U, NULL);
     zassert_equal(bacfile_posix_local_record_count(local_file), 0U, NULL);
 
+    /* local rename keeps the file, and fails for a missing file */
+    zassert_false(
+        bacfile_posix_local_file_rename(NULL, "local_renamed.txt"), NULL);
+    zassert_false(bacfile_posix_local_file_rename(local_file, ""), NULL);
+    zassert_true(
+        bacfile_posix_local_file_rename(local_file, "local_renamed.txt"), NULL);
+    zassert_false(bacfile_posix_local_file_exists(local_file), NULL);
+    zassert_false(
+        bacfile_posix_local_file_rename(local_file, "local_renamed.txt"), NULL);
+    zassert_true(
+        bacfile_posix_local_file_rename("local_renamed.txt", local_file), NULL);
+    zassert_true(bacfile_posix_local_file_exists(local_file), NULL);
+
     /* local delete removes a file one time, and never a directory */
     zassert_false(bacfile_posix_local_file_delete(NULL), NULL);
     zassert_false(bacfile_posix_local_file_delete(""), NULL);

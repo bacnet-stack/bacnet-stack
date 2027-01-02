@@ -901,6 +901,7 @@ uint32_t bacfile_write_offset(
 static bool (*bacfile_local_file_size_cb)(const char *, size_t *) = NULL;
 static bool (*bacfile_local_file_exists_cb)(const char *) = NULL;
 static bool (*bacfile_local_file_delete_cb)(const char *) = NULL;
+static bool (*bacfile_local_file_rename_cb)(const char *, const char *) = NULL;
 static bool (*bacfile_local_file_size_set_cb)(const char *, size_t) = NULL;
 static size_t (*bacfile_local_read_stream_data_cb)(
     const char *, int32_t, uint8_t *, size_t) = NULL;
@@ -934,6 +935,17 @@ void bacfile_local_file_exists_callback_set(bool (*callback)(const char *))
 void bacfile_local_file_delete_callback_set(bool (*callback)(const char *))
 {
     bacfile_local_file_delete_cb = callback;
+}
+
+/**
+ * @brief Sets the callback function for renaming a device-local file
+ * @param callback - function pointer to the callback. It shall keep the data
+ *  and the access permissions of the file.
+ */
+void bacfile_local_file_rename_callback_set(
+    bool (*callback)(const char *, const char *))
+{
+    bacfile_local_file_rename_cb = callback;
 }
 
 /**
@@ -1037,6 +1049,24 @@ bool bacfile_pathname_file_delete(const char *pathname)
 {
     if (pathname && bacfile_local_file_delete_cb) {
         return bacfile_local_file_delete_cb(pathname);
+    }
+
+    return false;
+}
+
+/**
+ * @brief Renames a device-local file via the bacfile backend
+ *  without requiring a BACnet File object or remote allowlist entry.
+ * @param pathname - internal file system path and name
+ * @param new_pathname - new path and name, which no file has
+ * @return true if the file was renamed. false when it cannot be renamed, or
+ *  the backend has no rename callback
+ */
+bool bacfile_pathname_file_rename(
+    const char *pathname, const char *new_pathname)
+{
+    if (pathname && new_pathname && bacfile_local_file_rename_cb) {
+        return bacfile_local_file_rename_cb(pathname, new_pathname);
     }
 
     return false;
