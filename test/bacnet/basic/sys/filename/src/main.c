@@ -230,6 +230,29 @@ static void testFilenameAllowedDirs(void)
  * @}
  */
 
+/**
+ * @brief Test the length of a pathname with a limited filename
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(filename_tests, testFilenameLengthLimit)
+#else
+static void testFilenameLengthLimit(void)
+#endif
+{
+    zassert_equal(filename_length_limit(NULL, 4), 0, NULL);
+    zassert_equal(filename_length_limit("", 4), 0, NULL);
+    /* only the filename has a limit, and not the directory */
+    zassert_equal(filename_length_limit("abcd", 4), 4, NULL);
+    zassert_equal(filename_length_limit("abcde", 4), 4, NULL);
+    zassert_equal(filename_length_limit("directory/abcd", 4), 14, NULL);
+    zassert_equal(filename_length_limit("directory/abcde", 4), 14, NULL);
+    zassert_equal(filename_length_limit("directory/abcde", 0), 10, NULL);
+    /* a UTF-8 character of 2 or 3 octets is not split */
+    zassert_equal(filename_length_limit("d/abc\xC3\xA9", 4), 5, NULL);
+    zassert_equal(filename_length_limit("d/abc\xC3\xA9", 5), 7, NULL);
+    zassert_equal(filename_length_limit("d/ab\xE2\x82\xACz", 4), 4, NULL);
+}
+
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(filename_tests, NULL, NULL, NULL, NULL, NULL);
 #else
@@ -238,7 +261,8 @@ void test_main(void)
     ztest_test_suite(
         filename_tests, ztest_unit_test(testFilename),
         ztest_unit_test(testFilenameValid),
-        ztest_unit_test(testFilenameAllowedDirs));
+        ztest_unit_test(testFilenameAllowedDirs),
+        ztest_unit_test(testFilenameLengthLimit));
 
     ztest_run_test_suite(filename_tests);
 }

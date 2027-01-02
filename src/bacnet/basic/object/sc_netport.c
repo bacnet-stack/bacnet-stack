@@ -2623,8 +2623,10 @@ static bool sc_certificate_paths(
  */
 static char *sc_dirty_file_aside(const char *dirty)
 {
-    const size_t len = strlen(dirty);
     const size_t suffix_len = sizeof(SC_CERT_FILE_RESET_SUFFIX) - 1;
+    /* leave space in the filename for the suffix and the digit */
+    const size_t len = filename_length_limit(
+        dirty, BACNET_FILE_NAME_LEN_MAX - (suffix_len + 1));
     char *aside = NULL;
     char digit;
 
@@ -2644,8 +2646,9 @@ static char *sc_dirty_file_aside(const char *dirty)
     }
     debug_log_fprintf(
         DEBUG_LOG_ERROR, stderr,
-        "No free name to rename %s. Remove the old %s%s files.\n", dirty, dirty,
-        SC_CERT_FILE_RESET_SUFFIX);
+        "No free name to rename %s. Remove the old files with a name like "
+        "%s.\n",
+        dirty, aside);
     free(aside);
 
     return NULL;

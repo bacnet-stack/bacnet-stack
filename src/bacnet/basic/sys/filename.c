@@ -524,6 +524,38 @@ const char *filename_remove_path(const char *filename_in)
 }
 
 /**
+ * @brief Find how much of a pathname to keep so that its filename, without
+ *  the directory, is not longer than a limit. Use it before a suffix is
+ *  added to the pathname. A UTF-8 character is not split.
+ * @param pathname Path with an optional directory.
+ * @param name_max Largest number of octets in the filename.
+ * @return number of octets of pathname to keep.
+ */
+size_t filename_length_limit(const char *pathname, size_t name_max)
+{
+    size_t name = 0;
+    size_t len = 0;
+
+    if (!pathname) {
+        return 0;
+    }
+    for (len = 0; pathname[len] != '\0'; len++) {
+        if (is_path_sep(pathname[len])) {
+            name = len + 1;
+        }
+    }
+    if ((len - name) > name_max) {
+        len = name + name_max;
+        while ((len > name) &&
+               (((unsigned char)pathname[len] & 0xC0) == 0x80)) {
+            len--;
+        }
+    }
+
+    return len;
+}
+
+/**
  * @brief Validate if pathname is valid by checking for patterns
  *  such as relative paths and absolute paths which are prohibited.
  * @param pathname Path to validate

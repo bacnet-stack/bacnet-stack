@@ -729,8 +729,10 @@ static void dlenv_bsc_allow_cert_parent_dir(const char *pathname)
     (void)filename_allowed_parent_dir_add(pathname);
 }
 
-/* active pathname, ".", device instance of up to 10 digits, ".dirty" */
-#define DLENV_BSC_DIRTY_PATH_SIZE (BACNET_SC_CERT_FILE_PATH_SIZE + 20)
+/* ".", slot of 1 digit, ".", device instance of up to 10 digits, ".dirty" */
+#define DLENV_BSC_DIRTY_SUFFIX_SIZE 24
+#define DLENV_BSC_DIRTY_PATH_SIZE \
+    (BACNET_SC_CERT_FILE_PATH_SIZE + DLENV_BSC_DIRTY_SUFFIX_SIZE)
 /* operational certificate plus each issuer certificate */
 static char DLENV_BSC_Dirty_Path[1 + BACNET_ISSUER_CERT_FILE_MAX]
                                 [DLENV_BSC_DIRTY_PATH_SIZE];
@@ -742,23 +744,36 @@ static char DLENV_BSC_Dirty_Path[1 + BACNET_ISSUER_CERT_FILE_MAX]
  *  certificate of a server and its clients. Each process removes its dirty
  *  files at startup, so the device instance is part of the name. A client
  *  then does not remove a certificate that is staged in a server.
+ *  A filename that is too long for the suffix is made shorter. Two long
+ *  filenames can then be the same, so the slot is also part of that name.
  * @param active_path Active PEM pathname.
+ * @param slot 0 for the operational certificate, or 1 + the issuer index.
  * @param dirty_path Buffer for the dirty pathname.
  * @param dirty_size Size of dirty_path.
  * @return true when dirty_path was written.
  */
 static bool dlenv_bsc_dirty_pathname(
-    const char *active_path, char *dirty_path, size_t dirty_size)
+    const char *active_path, unsigned slot, char *dirty_path, size_t dirty_size)
 {
+    char suffix[DLENV_BSC_DIRTY_SUFFIX_SIZE] = { 0 };
+    unsigned long instance = Device_Object_Instance_Number();
+    size_t keep = 0;
     int len = 0;
 
     if (!active_path || (active_path[0] == '\0') || !dirty_path ||
         (dirty_size == 0)) {
         return false;
     }
+    (void)snprintf(suffix, sizeof(suffix), ".%lu.dirty", instance);
+    keep = filename_length_limit(
+        active_path, BACNET_FILE_NAME_LEN_MAX - strlen(suffix));
+    if (active_path[keep] != '\0') {
+        (void)snprintf(suffix, sizeof(suffix), ".%u.%lu.dirty", slot, instance);
+        keep = filename_length_limit(
+            active_path, BACNET_FILE_NAME_LEN_MAX - strlen(suffix));
+    }
     len = snprintf(
-        dirty_path, dirty_size, "%s.%lu.dirty", active_path,
-        (unsigned long)Device_Object_Instance_Number());
+        dirty_path, dirty_size, "%.*s%s", (int)keep, active_path, suffix);
 
     return (len > 0) && ((size_t)len < dirty_size);
 }
@@ -782,6 +797,7 @@ static bool dlenv_bsc_bind_certificate_file(
     uint8_t issuer_index)
 {
     char *dirty_path;
+    unsigned slot;
     bool stored = false;
 
     /* bacfile_pathname_set retains the pointer, so each slot needs
@@ -789,9 +805,10 @@ static bool dlenv_bsc_bind_certificate_file(
     if (issuer && (issuer_index >= BACNET_ISSUER_CERT_FILE_MAX)) {
         return false;
     }
-    dirty_path = DLENV_BSC_Dirty_Path[issuer ? (1U + issuer_index) : 0U];
+    slot = issuer ? (1U + issuer_index) : 0U;
+    dirty_path = DLENV_BSC_Dirty_Path[slot];
     if (!dlenv_bsc_dirty_pathname(
-            active_path, dirty_path, DLENV_BSC_DIRTY_PATH_SIZE)) {
+            active_path, slot, dirty_path, DLENV_BSC_DIRTY_PATH_SIZE)) {
         return false;
     }
     if (issuer) {

@@ -2940,6 +2940,7 @@ static void test_sc_certificate_dirty_file_links(void)
     struct stat stat_before = { 0 };
     struct stat stat_after = { 0 };
     char aside[64] = { 0 };
+    char long_name[300] = { 0 };
     unsigned i;
     int rc;
 
@@ -3090,6 +3091,26 @@ static void test_sc_certificate_dirty_file_links(void)
         NULL);
     bacfile_posix_init();
     verify_file(dirty_cert, server_key, sizeof(server_key));
+
+    /* the renamed file also has a valid name when the dirty file has the
+       longest name that the file system accepts */
+    memset(long_name, 'n', sizeof(long_name) - 1);
+    memcpy(long_name, FILE_PREFIX, strlen(FILE_PREFIX));
+    long_name[strlen(FILE_PREFIX) + 255] = 0;
+    zassert_true(
+        bacfile_pathname_set(
+            BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, long_name),
+        NULL);
+    bacfile_pathname_write(long_name, server_cert, sizeof(server_cert));
+    zassert_true(bacfile_pathname_file_exists(long_name), NULL);
+    zassert_true(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    zassert_false(bacfile_pathname_file_exists(long_name), NULL);
+    zassert_true(
+        bacfile_pathname_set(
+            BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, dirty_cert),
+        NULL);
 
     /* An interrupted reset can leave a renamed file, and a live file can be a
        link to it. The reset does not remove it, and uses another name. */
