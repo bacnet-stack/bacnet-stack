@@ -63,6 +63,9 @@ typedef struct BACnetSCAttributes_T {
     /* A discard and its rollback failed, so a dirty certificate file can be
        incomplete. Do not activate it. */
     bool Dirty_Files_Invalid;
+    /* An activation and its rollback failed, so a live certificate file can be
+       incomplete. Do not reload until the live files are restored. */
+    bool Live_Files_Invalid;
     /* Optional params */
 #ifdef BACNET_SECURE_CONNECT_ROUTING_TABLE
     OS_Keylist Routing_Table;

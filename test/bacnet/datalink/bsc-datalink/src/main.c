@@ -2696,6 +2696,20 @@ static void test_sc_datalink_failed_requests(void)
 }
 
 #if !defined(ZEPHYR_PLATFORM) && !defined(_WIN32)
+/* each write to this file truncates it and then fails */
+static const char *Write_Cut_File;
+
+static size_t file_write_cut(
+    const char *pathname, int32_t pos, const uint8_t *data, size_t len)
+{
+    if (strcmp(pathname, Write_Cut_File) == 0) {
+        (void)bacfile_posix_local_file_size_set(pathname, 0);
+        return 0;
+    }
+
+    return bacfile_posix_local_write_stream_data(pathname, pos, data, len);
+}
+
 static void *receive_thread(void *arg)
 {
     BACNET_ADDRESS src = { 0 };
@@ -2762,6 +2776,9 @@ ZTEST(test_datalink_5, test_sc_datalink_certificate_reload)
 static void test_sc_datalink_certificate_reload(void)
 #endif
 {
+#if !defined(ZEPHYR_PLATFORM) && !defined(_WIN32)
+    char mark[512] = "";
+#endif
     const uint32_t other_port = SC_DATALINK_INSTANCE + 1;
     /* The fixture files are the staged (dirty) files. These active files
        have their own names, because an active path is denied to the File
@@ -2858,6 +2875,61 @@ static void test_sc_datalink_certificate_reload(void)
         verify_datalink_vmac(&vmac2);
         zassert_true(Network_Port_SC_Certificate_File_Reload(other_port), NULL);
     }
+
+#if !defined(ZEPHYR_PLATFORM) && !defined(_WIN32)
+    /* A second activation and its rollback can fail before the timer reloads
+       the files of the first one. The datalink continues to operate, and
+       reloads after the live file is restored. */
+    activate_operational_cert(server_cert, sizeof(server_cert));
+    zassert_true(
+        Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
+    zassert_equal(
+        bacfile_write(
+            BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, new_cert,
+            sizeof(new_cert)),
+        sizeof(new_cert), NULL);
+    Write_Cut_File = active_cert;
+    bacfile_local_write_stream_data_callback_set(file_write_cut);
+    for (i = 0; i < 2; i++) {
+        zassert_true(
+            Network_Port_Changes_Pending_Set(SC_DATALINK_INSTANCE, true), NULL);
+        Network_Port_Changes_Pending_Activate(SC_DATALINK_INSTANCE);
+        zassert_true(Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
+        bsc_maintenance_timer(1);
+        verify_datalink_vmac(&vmac2);
+    }
+    bacfile_posix_init();
+    Network_Port_Changes_Pending_Discard(SC_DATALINK_INSTANCE);
+    zassert_false(Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
+    zassert_true(
+        Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
+    bsc_maintenance_timer(1);
+    zassert_false(
+        Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
+    verify_datalink_vmac(&vmac3);
+    /* a complete activation also permits the reload, when the backup of the
+       live file was removed */
+    zassert_equal(
+        bacfile_write(
+            BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, new_cert,
+            sizeof(new_cert)),
+        sizeof(new_cert), NULL);
+    bacfile_local_write_stream_data_callback_set(file_write_cut);
+    zassert_true(
+        Network_Port_Changes_Pending_Set(SC_DATALINK_INSTANCE, true), NULL);
+    Network_Port_Changes_Pending_Activate(SC_DATALINK_INSTANCE);
+    zassert_true(Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
+    bacfile_posix_init();
+    snprintf(
+        mark, sizeof(mark), "%s.apply",
+        bacfile_pathname(BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE));
+    zassert_equal(remove(mark), 0, NULL);
+    activate_operational_cert(new_cert, sizeof(new_cert));
+    zassert_true(
+        Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
+    bsc_maintenance_timer(1);
+    verify_datalink_vmac(&vmac3);
+#endif
 
     /* a failed init leaves the reload pending, and each timer call retries */
     zassert_true(bacfile_pathname_file_size_set(filename_key, 0), NULL);

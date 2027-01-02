@@ -751,6 +751,12 @@ const char *Network_Port_SC_Certificate_Live_Path(
     return NULL;
 }
 
+/**
+ * @brief Check if the datalink must reload the certificate files.
+ * @param object_instance Network Port instance.
+ * @return true when a reload is pending and possible. While a live file can
+ *  be incomplete, the reload stays pending and this is false.
+ */
 bool Network_Port_SC_Certificate_File_Reload(uint32_t object_instance)
 {
     BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
@@ -759,7 +765,7 @@ bool Network_Port_SC_Certificate_File_Reload(uint32_t object_instance)
         return false;
     }
 
-    return params->Certificate_File_Reload;
+    return params->Certificate_File_Reload && !params->Live_Files_Invalid;
 }
 
 void Network_Port_SC_Certificate_File_Reload_Set(
@@ -3207,6 +3213,7 @@ static const char *sc_apply_mark_live_path(
  */
 static bool sc_apply_mark_recover(uint32_t object_instance, const char *mark)
 {
+    BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
     uint8_t *buf = NULL;
     size_t buf_len = 0;
     size_t len = 0;
@@ -3254,6 +3261,9 @@ static bool sc_apply_mark_recover(uint32_t object_instance, const char *mark)
     free(buf);
     /* without its data, the mark does not restore the files again */
     ok = ok && (sc_apply_mark_clear(mark) || !sc_apply_mark_complete(mark));
+    if (params) {
+        params->Live_Files_Invalid = !ok;
+    }
     if (ok) {
         debug_log_fprintf(
             DEBUG_LOG_NOTICE, stderr,
@@ -3488,7 +3498,10 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     if (!mark) {
         return false;
     }
-    if ((mark_before && !sc_apply_mark_recover(object_instance, mark)) ||
+    if (mark_before) {
+        mark_before = !sc_apply_mark_recover(object_instance, mark);
+    }
+    if (mark_before ||
         (bacfile_pathname_file_exists(mark) && !sc_apply_mark_clear(mark))) {
         /* an old mark could be there again after a power failure */
         free(mark);
@@ -3502,6 +3515,12 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
             params->Dirty_Files_Invalid = false;
         } else if (damaged) {
             params->Dirty_Files_Invalid = true;
+        }
+    } else if (params) {
+        if (ok) {
+            params->Live_Files_Invalid = false;
+        } else if (damaged) {
+            params->Live_Files_Invalid = true;
         }
     }
     if (!ok && !changed) {
