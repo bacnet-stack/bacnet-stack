@@ -1774,6 +1774,26 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_equal(
         memcmp(Test_Cert_Mem[0].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
 
+    /* One PEM file can hold the certificate and the private key. Discard
+       does not copy the key into the readable dirty file, and activation
+       does not overwrite the key. */
+    filename_denied_path_clear();
+    zassert_true(
+        Network_Port_Certificate_Key_File_Path_Set(instance, active), NULL);
+    n = bacfile_pathname_write(active, key, sizeof(key) - 1);
+    zassert_equal(n, sizeof(key) - 1, NULL);
+    n = bacfile_pathname_write(dirty, old_cert, sizeof(old_cert) - 1);
+    zassert_equal(n, sizeof(old_cert) - 1, NULL);
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[1].len, sizeof(old_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[1].data, old_cert, sizeof(old_cert) - 1), 0, NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(key) - 1, NULL);
+    zassert_equal(memcmp(Test_Cert_Mem[0].data, key, sizeof(key) - 1), 0, NULL);
+
     bacfile_posix_init();
     bacfile_cleanup();
     filename_denied_path_clear();

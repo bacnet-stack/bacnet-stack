@@ -2258,6 +2258,7 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     uint32_t file_instance = 0;
     const char *active = NULL;
     const char *dirty = NULL;
+    const char *key = NULL;
     bool changed = false;
     bool ok = false;
 
@@ -2279,6 +2280,18 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         if ((file_instance == BACNET_MAX_INSTANCE) || !active ||
             (active[0] == '\0') || !dirty || (dirty[0] == '\0')) {
             continue;
+        }
+        /* One PEM file can hold the certificate and the private key. A
+           discard would copy the key into the readable dirty file, and an
+           activation would overwrite the key. */
+        key = Network_Port_Certificate_Key_File_Path(object_instance);
+        if (key && (strcmp(active, key) == 0)) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "Network Port %lu: certificate file %s is also the private "
+                "key file.\n",
+                (unsigned long)object_instance, active);
+            return false;
         }
         /* The dirty pathname can match another protected file, such as the
            private key. The device-local file API skips the denied paths,
