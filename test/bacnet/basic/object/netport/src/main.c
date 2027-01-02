@@ -2677,6 +2677,21 @@ static void test_network_port_sc_certificate_port_scope(void)
         NULL);
     zassert_true(
         Network_Port_Issuer_Certificate_File_Set(other_port, 0, ca_file), NULL);
+    /* A process that no BACnet client can write to has no dirty file. It
+       starts with the live files. */
+    zassert_true(
+        Network_Port_Certificate_Key_File_Path_Set(
+            other_port, Test_Cert_Mem[4].name),
+        NULL);
+    zassert_true(bacfile_pathname_set(cert_file, ""), NULL);
+    zassert_true(bacfile_pathname_set(ca_file, ""), NULL);
+    zassert_true(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(other_port), NULL);
+    Network_Port_Changes_Pending_Set(other_port, false);
+    zassert_true(bsc_cert_files_check(other_port), NULL);
+    zassert_equal(bacfile_write(cert_file, key, sizeof(key) - 1), 0, NULL);
+    zassert_true(bacfile_pathname_set(cert_file, Test_Cert_Mem[0].name), NULL);
+    zassert_true(bacfile_pathname_set(ca_file, Test_Cert_Mem[1].name), NULL);
     /* the startup check does not use the files of the other port */
     Test_Cert_Mem[2].len = 0;
     Test_Cert_Mem[3].unreadable = true;

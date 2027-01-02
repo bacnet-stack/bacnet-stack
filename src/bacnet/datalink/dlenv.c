@@ -779,9 +779,24 @@ static bool dlenv_bsc_dirty_pathname(
 }
 
 /**
+ * @brief Check whether a BACnet client can write to the File objects.
+ *  All client applications use the device instance 4194303, and have no
+ *  handler for AtomicWriteFile. They need no dirty file. With one, all clients
+ *  that use the same certificates would also replace the same dirty file. A
+ *  server without a configured device instance has the handler.
+ * @return true when the certificate File objects need a dirty file.
+ */
+static bool dlenv_bsc_dirty_files_used(void)
+{
+    return (Device_Object_Instance_Number() != BACNET_MAX_INSTANCE) ||
+        apdu_service_supported(SERVICE_SUPPORTED_ATOMIC_WRITE_FILE);
+}
+
+/**
  * @brief Point a certificate File object at its dirty temp file.
  *  The active PEM is stored as a denied local path. Apply copies the
- *  dirty file onto that path (135-2024 Clause 12.56).
+ *  dirty file onto that path (135-2024 Clause 12.56). In a client
+ *  application, the File object has no pathname.
  * @param port_instance Network Port instance.
  * @param file_instance File object instance.
  * @param active_path Active PEM pathname.
@@ -807,8 +822,10 @@ static bool dlenv_bsc_bind_certificate_file(
     }
     slot = issuer ? (1U + issuer_index) : 0U;
     dirty_path = DLENV_BSC_Dirty_Path[slot];
-    if (!dlenv_bsc_dirty_pathname(
-            active_path, slot, dirty_path, DLENV_BSC_DIRTY_PATH_SIZE)) {
+    if (!dlenv_bsc_dirty_files_used()) {
+        dirty_path[0] = '\0';
+    } else if (!dlenv_bsc_dirty_pathname(
+                   active_path, slot, dirty_path, DLENV_BSC_DIRTY_PATH_SIZE)) {
         return false;
     }
     if (issuer) {

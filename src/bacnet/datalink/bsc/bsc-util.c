@@ -468,6 +468,7 @@ bool bsc_cert_files_check(uint32_t netport_instance)
 {
     uint32_t file_instance;
     const char *active_path;
+    const char *dirty_path;
     const char *key_path;
     BACNET_UNSIGNED_INTEGER file_size = 0;
     unsigned issuer_count = 0;
@@ -521,11 +522,14 @@ bool bsc_cert_files_check(uint32_t netport_instance)
                 "BSC: Operational Certificate file not exist\n");
             return false;
         }
-        if (bacfile_file_size(file_instance) == 0) {
+        /* without a pathname, the File object has no dirty file */
+        dirty_path = bacfile_pathname(file_instance);
+        if (dirty_path && (dirty_path[0] != '\0') &&
+            (bacfile_file_size(file_instance) == 0)) {
             debug_log_fprintf(
                 DEBUG_LOG_ERROR, stderr,
                 "BSC: Operational Certificate dirty file %u size=0. Path=%s\n",
-                file_instance, bacfile_pathname(file_instance));
+                file_instance, dirty_path);
             return false;
         }
     } else if (bacfile_file_size(file_instance) == 0) {
