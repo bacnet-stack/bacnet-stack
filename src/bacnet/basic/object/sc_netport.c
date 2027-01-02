@@ -2373,8 +2373,14 @@ static bool sc_local_files_copy(
         }
         if (ok) {
             copy[i].created = !dst_exists;
-            if (copy[i].keep_data && (copy[i].new_len == 0) &&
-                (copy[i].old_len > 0)) {
+            /* Only NUL characters are not a certificate. Two empty files are
+               not a change, so that is not a failure. */
+            if (copy[i].keep_data &&
+                !sc_buffer_has_data(copy[i].new_buf, copy[i].new_len) &&
+                ((copy[i].new_len > 0) || (copy[i].old_len > 0))) {
+                debug_log_fprintf(
+                    DEBUG_LOG_ERROR, stderr,
+                    "Certificate file %s has no certificate.\n", copy[i].src);
                 ok = false;
             }
         }

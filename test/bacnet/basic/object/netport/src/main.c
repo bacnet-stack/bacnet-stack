@@ -2090,6 +2090,27 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_true(
         Network_Port_Issuer_Certificate_File_Path_Set(instance, 1, NULL), NULL);
 
+    /* only NUL characters do not replace the operational certificate, also
+       when the live file is empty */
+    for (i = 0; i < 2; i++) {
+        n = bacfile_pathname_write(active, new_cert, sizeof(new_cert) - 1);
+        zassert_equal(n, sizeof(new_cert) - 1, NULL);
+        if (i == 1) {
+            zassert_true(bacfile_pathname_file_size_set(active, 0), NULL);
+        }
+        n = bacfile_pathname_write(dirty, nul_data, sizeof(nul_data));
+        zassert_equal(n, sizeof(nul_data), NULL);
+        Network_Port_Changes_Pending_Set(instance, true);
+        Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+        Network_Port_Changes_Pending_Activate(instance);
+        zassert_true(Network_Port_Changes_Pending(instance), NULL);
+        zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+        zassert_equal(
+            Test_Cert_Mem[0].len, (i == 0) ? sizeof(new_cert) - 1 : 0, NULL);
+    }
+    n = bacfile_pathname_write(active, new_cert, sizeof(new_cert) - 1);
+    zassert_equal(n, sizeof(new_cert) - 1, NULL);
+
     /* The operational certificate can also be a file that is used directly.
        It can be a link to the live file of an issuer, so clearing that
        issuer would clear both. */
