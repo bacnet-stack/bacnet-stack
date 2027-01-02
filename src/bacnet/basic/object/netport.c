@@ -1375,6 +1375,8 @@ void Network_Port_Changes_Pending_Activate(uint32_t object_instance)
     index = Network_Port_Instance_To_Index(object_instance);
     if (index < BACNET_NETWORK_PORTS_MAX) {
         if (Object_List[index].Activate_Changes) {
+            /* clear first so the callback can keep changes pending */
+            Object_List[index].Changes_Pending = false;
             Object_List[index].Activate_Changes(object_instance);
         }
     }
@@ -1407,8 +1409,9 @@ void Network_Port_Changes_Pending_Discard(uint32_t object_instance)
     index = Network_Port_Instance_To_Index(object_instance);
     if (index < BACNET_NETWORK_PORTS_MAX) {
         if (Object_List[index].Discard_Changes) {
-            Object_List[index].Discard_Changes(object_instance);
+            /* clear first so the callback can keep changes pending */
             Object_List[index].Changes_Pending = false;
+            Object_List[index].Discard_Changes(object_instance);
         }
     }
 }
@@ -4948,8 +4951,10 @@ void Network_Port_Changes_Activate(void)
 
     for (i = 0; i < BACNET_NETWORK_PORTS_MAX; i++) {
         if (Object_List[i].Changes_Pending) {
-            Network_Port_Changes_Pending_Activate(i);
+            /* clear first so the callback can keep changes pending */
             Object_List[i].Changes_Pending = false;
+            Network_Port_Changes_Pending_Activate(
+                Object_List[i].Instance_Number);
         }
     }
 }
@@ -4963,9 +4968,10 @@ void Network_Port_Changes_Discard(void)
 
     for (i = 0; i < BACNET_NETWORK_PORTS_MAX; i++) {
         if (Object_List[i].Changes_Pending) {
+            /* clear first so the callback can keep changes pending */
+            Object_List[i].Changes_Pending = false;
             Network_Port_Changes_Pending_Discard(
                 Object_List[i].Instance_Number);
-            Object_List[i].Changes_Pending = false;
         }
     }
 }
@@ -4990,6 +4996,7 @@ void Network_Port_Cleanup(void)
 #if defined(BACDL_BSC) && defined(BACNET_SECURE_CONNECT_ROUTING_TABLE)
     unsigned index = 0;
     uint16_t dev_id;
+    BACNET_SC_PARAMS *sc;
 #ifdef BAC_ROUTING
     uint16_t current_dev_id = Routed_Device_Object_Index();
 #endif
@@ -5000,7 +5007,7 @@ void Network_Port_Cleanup(void)
 #endif
         for (index = 0; index < BACNET_NETWORK_PORTS_MAX; index++) {
             Network_Port_Free_ANSI_Strings(&Object_List[index]);
-            BACNET_SC_PARAMS *sc = &Object_List[index].Network.BSC.Parameters;
+            sc = &Object_List[index].Network.BSC.Parameters;
             if (sc->Routing_Table) {
                 Keylist_Data_Free(sc->Routing_Table);
                 Keylist_Delete(sc->Routing_Table);
@@ -5059,6 +5066,7 @@ void Network_Port_Init(void)
 #endif
 
 #ifdef BACDL_BSC
+    uint8_t issuer_index = 0;
     BACNET_SC_PARAMS *sc;
 #endif /* BACDL_BSC */
 
@@ -5087,7 +5095,15 @@ void Network_Port_Init(void)
 #if BSC_CONF_HUB_CONNECTORS_NUM != 0
             sc->SC_Direct_Connect_Connection_Status_Count = 0;
 #endif
-            (void)sc;
+            /* 135-2024 Clause 12: instance 4194303 means the object
+               identifier is unset. Instance 0 is a valid File object. */
+            sc->Operational_Certificate_File = BACNET_MAX_INSTANCE;
+            sc->Certificate_Signing_Request_File = BACNET_MAX_INSTANCE;
+            for (issuer_index = 0; issuer_index < BACNET_ISSUER_CERT_FILE_MAX;
+                 issuer_index++) {
+                sc->Issuer_Certificate_Files[issuer_index] =
+                    BACNET_MAX_INSTANCE;
+            }
 #endif /* BACDL_BSC */
         }
     }

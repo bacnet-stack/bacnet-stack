@@ -253,14 +253,32 @@ static void testFilenameAllowedDirs(void)
 #endif
     filename_denied_path_clear();
 
-    /* a request that is too long to normalize is denied, unless the platform
-       knows that it names a different file */
+    /* a request that is longer than a denied path is also normalized. It is
+       denied, unless the platform knows that it names a different file. */
     (void)strcpy(long_path, "certs/");
     (void)memset(&long_path[6], 'd', 250);
     (void)strcpy(&long_path[256], "/../server_key.pem");
     zassert_false(filename_path_denied(long_path), NULL);
     zassert_true(filename_denied_path_add("certs/server_key.pem"), NULL);
     zassert_true(filename_path_denied(long_path), NULL);
+    /* the name check has no length limit, and ignores the platform result */
+    zassert_true(filename_path_denied_name(long_path), NULL);
+    zassert_true(
+        filename_path_denied_name("./certs//sub/../server_key.pem"), NULL);
+    zassert_false(filename_path_denied_name("certs/server_cert.pem"), NULL);
+    zassert_false(filename_path_denied_name(NULL), NULL);
+    zassert_false(filename_path_denied_name(""), NULL);
+    /* a different name is not denied because of its length, but a malformed
+       one is */
+    (void)strcpy(&long_path[256], ".pem");
+    zassert_false(filename_path_denied(long_path), NULL);
+    zassert_false(filename_path_denied_name(long_path), NULL);
+    (void)strcpy(&long_path[256], "\x01.pem");
+    zassert_true(filename_path_denied(long_path), NULL);
+    zassert_true(filename_path_denied_name(long_path), NULL);
+    (void)strcpy(&long_path[256], "/../server_key.pem");
+    filename_path_identity_callback_set(test_different_cb);
+    zassert_true(filename_path_denied_name("certs/server_key.pem"), NULL);
     filename_path_identity_callback_set(test_identity_cb);
     zassert_true(filename_path_denied(long_path), NULL);
     filename_path_identity_callback_set(test_different_cb);
@@ -324,6 +342,29 @@ static void testFilenameAllowedDirs(void)
  * @}
  */
 
+/**
+ * @brief Test the length of a pathname with a limited filename
+ */
+#if defined(CONFIG_ZTEST_NEW_API)
+ZTEST(filename_tests, testFilenameLengthLimit)
+#else
+static void testFilenameLengthLimit(void)
+#endif
+{
+    zassert_equal(filename_length_limit(NULL, 4), 0, NULL);
+    zassert_equal(filename_length_limit("", 4), 0, NULL);
+    /* only the filename has a limit, and not the directory */
+    zassert_equal(filename_length_limit("abcd", 4), 4, NULL);
+    zassert_equal(filename_length_limit("abcde", 4), 4, NULL);
+    zassert_equal(filename_length_limit("directory/abcd", 4), 14, NULL);
+    zassert_equal(filename_length_limit("directory/abcde", 4), 14, NULL);
+    zassert_equal(filename_length_limit("directory/abcde", 0), 10, NULL);
+    /* a UTF-8 character of 2 or 3 octets is not split */
+    zassert_equal(filename_length_limit("d/abc\xC3\xA9", 4), 5, NULL);
+    zassert_equal(filename_length_limit("d/abc\xC3\xA9", 5), 7, NULL);
+    zassert_equal(filename_length_limit("d/ab\xE2\x82\xACz", 4), 4, NULL);
+}
+
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST_SUITE(filename_tests, NULL, NULL, NULL, NULL, NULL);
 #else
@@ -332,7 +373,8 @@ void test_main(void)
     ztest_test_suite(
         filename_tests, ztest_unit_test(testFilename),
         ztest_unit_test(testFilenameValid),
-        ztest_unit_test(testFilenameAllowedDirs));
+        ztest_unit_test(testFilenameAllowedDirs),
+        ztest_unit_test(testFilenameLengthLimit));
 
     ztest_run_test_suite(filename_tests);
 }

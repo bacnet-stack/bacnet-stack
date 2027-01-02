@@ -62,6 +62,37 @@ static void test_file_write(const char *pathname)
 }
 
 /**
+ * @brief Test the local file functions of the host: exists, delete, and sync
+ */
+static void test_local_file_functions(void)
+{
+    const char *other = "files\\other.tmp";
+    size_t size = 0;
+
+    test_files_create();
+    zassert_false(bacfile_port_local_file_exists(NULL), NULL);
+    zassert_false(bacfile_port_local_file_exists(""), NULL);
+    zassert_false(bacfile_port_local_file_exists(other), NULL);
+    zassert_false(bacfile_port_local_file_sync(NULL), NULL);
+    zassert_false(bacfile_port_local_file_sync(other), NULL);
+    test_file_write(other);
+    zassert_true(bacfile_port_local_file_exists(other), NULL);
+    zassert_true(bacfile_port_local_file_sync(other), NULL);
+    zassert_true(bacfile_stdio_local_file_size(other, &size), NULL);
+    zassert_equal(size, sizeof(Data), NULL);
+    /* a directory is not a file, and is not removed */
+    zassert_false(bacfile_port_local_file_exists("files"), NULL);
+    zassert_false(bacfile_port_local_file_delete("files"), NULL);
+    zassert_false(bacfile_port_local_file_delete(NULL), NULL);
+    zassert_false(bacfile_port_local_file_delete(""), NULL);
+    zassert_true(bacfile_port_local_file_delete(other), NULL);
+    zassert_false(bacfile_port_local_file_exists(other), NULL);
+    /* nothing remains at the pathname of a missing file */
+    zassert_true(bacfile_port_local_file_delete(other), NULL);
+    test_files_remove();
+}
+
+/**
  * @brief Check that a remote write through an alias is refused.
  */
 static void test_alias_denied(const char *pathname)
@@ -221,6 +252,7 @@ void test_main(void)
         bacfile_init_tests, ztest_unit_test(test_existing_file),
         ztest_unit_test(test_missing_file), ztest_unit_test(test_short_name),
         ztest_unit_test(test_dangling_link),
+        ztest_unit_test(test_local_file_functions),
         ztest_unit_test(test_text_normalize));
 
     ztest_run_test_suite(bacfile_init_tests);

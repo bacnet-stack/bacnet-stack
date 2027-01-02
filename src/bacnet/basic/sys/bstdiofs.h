@@ -78,7 +78,10 @@ bool bacfile_stdio_read_record_data(
    the denied path check, so they can open a denied file. Use them only for
    device-local access, and never with a pathname from a BACnet client. */
 BACNET_STACK_EXPORT
-size_t bacfile_stdio_local_file_size(const char *pathname);
+bool bacfile_stdio_local_file_size(const char *pathname, size_t *file_size);
+BACNET_STACK_EXPORT
+bool bacfile_stdio_local_file_rename(
+    const char *pathname, const char *new_pathname);
 BACNET_STACK_EXPORT
 size_t bacfile_stdio_local_record_count(const char *pathname);
 BACNET_STACK_EXPORT
@@ -110,7 +113,8 @@ bool bacfile_stdio_local_read_record_data(
     uint8_t *fileData,
     size_t fileDataLen);
 /* An application on a host with a bacfile-init.h shall call
-   bacfile_port_init() instead, which also registers the file-identity check.
+   bacfile_port_init() instead, which also registers the file-identity check
+   and the local functions that need the host: exists, delete, and sync.
    Without that check, only the text of a denied path is compared. */
 BACNET_STACK_EXPORT
 void bacfile_stdio_init(void);

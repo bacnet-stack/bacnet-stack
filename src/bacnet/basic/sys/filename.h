@@ -14,12 +14,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* longest filename, without the directory, that most file systems accept */
+#ifndef BACNET_FILE_NAME_LEN_MAX
+#define BACNET_FILE_NAME_LEN_MAX 255
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif /* __cplusplus */
 
 BACNET_STACK_EXPORT
 const char *filename_remove_path(const char *filename_in);
+BACNET_STACK_EXPORT
+size_t filename_length_limit(const char *pathname, size_t name_max);
 BACNET_STACK_EXPORT
 bool filename_path_lexical_valid(const char *pathname);
 BACNET_STACK_EXPORT
@@ -42,6 +49,8 @@ BACNET_STACK_EXPORT
 void filename_denied_path_clear(void);
 BACNET_STACK_EXPORT
 bool filename_path_denied(const char *pathname);
+BACNET_STACK_EXPORT
+bool filename_path_denied_name(const char *pathname);
 
 /* Result of a platform comparison of two pathnames. A lookup failure that
    could hide a file, such as a refused permission, shall return SAME. */

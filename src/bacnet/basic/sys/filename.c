@@ -7,6 +7,7 @@
  */
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "bacnet/basic/sys/debug.h"
 #include "bacnet/basic/sys/filename.h"
@@ -474,7 +475,8 @@ static bool filename_path_denied_match(
         /* nothing shows that the files are different */
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
-            "Path is too long or malformed to compare with denied path: %s\n",
+            "Path is malformed, so it cannot be compared with denied path: "
+            "%s\n",
             pathname);
         return true;
     }
@@ -496,31 +498,95 @@ static bool filename_path_denied_match(
 }
 
 /**
+ * @brief Normalize a pathname of any length.
+ * @param pathname Pathname to normalize.
+ * @param buffer Buffer for a pathname that fits into it.
+ * @param buffer_size Size of buffer.
+ * @param storage Receives memory for a longer pathname, or NULL. The caller
+ *  frees it.
+ * @return normalized pathname, or NULL if it has no normalized form.
+ */
+static const char *filename_path_normalize_any(
+    const char *pathname, char *buffer, size_t buffer_size, char **storage)
+{
+    const size_t size = strlen(pathname) + 2U;
+
+    *storage = NULL;
+    if (filename_path_normalize(pathname, buffer, buffer_size)) {
+        return buffer;
+    }
+    if (size <= buffer_size) {
+        return NULL;
+    }
+    *storage = calloc(1, size);
+    if (*storage && filename_path_normalize(pathname, *storage, size)) {
+        return *storage;
+    }
+
+    return NULL;
+}
+
+/**
  * @brief Check whether a pathname matches an explicitly denied path.
  *  Remains active even when BACNET_FILE_PATH_RESTRICTED is 0.
  * @param pathname Pathname to check.
- * @return true if pathname is explicitly denied, or if it is too long or
- *  malformed to compare with a denied path, false otherwise.
+ * @return true if pathname is explicitly denied, or if it is malformed and
+ *  cannot be compared with a denied path, false otherwise.
  */
 bool filename_path_denied(const char *pathname)
 {
     char buffer[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
+    char *storage = NULL;
     const char *normalized = NULL;
     size_t i;
+    bool status = false;
 
-    if (!pathname || (pathname[0] == '\0')) {
+    if (!pathname || (pathname[0] == '\0') || (Denied_Path_Count == 0)) {
         return false;
     }
-    if (filename_path_normalize(pathname, buffer, sizeof(buffer))) {
-        normalized = buffer;
+    normalized =
+        filename_path_normalize_any(pathname, buffer, sizeof(buffer), &storage);
+    for (i = 0; !status && (i < Denied_Path_Count); i++) {
+        status =
+            filename_path_denied_match(pathname, normalized, Denied_Paths[i]);
     }
-    for (i = 0; i < Denied_Path_Count; i++) {
-        if (filename_path_denied_match(pathname, normalized, Denied_Paths[i])) {
-            return true;
-        }
-    }
+    free(storage);
 
-    return false;
+    return status;
+}
+
+/**
+ * @brief Check whether the name of a pathname is an explicitly denied path.
+ *  This does not find a link to a denied file. Use it only to remove or to
+ *  rename a device-local pathname, which changes the link and not the denied
+ *  file. Use filename_path_denied() before a file is opened.
+ * @param pathname Pathname to check.
+ * @return true if the normalized names are equal, or if a pathname cannot be
+ *  compared, false otherwise.
+ */
+bool filename_path_denied_name(const char *pathname)
+{
+    char buffer[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
+    char denied[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
+    char *storage = NULL;
+    const char *normalized = NULL;
+    size_t i = 0;
+    bool status = false;
+
+    if (!pathname || (pathname[0] == '\0') || (Denied_Path_Count == 0)) {
+        return false;
+    }
+    normalized =
+        filename_path_normalize_any(pathname, buffer, sizeof(buffer), &storage);
+    status = !normalized;
+    for (i = 0; !status && (i < Denied_Path_Count); i++) {
+        status =
+            !filename_path_normalize(Denied_Paths[i], denied, sizeof(denied)) ||
+            filename_path_text_equal(normalized, denied);
+    }
+    free(storage);
+
+    return status;
 }
 
 /**
@@ -791,6 +857,38 @@ const char *filename_remove_path(const char *filename_in)
     }
 
     return filename_out;
+}
+
+/**
+ * @brief Find how much of a pathname to keep so that its filename, without
+ *  the directory, is not longer than a limit. Use it before a suffix is
+ *  added to the pathname. A UTF-8 character is not split.
+ * @param pathname Path with an optional directory.
+ * @param name_max Largest number of octets in the filename.
+ * @return number of octets of pathname to keep.
+ */
+size_t filename_length_limit(const char *pathname, size_t name_max)
+{
+    size_t name = 0;
+    size_t len = 0;
+
+    if (!pathname) {
+        return 0;
+    }
+    for (len = 0; pathname[len] != '\0'; len++) {
+        if (is_path_sep(pathname[len])) {
+            name = len + 1;
+        }
+    }
+    if ((len - name) > name_max) {
+        len = name + name_max;
+        while ((len > name) &&
+               (((unsigned char)pathname[len] & 0xC0) == 0x80)) {
+            len--;
+        }
+    }
+
+    return len;
 }
 
 /**

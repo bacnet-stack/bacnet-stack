@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
 /* BACnet Stack API */
@@ -22,6 +23,7 @@
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/basic/bbmd/h_bbmd.h"
 #include "bacnet/basic/bbmd6/h_bbmd6.h"
+#include "bacnet/basic/object/device.h"
 #include "bacnet/basic/object/netport.h"
 #include "bacnet/basic/object/bacfile.h"
 #include "bacnet/basic/object/sc_netport.h"
@@ -726,6 +728,170 @@ static void dlenv_bsc_allow_cert_parent_dir(const char *pathname)
     }
     (void)filename_allowed_parent_dir_add(pathname);
 }
+
+/* ".", slot of 1 digit, ".", device instance of up to 10 digits, ".dirty" */
+#define DLENV_BSC_DIRTY_SUFFIX_SIZE 24
+#define DLENV_BSC_DIRTY_PATH_SIZE \
+    (BACNET_SC_CERT_FILE_PATH_SIZE + DLENV_BSC_DIRTY_SUFFIX_SIZE)
+/* operational certificate plus each issuer certificate */
+static char DLENV_BSC_Dirty_Path[1 + BACNET_ISSUER_CERT_FILE_MAX]
+                                [DLENV_BSC_DIRTY_PATH_SIZE];
+
+/**
+ * @brief Build the dirty pathname for an active certificate file.
+ *  The dirty file is the BACnet File object. The active file stays local.
+ *  Processes on one host can share an active file, such as the issuer
+ *  certificate of a server and its clients. Each process removes its dirty
+ *  files at startup, so the device instance is part of the name. A client
+ *  then does not remove a certificate that is staged in a server.
+ *  A filename that is too long for the suffix is made shorter. Two long
+ *  filenames can then be the same, so the slot is also part of that name.
+ * @param active_path Active PEM pathname.
+ * @param slot 0 for the operational certificate, or 1 + the issuer index.
+ * @param dirty_path Buffer for the dirty pathname.
+ * @param dirty_size Size of dirty_path.
+ * @return true when dirty_path was written.
+ */
+static bool dlenv_bsc_dirty_pathname(
+    const char *active_path, unsigned slot, char *dirty_path, size_t dirty_size)
+{
+    char suffix[DLENV_BSC_DIRTY_SUFFIX_SIZE] = { 0 };
+    unsigned long instance = Device_Object_Instance_Number();
+    size_t keep = 0;
+    int len = 0;
+
+    if (!active_path || (active_path[0] == '\0') || !dirty_path ||
+        (dirty_size == 0)) {
+        return false;
+    }
+    (void)snprintf(suffix, sizeof(suffix), ".%lu.dirty", instance);
+    keep = filename_length_limit(
+        active_path, BACNET_FILE_NAME_LEN_MAX - strlen(suffix));
+    if (active_path[keep] != '\0') {
+        (void)snprintf(suffix, sizeof(suffix), ".%u.%lu.dirty", slot, instance);
+        keep = filename_length_limit(
+            active_path, BACNET_FILE_NAME_LEN_MAX - strlen(suffix));
+    }
+    len = snprintf(
+        dirty_path, dirty_size, "%.*s%s", (int)keep, active_path, suffix);
+
+    return (len > 0) && ((size_t)len < dirty_size);
+}
+
+/**
+ * @brief Check whether a BACnet client can write to the File objects.
+ *  All client applications use the device instance 4194303, and have no
+ *  handler for AtomicWriteFile. They need no dirty file. With one, all clients
+ *  that use the same certificates would also replace the same dirty file. A
+ *  server without a configured device instance has the handler.
+ * @return true when the certificate File objects need a dirty file.
+ */
+static bool dlenv_bsc_dirty_files_used(void)
+{
+    return (Device_Object_Instance_Number() != BACNET_MAX_INSTANCE) ||
+        apdu_service_supported(SERVICE_SUPPORTED_ATOMIC_WRITE_FILE);
+}
+
+/**
+ * @brief Point a certificate File object at its dirty temp file.
+ *  The active PEM is stored as a denied local path. Apply copies the
+ *  dirty file onto that path (135-2024 Clause 12.56). In a client
+ *  application, the File object has no pathname.
+ * @param port_instance Network Port instance.
+ * @param file_instance File object instance.
+ * @param active_path Active PEM pathname.
+ * @param issuer true when this is an issuer certificate slot.
+ * @param issuer_index Issuer array index. Ignored when issuer is false.
+ * @return false when the path cannot be protected or the File object fails.
+ */
+static bool dlenv_bsc_bind_certificate_file(
+    uint32_t port_instance,
+    uint32_t file_instance,
+    const char *active_path,
+    bool issuer,
+    uint8_t issuer_index)
+{
+    char *dirty_path;
+    unsigned slot;
+    bool stored = false;
+
+    /* bacfile_pathname_set retains the pointer, so each slot needs
+       storage that outlives this call. */
+    if (issuer && (issuer_index >= BACNET_ISSUER_CERT_FILE_MAX)) {
+        return false;
+    }
+    slot = issuer ? (1U + issuer_index) : 0U;
+    dirty_path = DLENV_BSC_Dirty_Path[slot];
+    if (!dlenv_bsc_dirty_files_used()) {
+        dirty_path[0] = '\0';
+    } else if (!dlenv_bsc_dirty_pathname(
+                   active_path, slot, dirty_path, DLENV_BSC_DIRTY_PATH_SIZE)) {
+        return false;
+    }
+    if (issuer) {
+        stored = Network_Port_Issuer_Certificate_File_Path_Set(
+            port_instance, issuer_index, active_path);
+    } else {
+        stored = Network_Port_Operational_Certificate_File_Path_Set(
+            port_instance, active_path);
+    }
+    if (!stored) {
+        return false;
+    }
+    if (bacfile_create(file_instance) != file_instance) {
+        return false;
+    }
+    if (!bacfile_pathname_set(file_instance, dirty_path)) {
+        return false;
+    }
+    (void)bacfile_delete_locked_set(file_instance, true);
+    dlenv_bsc_allow_cert_parent_dir(active_path);
+    if (issuer) {
+        (void)Network_Port_Issuer_Certificate_File_Set(
+            port_instance, issuer_index, file_instance);
+    } else {
+        (void)Network_Port_Operational_Certificate_File_Set(
+            port_instance, file_instance);
+    }
+    debug_log_fprintf(
+        DEBUG_LOG_DEBUG, stderr, "Certificate file %u active=%s dirty=%s\n",
+        file_instance, active_path, dirty_path);
+
+    return true;
+}
+
+/**
+ * @brief A certificate File object changed. Mark any owning BSC network port
+ *  as having changes pending.
+ * @param file_instance File object instance that changed.
+ */
+static void dlenv_bsc_certificate_file_changed(uint32_t file_instance)
+{
+    unsigned port_index = 0;
+    unsigned port_count = 0;
+    uint32_t port_instance = 0;
+    uint8_t index = 0;
+
+    port_count = Network_Port_Count();
+    for (port_index = 0; port_index < port_count; port_index++) {
+        port_instance = Network_Port_Index_To_Instance(port_index);
+        if (!Network_Port_Type_SC(port_instance)) {
+            continue;
+        }
+        if (file_instance ==
+            Network_Port_Operational_Certificate_File(port_instance)) {
+            (void)Network_Port_Changes_Pending_Set(port_instance, true);
+            continue;
+        }
+        for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
+            if (file_instance ==
+                Network_Port_Issuer_Certificate_File(port_instance, index)) {
+                (void)Network_Port_Changes_Pending_Set(port_instance, true);
+                break;
+            }
+        }
+    }
+}
 #endif
 
 /**
@@ -747,7 +913,6 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     char *direct_connect_initiate;
     char *direct_connect_accept_urls;
     char *selfsigned_enabled;
-    uint32_t file_instance;
     char c;
 
     primary_hub_uri = getenv("BACNET_SC_PRIMARY_HUB_URI");
@@ -804,40 +969,25 @@ void dlenv_network_port_bsc_init(uint32_t instance)
             "BACNET_SC_ISSUER_1_CERTIFICATE_FILE must be set\n");
         return;
     }
-    file_instance = bacfile_create(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE);
-    if (file_instance != BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE) {
+    if (!dlenv_bsc_bind_certificate_file(
+            instance, BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE,
+            filename_ca_1_cert, true, 0)) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
-            "BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE was not created!\n");
-        return;
+            "Failed to protect issuer certificate 1 %s\n", filename_ca_1_cert);
+        exit(1);
     }
-    bacfile_pathname_set(
-        BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, filename_ca_1_cert);
-    bacfile_delete_locked_set(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE, true);
-    dlenv_bsc_allow_cert_parent_dir(filename_ca_1_cert);
-    debug_log_fprintf(
-        DEBUG_LOG_DEBUG, stderr, "Issuer Certificate 1 file %u path=%s\n",
-        file_instance, bacfile_pathname(file_instance));
-    Network_Port_Issuer_Certificate_File_Set(
-        instance, 0, BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE);
 
     if (filename_ca_2_cert) {
-        file_instance = bacfile_create(BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE);
-        if (file_instance != BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE) {
+        if (!dlenv_bsc_bind_certificate_file(
+                instance, BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE,
+                filename_ca_2_cert, true, 1)) {
             debug_log_fprintf(
                 DEBUG_LOG_ERROR, stderr,
-                "BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE was not created!\n");
-            return;
+                "Failed to protect issuer certificate 2 %s\n",
+                filename_ca_2_cert);
+            exit(1);
         }
-        bacfile_pathname_set(
-            BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, filename_ca_2_cert);
-        bacfile_delete_locked_set(BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE, true);
-        dlenv_bsc_allow_cert_parent_dir(filename_ca_2_cert);
-        debug_log_fprintf(
-            DEBUG_LOG_DEBUG, stderr, "Issuer Certificate 2 file %u path=%s\n",
-            file_instance, bacfile_pathname(file_instance));
-        Network_Port_Issuer_Certificate_File_Set(
-            instance, 1, BSC_ISSUER_CERTIFICATE_FILE_2_INSTANCE);
     }
 
     if (filename_cert == NULL) {
@@ -846,22 +996,14 @@ void dlenv_network_port_bsc_init(uint32_t instance)
             "BACNET_SC_OPERATIONAL_CERTIFICATE_FILE must be set\n");
         return;
     }
-    file_instance = bacfile_create(BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE);
-    if (file_instance != BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE) {
+    if (!dlenv_bsc_bind_certificate_file(
+            instance, BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, filename_cert,
+            false, 0)) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
-            "BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE was not created!\n");
-        return;
+            "Failed to protect operational certificate %s\n", filename_cert);
+        exit(1);
     }
-    bacfile_pathname_set(
-        BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, filename_cert);
-    bacfile_delete_locked_set(BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, true);
-    dlenv_bsc_allow_cert_parent_dir(filename_cert);
-    debug_log_fprintf(
-        DEBUG_LOG_DEBUG, stderr, "Operational Certificate file %u path=%s\n",
-        file_instance, bacfile_pathname(file_instance));
-    Network_Port_Operational_Certificate_File_Set(
-        instance, BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE);
 
     if (filename_key == NULL) {
         debug_log_fprintf(
@@ -882,6 +1024,14 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     debug_log_fprintf(
         DEBUG_LOG_DEBUG, stderr, "Certificate Key file path=%s\n",
         filename_key);
+    /* A leftover dirty file can be a link to a live file. Remove it before
+       a BACnet client can use the File objects. */
+    if (!Network_Port_SC_Certificate_Dirty_Files_Reset(instance)) {
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "Failed to replace the dirty certificate files!\n");
+        exit(1);
+    }
 
     if ((primary_hub_uri == NULL) && (failover_hub_uri == NULL) &&
         (direct_binding == NULL) && (hub_binding == NULL)) {
@@ -914,6 +1064,7 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     /* HUB parameters */
     Network_Port_SC_Hub_Function_Binding_Set(instance, hub_binding);
     Network_Port_SC_Hub_Function_Enable_Set(instance, hub_binding != NULL);
+    bacfile_data_changed_callback_set(dlenv_bsc_certificate_file_changed);
 #endif
     /* last thing - clear pending changes - we don't want to set these
        since they are already set */

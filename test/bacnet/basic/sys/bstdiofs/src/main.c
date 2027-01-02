@@ -421,6 +421,7 @@ static void test_local_isolated_from_allowlist(void)
     const char *local_file = "bacfile_stdio_local_key.tmp";
     const uint8_t key_bytes[] = "PRIVATE-KEY";
     uint8_t buffer[32] = { 0 };
+    size_t file_size = 0;
 
     (void)unlink(local_file);
     /* local_file is outside the allowed "files" directory */
@@ -434,8 +435,8 @@ static void test_local_isolated_from_allowlist(void)
         bacfile_stdio_local_write_stream_data(
             local_file, 0, key_bytes, sizeof(key_bytes) - 1),
         sizeof(key_bytes) - 1, NULL);
-    zassert_equal(
-        bacfile_stdio_local_file_size(local_file), sizeof(key_bytes) - 1, NULL);
+    zassert_true(bacfile_stdio_local_file_size(local_file, &file_size), NULL);
+    zassert_equal(file_size, sizeof(key_bytes) - 1, NULL);
     zassert_equal(
         bacfile_stdio_local_read_stream_data(
             local_file, 0, buffer, sizeof(buffer)),
@@ -557,8 +558,54 @@ static void test_local_record_and_size_set(void)
     zassert_equal(bacfile_stdio_local_record_count(NULL), 0U, NULL);
     zassert_equal(bacfile_stdio_local_record_count(""), 0U, NULL);
 
+    /* local file-size distinguishes missing from existing empty */
+    zassert_true(
+        bacfile_stdio_local_file_size(local_file, &current_size), NULL);
+    zassert_true(current_size > 0U, NULL);
+    zassert_false(bacfile_stdio_local_file_size(NULL, &current_size), NULL);
+    zassert_false(bacfile_stdio_local_file_size("", &current_size), NULL);
+    zassert_true(bacfile_port_local_file_exists(local_file), NULL);
+    zassert_false(bacfile_port_local_file_exists(NULL), NULL);
+    zassert_false(bacfile_port_local_file_exists(""), NULL);
+    zassert_false(
+        bacfile_port_local_file_exists("bacfile_stdio_missing.tmp"), NULL);
+    /* a write-only file still exists when size cannot open it for reading */
+    if (chmod(local_file, 0) == 0) {
+        if (!bacfile_stdio_local_file_size(local_file, &current_size)) {
+            zassert_true(bacfile_port_local_file_exists(local_file), NULL);
+        }
+        zassert_true(chmod(local_file, 0600) == 0, NULL);
+    }
+
+    /* A file in a directory without access is not known to be missing. The
+       super user has access to each directory. */
+    (void)mkdir("bacfile_hidden", 0700);
+    zassert_false(bacfile_port_local_file_exists("bacfile_hidden/a.txt"), NULL);
+    zassert_false(bacfile_port_local_file_exists("bacfile_hidden"), NULL);
+    zassert_equal(chmod("bacfile_hidden", 0), 0, NULL);
+    if (access("bacfile_hidden", X_OK) != 0) {
+        zassert_true(
+            bacfile_port_local_file_exists("bacfile_hidden/a.txt"), NULL);
+    }
+    zassert_equal(chmod("bacfile_hidden", 0700), 0, NULL);
+    (void)rmdir("bacfile_hidden");
+
+    /* a small write stays in the stdio buffer until fclose(), so a full
+       device reports the failure only from fclose() */
+    if (access("/dev/full", W_OK) == 0) {
+        zassert_equal(
+            bacfile_stdio_local_write_stream_data(
+                "/dev/full", 0, (const uint8_t *)"lost", 4U),
+            0U, NULL);
+        zassert_equal(
+            bacfile_stdio_local_write_stream_data(
+                "/dev/full", -1, (const uint8_t *)"lost", 4U),
+            0U, NULL);
+    }
+
     /* local file-size-set: error cases and success cases */
-    current_size = bacfile_stdio_local_file_size(local_file);
+    zassert_true(
+        bacfile_stdio_local_file_size(local_file, &current_size), NULL);
     zassert_true(current_size > 0U, NULL);
     zassert_false(bacfile_stdio_local_file_size_set(NULL, 0U), NULL);
     zassert_false(bacfile_stdio_local_file_size_set("", 0U), NULL);
@@ -571,13 +618,71 @@ static void test_local_record_and_size_set(void)
     /* same size succeeds as no-op, zero truncates */
     zassert_true(
         bacfile_stdio_local_file_size_set(local_file, current_size), NULL);
-    zassert_equal(
-        bacfile_stdio_local_file_size(local_file), current_size, NULL);
+    zassert_true(
+        bacfile_stdio_local_file_size(local_file, &current_size), NULL);
+    zassert_true(current_size > 0U, NULL);
     zassert_true(bacfile_stdio_local_file_size_set(local_file, 0U), NULL);
-    zassert_equal(bacfile_stdio_local_file_size(local_file), 0U, NULL);
+    zassert_true(
+        bacfile_stdio_local_file_size(local_file, &current_size), NULL);
+    zassert_equal(current_size, 0U, NULL);
     zassert_equal(bacfile_stdio_local_record_count(local_file), 0U, NULL);
 
-    (void)unlink(local_file);
+    /* local sync, for a file with and without a directory */
+    zassert_false(bacfile_port_local_file_sync(NULL), NULL);
+    zassert_false(bacfile_port_local_file_sync(""), NULL);
+    zassert_false(bacfile_port_local_file_sync("local_missing.txt"), NULL);
+    zassert_true(bacfile_port_local_file_sync(local_file), NULL);
+    zassert_equal(
+        bacfile_stdio_local_write_stream_data(
+            "bacfile_sync_dir.txt", 0, (const uint8_t *)"x", 1),
+        1U, NULL);
+    zassert_true(bacfile_port_local_file_sync("./bacfile_sync_dir.txt"), NULL);
+    zassert_true(bacfile_port_local_file_delete("bacfile_sync_dir.txt"), NULL);
+
+    /* A new name is stored in the directory, so a failed directory sync is
+       a failure. The super user can read each directory. */
+    if (geteuid() != 0) {
+        /* remove the files of a run that failed */
+        (void)chmod("bacfile_sync", 0700);
+        (void)unlink("bacfile_sync/a.txt");
+        (void)rmdir("bacfile_sync");
+        zassert_equal(mkdir("bacfile_sync", 0700), 0, NULL);
+        zassert_equal(
+            bacfile_stdio_local_write_stream_data(
+                "bacfile_sync/a.txt", 0, (const uint8_t *)"x", 1),
+            1U, NULL);
+        zassert_true(bacfile_port_local_file_sync("bacfile_sync/a.txt"), NULL);
+        zassert_equal(chmod("bacfile_sync", 0300), 0, NULL);
+        zassert_false(bacfile_port_local_file_sync("bacfile_sync/a.txt"), NULL);
+        zassert_equal(chmod("bacfile_sync", 0700), 0, NULL);
+        zassert_true(
+            bacfile_port_local_file_delete("bacfile_sync/a.txt"), NULL);
+        zassert_equal(rmdir("bacfile_sync"), 0, NULL);
+    }
+
+    /* local rename keeps the file, and fails for a missing file */
+    zassert_false(
+        bacfile_stdio_local_file_rename(NULL, "local_renamed.txt"), NULL);
+    zassert_false(bacfile_stdio_local_file_rename(local_file, ""), NULL);
+    zassert_true(
+        bacfile_stdio_local_file_rename(local_file, "local_renamed.txt"), NULL);
+    zassert_false(bacfile_port_local_file_exists(local_file), NULL);
+    zassert_false(
+        bacfile_stdio_local_file_rename(local_file, "local_renamed.txt"), NULL);
+    zassert_true(
+        bacfile_stdio_local_file_rename("local_renamed.txt", local_file), NULL);
+    zassert_true(bacfile_port_local_file_exists(local_file), NULL);
+
+    /* local delete removes a file one time, and never a directory */
+    zassert_false(bacfile_port_local_file_delete(NULL), NULL);
+    zassert_false(bacfile_port_local_file_delete(""), NULL);
+    zassert_false(bacfile_port_local_file_delete(test_dir), NULL);
+    zassert_true(bacfile_port_local_file_delete(local_file), NULL);
+    zassert_false(
+        bacfile_stdio_local_file_size(local_file, &current_size), NULL);
+    zassert_false(bacfile_port_local_file_exists(local_file), NULL);
+    /* nothing remains at the pathname of a missing file */
+    zassert_true(bacfile_port_local_file_delete(local_file), NULL);
     zassert_true(filename_allowed_dir_add(test_dir), NULL);
 }
 

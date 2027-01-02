@@ -159,6 +159,14 @@ int handler_atomic_write_file_encode(
                 error = true;
                 error_class = ERROR_CLASS_SERVICES;
                 error_code = ERROR_CODE_INVALID_FILE_START_POSITION;
+            } else if (bacfile_stream_capacity_exceeded(
+                           data.object_instance,
+                           data.type.stream.fileStartPosition,
+                           octetstring_length(&data.fileData[0]))) {
+                /* 135-2024 Clause 14.2: the File object is full. */
+                error = true;
+                error_class = ERROR_CLASS_OBJECT;
+                error_code = ERROR_CODE_FILE_FULL;
             } else if (bacfile_write_stream_data(&data)) {
                 debug_log_fprintf(
                     DEBUG_LOG_DEBUG, stderr,

@@ -47,6 +47,8 @@ struct object_data {
     bool Read_Only : 1;
     bool Archive : 1;
     bool Delete_Locked : 1;
+    /* 0 means the file has no designed size limit. */
+    BACNET_UNSIGNED_INTEGER Capacity;
 };
 /* Key List for storing the object data sorted by instance number  */
 static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
@@ -706,6 +708,31 @@ void bacfile_file_size_set_callback_set(bool (*callback)(const char *, size_t))
     bacfile_file_size_set_cb = callback;
 }
 
+static void (*bacfile_data_changed_cb)(uint32_t object_instance) = NULL;
+
+/**
+ * @brief Tell the device that File object data changed.
+ * @param object_instance - object-instance number of the object
+ */
+static void bacfile_data_changed(uint32_t object_instance)
+{
+    if (bacfile_data_changed_cb) {
+        bacfile_data_changed_cb(object_instance);
+    }
+}
+
+/**
+ * @brief Set the callback invoked after File data changed.
+ *  A failed write can also change the data, for example when the disk is
+ *  full. The callback is then invoked although the write reports a failure.
+ * @param callback - function pointer, or NULL to clear it
+ */
+void bacfile_data_changed_callback_set(
+    void (*callback)(uint32_t object_instance))
+{
+    bacfile_data_changed_cb = callback;
+}
+
 /**
  * @brief Read the entire file into a buffer
  * @param  object_instance - object-instance number of the object
@@ -755,6 +782,66 @@ uint32_t bacfile_read_offset(
 }
 
 /**
+ * @brief Report whether a stream write completed.
+ *  A zero-length write at position 0 erases the file. The backend
+ *  returns 0 for that write, which is also the failure value.
+ *  The size getter also returns 0 for a missing or unreadable file,
+ *  so confirm the erase with the status-bearing file-size setter.
+ * @param pathname File path.
+ * @param position File start position.
+ * @param requested Number of octets requested.
+ * @param written Number of octets the backend reported.
+ * @return true when the write completed.
+ */
+static bool bacfile_stream_write_done(
+    const char *pathname, int32_t position, size_t requested, size_t written)
+{
+    if ((requested == 0) && (position == 0)) {
+        return bacfile_file_size_set_callback(pathname, 0);
+    }
+
+    return written > 0;
+}
+
+/**
+ * @brief Write stream data, and tell the device when the data changed.
+ *  A failed write can truncate the file or write a part of the data, so it
+ *  also counts as a change. A failed erase counts only when the file size
+ *  is different.
+ * @param object_instance - object-instance number of the object
+ * @param pathname File path.
+ * @param position File start position.
+ * @param buffer Data to write.
+ * @param buffer_size Number of octets to write.
+ * @param written Receives the number of octets that the backend reported.
+ * @return true when the write completed.
+ */
+static bool bacfile_stream_write(
+    uint32_t object_instance,
+    const char *pathname,
+    int32_t position,
+    const uint8_t *buffer,
+    size_t buffer_size,
+    size_t *written)
+{
+    size_t size_before = 0;
+    bool done = false;
+
+    if (buffer_size == 0) {
+        size_before = bacfile_file_size_callback(pathname);
+    }
+    *written = bacfile_write_stream_data_callback(
+        pathname, position, buffer, buffer_size);
+    done = bacfile_stream_write_done(pathname, position, buffer_size, *written);
+    if (done || (buffer_size > 0) ||
+        (bacfile_file_size_callback(pathname) != size_before)) {
+        bacfile_data_changed(object_instance);
+    }
+
+    return done;
+}
+
+/**
  * @brief Write the entire file from a buffer
  * @param  object_instance - object-instance number of the object
  * @param  buffer - data store for the file
@@ -765,12 +852,15 @@ uint32_t bacfile_write(
     uint32_t object_instance, const uint8_t *buffer, uint32_t buffer_size)
 {
     const char *pathname = NULL;
-    long file_size = 0;
+    size_t file_size = 0;
 
     pathname = bacfile_pathname(object_instance);
     if (pathname) {
-        file_size = bacfile_write_stream_data_callback(
-            pathname, 0, buffer, buffer_size);
+        if (bacfile_stream_capacity_exceeded(object_instance, 0, buffer_size)) {
+            return 0;
+        }
+        (void)bacfile_stream_write(
+            object_instance, pathname, 0, buffer, buffer_size, &file_size);
     }
 
     return (uint32_t)file_size;
@@ -791,12 +881,16 @@ uint32_t bacfile_write_offset(
     uint32_t buffer_size)
 {
     const char *pathname = NULL;
-    long file_size = 0;
+    size_t file_size = 0;
 
     pathname = bacfile_pathname(object_instance);
     if (pathname) {
-        file_size = bacfile_write_stream_data_callback(
-            pathname, offset, buffer, buffer_size);
+        if (bacfile_stream_capacity_exceeded(
+                object_instance, offset, buffer_size)) {
+            return 0;
+        }
+        (void)bacfile_stream_write(
+            object_instance, pathname, offset, buffer, buffer_size, &file_size);
     }
 
     return (uint32_t)file_size;
@@ -804,19 +898,79 @@ uint32_t bacfile_write_offset(
 
 /* Optional device-local storage callbacks for non-BACnet files (such as
    private keys) that are isolated from the remote BACnet File allowlist. */
-static size_t (*bacfile_local_file_size_cb)(const char *) = NULL;
+static bool (*bacfile_local_file_size_cb)(const char *, size_t *) = NULL;
+static bool (*bacfile_local_file_exists_cb)(const char *) = NULL;
+static bool (*bacfile_local_file_delete_cb)(const char *) = NULL;
+static bool (*bacfile_local_file_rename_cb)(const char *, const char *) = NULL;
+static bool (*bacfile_local_file_sync_cb)(const char *) = NULL;
+static bool (*bacfile_local_file_size_set_cb)(const char *, size_t) = NULL;
 static size_t (*bacfile_local_read_stream_data_cb)(
     const char *, int32_t, uint8_t *, size_t) = NULL;
 static size_t (*bacfile_local_write_stream_data_cb)(
     const char *, int32_t, const uint8_t *, size_t) = NULL;
 
 /**
- * @brief Sets the device-local callback function for getting file size
+ * @brief Sets the device-local callback function for getting file size and
+ *  existence status
  * @param callback - function pointer to the callback
  */
-void bacfile_local_file_size_callback_set(size_t (*callback)(const char *))
+void bacfile_local_file_size_callback_set(
+    bool (*callback)(const char *, size_t *))
 {
     bacfile_local_file_size_cb = callback;
+}
+
+/**
+ * @brief Sets the device-local callback function for file existence
+ *  The callback returns false only when the file is missing. It returns true
+ *  when it cannot check the pathname, for example in a directory without
+ *  access, because the file can then be a link to another file.
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_file_exists_callback_set(bool (*callback)(const char *))
+{
+    bacfile_local_file_exists_cb = callback;
+}
+
+/**
+ * @brief Sets the device-local callback function for file removal
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_file_delete_callback_set(bool (*callback)(const char *))
+{
+    bacfile_local_file_delete_cb = callback;
+}
+
+/**
+ * @brief Sets the callback function that writes the cached data of a
+ *  device-local file to the storage
+ * @param callback - function pointer to the callback. It is optional. Use it
+ *  when the backend can lose written data at a power failure.
+ */
+void bacfile_local_file_sync_callback_set(bool (*callback)(const char *))
+{
+    bacfile_local_file_sync_cb = callback;
+}
+
+/**
+ * @brief Sets the callback function for renaming a device-local file
+ * @param callback - function pointer to the callback. It shall keep the data
+ *  and the access permissions of the file.
+ */
+void bacfile_local_file_rename_callback_set(
+    bool (*callback)(const char *, const char *))
+{
+    bacfile_local_file_rename_cb = callback;
+}
+
+/**
+ * @brief Sets the device-local callback function for setting file size
+ * @param callback - function pointer to the callback
+ */
+void bacfile_local_file_size_set_callback_set(
+    bool (*callback)(const char *, size_t))
+{
+    bacfile_local_file_size_set_cb = callback;
 }
 
 /**
@@ -840,26 +994,136 @@ void bacfile_local_write_stream_data_callback_set(
 }
 
 /**
- * @brief Determines the file size for a local file via the bacfile backend
- *  without requiring a BACnet File object or remote allowlist entry.
+ * @brief Determines the file size for a local file via the bacfile backend,
+ *  distinguishing an accessible empty file from a missing or unreadable file.
  * @param pathname - internal file system path and name
- * @return file size in bytes, or 0 if not found
+ * @param file_size - receives the file size in bytes when successful
+ * @return true if the file is accessible and its size was read, false otherwise
  */
-BACNET_UNSIGNED_INTEGER bacfile_pathname_file_size(const char *pathname)
+bool bacfile_pathname_file_size(
+    const char *pathname, BACNET_UNSIGNED_INTEGER *file_size)
 {
-    BACNET_UNSIGNED_INTEGER file_size = 0;
+    size_t size = 0;
+    bool status = false;
 
+    if (file_size) {
+        *file_size = 0;
+    }
     if (pathname) {
         if (bacfile_local_file_size_cb) {
-            file_size =
-                (BACNET_UNSIGNED_INTEGER)bacfile_local_file_size_cb(pathname);
+            status = bacfile_local_file_size_cb(pathname, &size);
+            if (status && file_size) {
+                *file_size = (BACNET_UNSIGNED_INTEGER)size;
+            }
         } else {
-            file_size =
-                (BACNET_UNSIGNED_INTEGER)bacfile_file_size_callback(pathname);
+            size = bacfile_file_size_callback(pathname);
+            if (size > 0) {
+                if (file_size) {
+                    *file_size = (BACNET_UNSIGNED_INTEGER)size;
+                }
+                status = true;
+            }
         }
     }
 
-    return file_size;
+    return status;
+}
+
+/**
+ * @brief Reports whether a device-local file exists.
+ *  The size callback returns false for a missing file and for an
+ *  unreadable file. This helper separates those two cases.
+ * @param pathname - internal file system path and name
+ * @return true if the file exists, or if the callback cannot rule it out
+ */
+bool bacfile_pathname_file_exists(const char *pathname)
+{
+    BACNET_UNSIGNED_INTEGER file_size = 0;
+
+    if (!pathname) {
+        return false;
+    }
+    if (bacfile_local_file_exists_cb) {
+        return bacfile_local_file_exists_cb(pathname);
+    }
+
+    /* Without an existence callback, a readable file exists.
+       A missing file and an unreadable file both look absent. */
+    return bacfile_pathname_file_size(pathname, &file_size);
+}
+
+/**
+ * @brief Removes a device-local file via the bacfile backend
+ *  without requiring a BACnet File object or remote allowlist entry.
+ * @param pathname - internal file system path and name
+ * @return true if nothing remains at the pathname, also when the file was
+ *  missing before. false when it cannot be removed, or the backend has no
+ *  delete callback
+ */
+bool bacfile_pathname_file_delete(const char *pathname)
+{
+    if (pathname && bacfile_local_file_delete_cb) {
+        return bacfile_local_file_delete_cb(pathname);
+    }
+
+    return false;
+}
+
+/**
+ * @brief Writes the cached data of a device-local file to the storage
+ * @param pathname - internal file system path and name
+ * @return true if the data is stored, or the backend has no sync callback
+ */
+bool bacfile_pathname_file_sync(const char *pathname)
+{
+    if (pathname && bacfile_local_file_sync_cb) {
+        return bacfile_local_file_sync_cb(pathname);
+    }
+
+    return pathname != NULL;
+}
+
+/**
+ * @brief Renames a device-local file via the bacfile backend
+ *  without requiring a BACnet File object or remote allowlist entry.
+ * @param pathname - internal file system path and name
+ * @param new_pathname - new path and name, which no file has
+ * @return true if the file was renamed. false when it cannot be renamed, or
+ *  the backend has no rename callback
+ */
+bool bacfile_pathname_file_rename(
+    const char *pathname, const char *new_pathname)
+{
+    if (pathname && new_pathname && bacfile_local_file_rename_cb) {
+        return bacfile_local_file_rename_cb(pathname, new_pathname);
+    }
+
+    return false;
+}
+
+/**
+ * @brief Sets the file size for a local file via the bacfile backend
+ *  without requiring a BACnet File object or remote allowlist entry.
+ * @param pathname - internal file system path and name
+ * @param file_size - requested size in bytes
+ * @return true if the file now has the requested size
+ */
+bool bacfile_pathname_file_size_set(
+    const char *pathname, BACNET_UNSIGNED_INTEGER file_size)
+{
+    bool status = false;
+
+    if (pathname) {
+        if (bacfile_local_file_size_set_cb) {
+            status =
+                bacfile_local_file_size_set_cb(pathname, (size_t)file_size);
+        } else {
+            status =
+                bacfile_file_size_set_callback(pathname, (size_t)file_size);
+        }
+    }
+
+    return status;
 }
 
 /**
@@ -1049,17 +1313,29 @@ bool bacfile_file_size_set(
     uint32_t object_instance, BACNET_UNSIGNED_INTEGER file_size)
 {
     bool status = false;
+    const char *pathname = NULL;
+    size_t size_before = 0;
     struct object_data *pObject;
 
     pObject = Keylist_Data(Object_List, object_instance);
     if (pObject) {
         if (!pObject->Read_Only) {
             if (pObject->File_Access_Stream) {
-                const char *pathname =
+                pathname =
                     bacnet_character_cstring_value_const(&pObject->Pathname);
                 if (pathname && !filename_path_denied(pathname)) {
-                    status =
-                        bacfile_file_size_set_callback(pathname, file_size);
+                    if ((pObject->Capacity != 0) &&
+                        (file_size > pObject->Capacity)) {
+                        return false;
+                    }
+                    size_before = bacfile_file_size_callback(pathname);
+                    status = bacfile_file_size_set_callback(
+                        pathname, (size_t)file_size);
+                    /* a failed resize can also change the file */
+                    if (status ||
+                        (bacfile_file_size_callback(pathname) != size_before)) {
+                        bacfile_data_changed(object_instance);
+                    }
                 }
             }
         }
@@ -1383,7 +1659,16 @@ bool bacfile_write_property(BACNET_WRITE_PROPERTY_DATA *wp_data)
                     wp_data->object_instance, value.type.Unsigned_Int);
                 if (!status) {
                     wp_data->error_class = ERROR_CLASS_PROPERTY;
-                    wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
+                    if (bacfile_read_only(wp_data->object_instance)) {
+                        wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
+                    } else if (
+                        (bacfile_capacity(wp_data->object_instance) != 0) &&
+                        (value.type.Unsigned_Int >
+                         bacfile_capacity(wp_data->object_instance))) {
+                        wp_data->error_code = ERROR_CODE_VALUE_OUT_OF_RANGE;
+                    } else {
+                        wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
+                    }
                 }
             }
             break;
@@ -1587,6 +1872,94 @@ bool bacfile_read_record_data(BACNET_ATOMIC_READ_FILE_DATA *data)
 }
 
 /**
+ * @brief Set the designed maximum size of a File object.
+ *  A value of 0 clears the limit.
+ * @param object_instance Object instance number.
+ * @param capacity Maximum size in octets, or 0 for no limit.
+ * @return true when the File object exists and the limit is stored.
+ */
+bool bacfile_capacity_set(
+    uint32_t object_instance, BACNET_UNSIGNED_INTEGER capacity)
+{
+    struct object_data *pObject = NULL;
+    bool status = false;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        pObject->Capacity = capacity;
+        status = true;
+    }
+
+    return status;
+}
+
+/**
+ * @brief Return the designed maximum size of a File object.
+ * @param object_instance Object instance number.
+ * @return The limit in octets, or 0 when the object has no limit.
+ */
+BACNET_UNSIGNED_INTEGER bacfile_capacity(uint32_t object_instance)
+{
+    struct object_data *pObject = NULL;
+    BACNET_UNSIGNED_INTEGER capacity = 0;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (pObject) {
+        capacity = pObject->Capacity;
+    }
+
+    return capacity;
+}
+
+/**
+ * @brief Report whether a stream write would pass the designed file limit.
+ *  A position of 0 replaces the file. A negative position appends.
+ *  135-2024 Clause 14.2 returns FILE_FULL for that limit.
+ * @param object_instance Object instance number.
+ * @param position File start position, or -1 to append.
+ * @param octet_count Number of octets to write.
+ * @return true when the resulting file would exceed its capacity.
+ */
+bool bacfile_stream_capacity_exceeded(
+    uint32_t object_instance, int32_t position, size_t octet_count)
+{
+    struct object_data *pObject = NULL;
+    const char *pathname = NULL;
+    BACNET_UNSIGNED_INTEGER current = 0;
+    BACNET_UNSIGNED_INTEGER end = 0;
+    BACNET_UNSIGNED_INTEGER count = 0;
+
+    pObject = Keylist_Data(Object_List, object_instance);
+    if (!pObject || (pObject->Capacity == 0)) {
+        return false;
+    }
+    count = (BACNET_UNSIGNED_INTEGER)octet_count;
+    pathname = bacnet_character_cstring_value_const(&pObject->Pathname);
+    if (pathname && !filename_path_denied(pathname)) {
+        current = (BACNET_UNSIGNED_INTEGER)bacfile_file_size_callback(pathname);
+    }
+    if (position == 0) {
+        end = count;
+    } else if (position < 0) {
+        if (count > (BACNET_UNSIGNED_INTEGER_MAX - current)) {
+            return true;
+        }
+        end = current + count;
+    } else {
+        if ((BACNET_UNSIGNED_INTEGER)position >
+            (BACNET_UNSIGNED_INTEGER_MAX - count)) {
+            return true;
+        }
+        end = (BACNET_UNSIGNED_INTEGER)position + count;
+        if (end < current) {
+            end = current;
+        }
+    }
+
+    return end > pObject->Capacity;
+}
+
+/**
  * @brief Write the data received to the file specified
  * @param data - pointer to the data to write
  * @return true - if successful
@@ -1607,19 +1980,21 @@ bool bacfile_write_stream_data(BACNET_ATOMIC_WRITE_FILE_DATA *data)
     }
     pathname = bacfile_pathname(data->object_instance);
     if (pathname && !filename_path_denied(pathname)) {
-        status = true;
+        if (bacfile_stream_capacity_exceeded(
+                data->object_instance, data->type.stream.fileStartPosition,
+                octetstring_length(&data->fileData[0]))) {
+            return false;
+        }
         /* note: If 'File Start Position' parameter has the special
            value -1, then the write operation shall be treated
            as an append to the current end of file.
            If the 'File Start Position' parameter is 0,
            open the file as a clean slate. */
-        bytes_written = bacfile_write_stream_data_callback(
-            pathname, data->type.stream.fileStartPosition,
+        status = bacfile_stream_write(
+            data->object_instance, pathname,
+            data->type.stream.fileStartPosition,
             octetstring_value(&data->fileData[0]),
-            octetstring_length(&data->fileData[0]));
-        if (bytes_written == 0) {
-            status = false; /* no data written */
-        }
+            octetstring_length(&data->fileData[0]), &bytes_written);
     }
 
     return status;
@@ -1635,6 +2010,7 @@ bool bacfile_write_record_data(const BACNET_ATOMIC_WRITE_FILE_DATA *data)
 {
     const char *pathname = NULL;
     bool found = false;
+    bool attempted = false;
     size_t i = 0;
 
     if (!data) {
@@ -1654,6 +2030,7 @@ bool bacfile_write_record_data(const BACNET_ATOMIC_WRITE_FILE_DATA *data)
             value -1, then the write operation shall be treated
             as an append to the current end of file. */
         for (i = 0; i < data->type.record.returnedRecordCount; i++) {
+            attempted = true;
             if (!bacfile_write_record_data_callback(
                     pathname, data->type.record.fileStartRecord, i,
                     octetstring_value_const(&data->fileData[i]),
@@ -1662,6 +2039,10 @@ bool bacfile_write_record_data(const BACNET_ATOMIC_WRITE_FILE_DATA *data)
                 break;
             }
         }
+    }
+    /* a failed write can also change the file */
+    if (found || attempted) {
+        bacfile_data_changed(data->object_instance);
     }
 
     return found;

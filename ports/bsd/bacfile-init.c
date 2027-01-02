@@ -11,10 +11,12 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include <errno.h>
+#include <fcntl.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -22,6 +24,7 @@
 #include <unistd.h>
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
+#include "bacnet/basic/object/bacfile.h"
 #include "bacnet/basic/sys/filename.h"
 #include "bacnet/basic/sys/bstdiofs.h"
 /* me! */
@@ -327,10 +330,118 @@ FILENAME_IDENTITY bacfile_path_identity(const char *path1, const char *path2)
 }
 
 /**
- * @brief Register the stdio file backend and the BSD file-identity check.
+ * @brief Reports whether a device-local file exists.
+ *  A write-only file exists even when it cannot be opened for reading.
+ * @param pathname - name of the file to test
+ * @return true if the path is a regular file, or if the host does not allow
+ *  the path to be checked. false if the file is missing, or is not a file.
+ */
+bool bacfile_port_local_file_exists(const char *pathname)
+{
+    struct stat file_stat;
+
+    if (!pathname || (pathname[0] == '\0')) {
+        return false;
+    }
+
+    if (stat(pathname, &file_stat) == 0) {
+        return S_ISREG(file_stat.st_mode);
+    }
+
+    /* no file can have a name that is too long */
+    return identity_hidden(errno) && (errno != ENAMETOOLONG);
+}
+
+/**
+ * @brief Removes a device-local file, or a symbolic link to a missing file.
+ *  stat() follows a symbolic link, so a link to a missing file looks like a
+ *  missing file. remove() removes the link and not its target.
+ * @param pathname - name of the file to remove
+ * @return true if nothing remains at the pathname, also when the file was
+ *  missing before. false if the pathname is not a file, or cannot be removed.
+ */
+bool bacfile_port_local_file_delete(const char *pathname)
+{
+    struct stat file_stat;
+
+    if (!pathname || (pathname[0] == '\0')) {
+        return false;
+    }
+    if ((stat(pathname, &file_stat) == 0) &&
+        !bacfile_port_local_file_exists(pathname)) {
+        /* a directory or a device */
+        return false;
+    }
+    if (remove(pathname) == 0) {
+        return true;
+    }
+
+    return errno == ENOENT;
+}
+
+/**
+ * @brief Write the cached data of one file or directory to the storage
+ * @param pathname - name of the file or directory
+ * @return true if the data is stored, or the file system cannot do this
+ */
+static bool path_sync(const char *pathname)
+{
+    bool status = false;
+    int fd = open(pathname, O_RDONLY);
+
+    if (fd >= 0) {
+        status = (fsync(fd) == 0) || (errno == EINVAL) || (errno == ENOTSUP);
+        (void)close(fd);
+    }
+
+    return status;
+}
+
+/**
+ * @brief Writes the cached data of a device-local file to the storage, so
+ *  that the data is not lost when the power fails.
+ * @param pathname - name of the file
+ * @return true if the data and the name of the file are stored
+ */
+bool bacfile_port_local_file_sync(const char *pathname)
+{
+    bool status = false;
+    const char *name = NULL;
+    char *dir = NULL;
+    size_t len = 0;
+
+    if (!bacfile_port_local_file_exists(pathname)) {
+        return false;
+    }
+    status = path_sync(pathname);
+    /* a new name is stored in the directory */
+    name = strrchr(pathname, '/');
+    len = name ? (size_t)(name - pathname) + 1U : 0U;
+    dir = calloc(1, len + 2U);
+    if (dir) {
+        if (name) {
+            memcpy(dir, pathname, len);
+        } else {
+            dir[0] = '.';
+        }
+        status = path_sync(dir) && status;
+        free(dir);
+    } else {
+        status = false;
+    }
+
+    return status;
+}
+
+/**
+ * @brief Register the stdio file backend, the local file functions of the
+ *  host, and the BSD file-identity check.
  */
 void bacfile_port_init(void)
 {
     filename_path_identity_callback_set(bacfile_path_identity);
     bacfile_stdio_init();
+    bacfile_local_file_exists_callback_set(bacfile_port_local_file_exists);
+    bacfile_local_file_delete_callback_set(bacfile_port_local_file_delete);
+    bacfile_local_file_sync_callback_set(bacfile_port_local_file_sync);
 }

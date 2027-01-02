@@ -7,16 +7,23 @@
  *  see.
  * @copyright SPDX-License-Identifier: MIT
  */
+#include <errno.h>
+#include <io.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
+#include <sys/stat.h>
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 /* BACnet Stack defines - first */
 #include "bacnet/bacdef.h"
+#include "bacnet/basic/object/bacfile.h"
 #include "bacnet/basic/sys/filename.h"
 #include "bacnet/basic/sys/bstdiofs.h"
 /* me! */
@@ -238,10 +245,90 @@ FILENAME_IDENTITY bacfile_path_identity(const char *path1, const char *path2)
 }
 
 /**
- * @brief Register the stdio file backend and the Windows file-identity check.
+ * @brief Reports whether a device-local file exists.
+ *  A write-only file exists even when it cannot be opened for reading.
+ * @param pathname - name of the file to test
+ * @return true if the path is a regular file, or if the host does not allow
+ *  the path to be checked. false if the file is missing, or is not a file.
+ */
+bool bacfile_port_local_file_exists(const char *pathname)
+{
+    BY_HANDLE_FILE_INFORMATION info;
+    struct stat file_stat;
+    bool hidden = false;
+
+    if (!pathname || (pathname[0] == '\0')) {
+        return false;
+    }
+    if (stat(pathname, &file_stat) == 0) {
+        return (file_stat.st_mode & _S_IFMT) == _S_IFREG;
+    }
+
+    /* stat() does not tell a missing file from one without access */
+    return !file_identity(pathname, &info, &hidden) && hidden;
+}
+
+/**
+ * @brief Removes a device-local file.
+ * @param pathname - name of the file to remove
+ * @return true if nothing remains at the pathname, also when the file was
+ *  missing before. false if the pathname is not a file, or cannot be removed.
+ */
+bool bacfile_port_local_file_delete(const char *pathname)
+{
+    struct stat file_stat;
+
+    if (!pathname || (pathname[0] == '\0')) {
+        return false;
+    }
+    if ((stat(pathname, &file_stat) == 0) &&
+        !bacfile_port_local_file_exists(pathname)) {
+        /* a directory or a device */
+        return false;
+    }
+    if (remove(pathname) == 0) {
+        return true;
+    }
+
+    return errno == ENOENT;
+}
+
+/**
+ * @brief Writes the cached data of a device-local file to the storage, so
+ *  that the data is not lost when the power fails.
+ * @param pathname - name of the file
+ * @return true if the data is stored
+ */
+bool bacfile_port_local_file_sync(const char *pathname)
+{
+    bool status = false;
+    FILE *pFile = NULL;
+
+    if (!bacfile_port_local_file_exists(pathname)) {
+        return false;
+    }
+    pFile = fopen(pathname, "rb+");
+    if (pFile) {
+        status = (_commit(_fileno(pFile)) == 0);
+        fclose(pFile);
+    } else {
+        /* This process cannot write to the file, for example because it is
+           read-only, so there is no data to store. */
+        status = (_doserrno == ERROR_ACCESS_DENIED);
+    }
+
+    return status;
+}
+
+/**
+ * @brief Register the stdio file backend, the local file functions of the
+ *  host, and the Windows file-identity check.
  */
 void bacfile_port_init(void)
 {
     filename_path_identity_callback_set(bacfile_path_identity);
     bacfile_stdio_init();
+    bacfile_local_file_exists_callback_set(bacfile_port_local_file_exists);
+    bacfile_local_file_delete_callback_set(bacfile_port_local_file_delete);
+    bacfile_local_file_sync_callback_set(bacfile_port_local_file_sync);
 }

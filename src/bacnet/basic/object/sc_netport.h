@@ -66,6 +66,12 @@ extern "C" {
 #endif
 
 #define BACNET_ISSUER_CERT_FILE_MAX 2
+
+/* Size of a certificate or private key pathname, including the NUL. This is
+   also the largest pathname that filename_denied_path_add() accepts. */
+#ifndef BACNET_SC_CERT_FILE_PATH_SIZE
+#define BACNET_SC_CERT_FILE_PATH_SIZE 256
+#endif
 #define BACNET_BINDING_STRING_LENGTH 80
 
 #define BACNET_SC_BINDING_SEPARATOR ':'
@@ -169,6 +175,12 @@ uint32_t Network_Port_Operational_Certificate_File(uint32_t object_instance);
 BACNET_STACK_EXPORT
 bool Network_Port_Operational_Certificate_File_Set(
     uint32_t object_instance, uint32_t value);
+BACNET_STACK_EXPORT
+const char *
+Network_Port_Operational_Certificate_File_Path(uint32_t object_instance);
+BACNET_STACK_EXPORT
+bool Network_Port_Operational_Certificate_File_Path_Set(
+    uint32_t object_instance, const char *pathname);
 
 BACNET_STACK_EXPORT
 uint32_t
@@ -176,6 +188,24 @@ Network_Port_Issuer_Certificate_File(uint32_t object_instance, uint8_t index);
 BACNET_STACK_EXPORT
 bool Network_Port_Issuer_Certificate_File_Set(
     uint32_t object_instance, uint8_t index, uint32_t value);
+BACNET_STACK_EXPORT
+const char *Network_Port_Issuer_Certificate_File_Path(
+    uint32_t object_instance, uint8_t index);
+BACNET_STACK_EXPORT
+bool Network_Port_Issuer_Certificate_File_Path_Set(
+    uint32_t object_instance, uint8_t index, const char *pathname);
+BACNET_STACK_EXPORT
+const char *Network_Port_SC_Certificate_Live_Path(
+    uint32_t object_instance, uint8_t slot, uint8_t *live_slot);
+BACNET_STACK_EXPORT
+bool Network_Port_Type_SC(uint32_t object_instance);
+BACNET_STACK_EXPORT
+bool Network_Port_SC_Certificate_File_Reload(uint32_t object_instance);
+BACNET_STACK_EXPORT
+void Network_Port_SC_Certificate_File_Reload_Set(
+    uint32_t object_instance, bool reload);
+BACNET_STACK_EXPORT
+bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance);
 BACNET_STACK_EXPORT
 int Network_Port_Issuer_Certificate_File_Encode(
     uint32_t object_instance, BACNET_ARRAY_INDEX index, uint8_t *apdu);
