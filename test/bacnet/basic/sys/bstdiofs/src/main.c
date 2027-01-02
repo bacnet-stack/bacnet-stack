@@ -577,6 +577,19 @@ static void test_local_record_and_size_set(void)
         zassert_true(chmod(local_file, 0600) == 0, NULL);
     }
 
+    /* A file in a directory without access is not known to be missing. The
+       super user has access to each directory. */
+    (void)mkdir("bacfile_hidden", 0700);
+    zassert_false(bacfile_port_local_file_exists("bacfile_hidden/a.txt"), NULL);
+    zassert_false(bacfile_port_local_file_exists("bacfile_hidden"), NULL);
+    zassert_equal(chmod("bacfile_hidden", 0), 0, NULL);
+    if (access("bacfile_hidden", X_OK) != 0) {
+        zassert_true(
+            bacfile_port_local_file_exists("bacfile_hidden/a.txt"), NULL);
+    }
+    zassert_equal(chmod("bacfile_hidden", 0700), 0, NULL);
+    (void)rmdir("bacfile_hidden");
+
     /* a small write stays in the stdio buffer until fclose(), so a full
        device reports the failure only from fclose() */
     if (access("/dev/full", W_OK) == 0) {

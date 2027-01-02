@@ -3115,6 +3115,9 @@ static void test_sc_certificate_dirty_file_links(void)
     const char *dirty_ca_cert = NULL;
     const char *filename_key = FILE_PREFIX "key.pem";
     const char *other_live = FILE_PREFIX "other_live.pem";
+    const char *hidden_dir = FILE_PREFIX "hidden";
+    const char *hidden_link = FILE_PREFIX "hidden/link.pem";
+    bool reset = false;
     const uint32_t other_port = SC_DATALINK_INSTANCE + 1;
     const uint32_t other_file = 77;
     const char *targets[2];
@@ -3595,6 +3598,33 @@ static void test_sc_certificate_dirty_file_links(void)
         Network_Port_Changes_Pending_Discard(SC_DATALINK_INSTANCE);
         zassert_true(Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
         verify_file(other_live, ca_cert, sizeof(ca_cert));
+        /* A link through a directory without access is not a missing file.
+           The super user has access to each directory. */
+        (void)unlink(other_live);
+        (void)mkdir(hidden_dir, 0700);
+        zassert_equal(symlink("hidden/link.pem", other_live), 0, NULL);
+        zassert_equal(symlink("../cert.pem", hidden_link), 0, NULL);
+        verify_file(other_live, ca_cert, sizeof(ca_cert));
+        zassert_equal(chmod(hidden_dir, 0), 0, NULL);
+        if (access(other_live, F_OK) != 0) {
+            reset = Network_Port_SC_Certificate_Dirty_Files_Reset(
+                SC_DATALINK_INSTANCE);
+            zassert_true(
+                Network_Port_Changes_Pending_Set(SC_DATALINK_INSTANCE, true),
+                NULL);
+            Network_Port_Changes_Pending_Discard(SC_DATALINK_INSTANCE);
+            zassert_equal(chmod(hidden_dir, 0700), 0, NULL);
+            zassert_false(reset, NULL);
+            zassert_true(
+                Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
+            verify_file(other_live, ca_cert, sizeof(ca_cert));
+        }
+        zassert_equal(chmod(hidden_dir, 0700), 0, NULL);
+        (void)unlink(hidden_link);
+        (void)rmdir(hidden_dir);
+        (void)unlink(other_live);
+        zassert_equal(
+            symlink(dirty_cert + strlen(FILE_PREFIX), other_live), 0, NULL);
         /* an interrupted rename is undone */
         snprintf(aside, sizeof(aside), "%s.reset0", dirty_cert);
         zassert_equal(rename(dirty_cert, aside), 0, NULL);

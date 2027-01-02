@@ -2313,6 +2313,7 @@ static bool sc_buffer_has_data(const uint8_t *buf, size_t len)
 static bool sc_cert_copy_dst_load(
     const struct sc_cert_copy *copy, uint8_t **buf, size_t *len)
 {
+    const char *pathname = NULL;
     BACNET_UNSIGNED_INTEGER size = 0;
 
     if (!copy->file_object) {
@@ -2324,8 +2325,11 @@ static bool sc_cert_copy_dst_load(
     *len = 0;
     size = bacfile_file_size(copy->file_instance);
     if (size == 0) {
-        /* an issuer slot with a File_Size of 0 holds no certificate */
-        return true;
+        /* An issuer slot with a File_Size of 0 holds no certificate. A file
+           that is not readable also has that size. */
+        pathname = bacfile_pathname(copy->file_instance);
+        return !pathname || bacfile_pathname_file_size(pathname, &size) ||
+            !bacfile_pathname_file_exists(pathname);
     }
     if ((uint32_t)size != size) {
         return false;
@@ -2652,8 +2656,12 @@ static bool sc_local_files_copy(
         if (copy[i].read_only) {
             copy[i].verify = sc_cert_copy_dst_load(
                 &copy[i], &copy[i].old_buf, &copy[i].old_len);
-            if (!copy[i].verify && (copy[i].issuer || copy[i].keep_data)) {
-                /* the datalink cannot start when this read fails */
+            if (!copy[i].verify &&
+                (copy[i].issuer || copy[i].keep_data || copy[i].file_object ||
+                 bacfile_pathname_file_exists(copy[i].dst))) {
+                /* The datalink cannot start when this read fails. The file
+                   can also be a link to a file that is written here. Only a
+                   missing file is not a failure. */
                 debug_log_fprintf(
                     DEBUG_LOG_ERROR, stderr,
                     "Certificate file %s cannot be read.\n", copy[i].dst);

@@ -922,6 +922,9 @@ void bacfile_local_file_size_callback_set(
 
 /**
  * @brief Sets the device-local callback function for file existence
+ *  The callback returns false only when the file is missing. It returns true
+ *  when it cannot check the pathname, for example in a directory without
+ *  access, because the file can then be a link to another file.
  * @param callback - function pointer to the callback
  */
 void bacfile_local_file_exists_callback_set(bool (*callback)(const char *))
@@ -1031,7 +1034,7 @@ bool bacfile_pathname_file_size(
  *  The size callback returns false for a missing file and for an
  *  unreadable file. This helper separates those two cases.
  * @param pathname - internal file system path and name
- * @return true if the file exists
+ * @return true if the file exists, or if the callback cannot rule it out
  */
 bool bacfile_pathname_file_exists(const char *pathname)
 {

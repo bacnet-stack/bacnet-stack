@@ -333,7 +333,8 @@ FILENAME_IDENTITY bacfile_path_identity(const char *path1, const char *path2)
  * @brief Reports whether a device-local file exists.
  *  A write-only file exists even when it cannot be opened for reading.
  * @param pathname - name of the file to test
- * @return true if the path exists and is a regular file
+ * @return true if the path is a regular file, or if the host does not allow
+ *  the path to be checked. false if the file is missing, or is not a file.
  */
 bool bacfile_port_local_file_exists(const char *pathname)
 {
@@ -343,7 +344,12 @@ bool bacfile_port_local_file_exists(const char *pathname)
         return false;
     }
 
-    return (stat(pathname, &file_stat) == 0) && S_ISREG(file_stat.st_mode);
+    if (stat(pathname, &file_stat) == 0) {
+        return S_ISREG(file_stat.st_mode);
+    }
+
+    /* no file can have a name that is too long */
+    return identity_hidden(errno) && (errno != ENAMETOOLONG);
 }
 
 /**
