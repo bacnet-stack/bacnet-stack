@@ -99,7 +99,6 @@ elseif(WIN32)
                         psapi.lib
                         iphlpapi.lib
                         crypt32.lib
-                        C:\\vcpkg\\installed\\x64-windows-custom\\lib\\zlib.lib
                         C:\\vcpkg\\installed\\x64-windows-custom\\lib\\uv.lib
                         kernel32.lib
                         user32.lib
@@ -115,10 +114,15 @@ elseif(WIN32)
 
 elseif(APPLE)
   message(STATUS "BACnet/SC node test: building for APPLE")
-  execute_process (
-         COMMAND bash -c "brew --prefix openssl"
-         OUTPUT_VARIABLE OPEN_SSL_DIR OUTPUT_STRIP_TRAILING_WHITESPACE
-  )
+  # use the same OpenSSL that libwebsockets was built with
+  if(OPENSSL_ROOT_DIR)
+    set(OPEN_SSL_DIR ${OPENSSL_ROOT_DIR})
+  else()
+    execute_process (
+           COMMAND bash -c "brew --prefix openssl"
+           OUTPUT_VARIABLE OPEN_SSL_DIR OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+  endif()
   include_directories(${OPEN_SSL_DIR}/include)
   add_compile_definitions(BACNET_PORT=bsd)
   find_package(libwebsockets CONFIG REQUIRED)

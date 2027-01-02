@@ -3,70 +3,102 @@ name: BACnet/SC macOS/BSD tests
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   job_bsc_tests_macos:
-    runs-on: macos-14-large
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
     - uses: actions/checkout@v7
     - name: Create Build Environment
       run: |
-        brew install openssl
-        brew install libwebsockets
+        brew install openssl@3 libuv
+        echo "LWS_PREFIX=$RUNNER_TEMP/lws" >> "$GITHUB_ENV"
+        echo "OPENSSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+        echo "LIBUV_PREFIX=$(brew --prefix libuv)" >> "$GITHUB_ENV"
+    - name: Restore libwebsockets
+      id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ env.LWS_PREFIX }}
+        # changing this workflow file rebuilds libwebsockets
+        key: bsc-macos-15-${{ runner.arch }}-${{ hashFiles('.github/workflows/bsc-tests-macos.yml') }}
+    - name: Build libwebsockets
+      # Homebrew's libwebsockets is a newer major version, built with OpenSSL 4.
+      # Use the same version as the linux and windows tests.
+      if: steps.cache.outputs.cache-hit != 'true'
+      run: |
+        git clone --depth 1 --branch v4.3-stable https://github.com/warmcat/libwebsockets.git "$RUNNER_TEMP/libwebsockets"
+        cd "$RUNNER_TEMP/libwebsockets"
+        cmake -B build -S . \
+          -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_INSTALL_PREFIX="$LWS_PREFIX" \
+          -DCMAKE_PREFIX_PATH="$LIBUV_PREFIX" \
+          -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
+          -DDISABLE_WERROR=ON \
+          -DLWS_WITHOUT_TESTAPPS=1 \
+          -DLWS_WITH_MINIMAL_EXAMPLES=0 \
+          -DLWS_MAX_SMP=32 \
+          -DLWS_WITH_LIBUV=ON
+        cmake --build build --parallel
+        cmake --install build
+    - name: Save libwebsockets
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ env.LWS_PREFIX }}
+        key: ${{ steps.cache.outputs.cache-primary-key }}
     - name: Build and run bsc_event test
+      timeout-minutes: 5
       run: |
         cd ./test/ports/bsd/bsc_event
-        mkdir build
-        cd build
-        cmake ..
-        make
-        ./test_bsc_event
+        cmake -B build -S .
+        cmake --build build --parallel
+        ./build/test_bsc_event
     - name: Build and run bvlc-sc test
+      timeout-minutes: 5
       run: |
         cd ./test/bacnet/datalink/bvlc-sc
-        mkdir build
-        cd build
-        cmake ..
-        make
-        ./test_bvlc-sc
+        cmake -B build -S .
+        cmake --build build --parallel
+        ./build/test_bvlc-sc
     - name: Build and run websockets test
+      timeout-minutes: 5
       run: |
         cd ./test/bacnet/datalink/websockets
-        mkdir build
-        cd build
-        cmake .. -DOPENSSL_ROOT_DIR=/usr/local/opt/openssl@3.0
-        make
-        ./test_websockets
+        cmake -B build -S . -DCMAKE_PREFIX_PATH="$LWS_PREFIX" -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX"
+        cmake --build build --parallel
+        ./build/test_websockets
     - name: Build and run bsc-socket test
+      timeout-minutes: 5
       run: |
         cd ./test/bacnet/datalink/bsc-socket
-        mkdir build
-        cd build
-        cmake ..
-        make
-        ./test_bsc-socket
+        cmake -B build -S . -DCMAKE_PREFIX_PATH="$LWS_PREFIX" -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX"
+        cmake --build build --parallel
+        ./build/test_bsc-socket
     - name: Build and run hub-sc test
+      timeout-minutes: 5
       run: |
         cd ./test/bacnet/datalink/hub-sc
-        mkdir build
-        cd build
-        cmake .. -DOPENSSL_ROOT_DIR=/usr/local/opt/openssl@3.0
-        make
-        ./test_hub-sc
-    - name: Build and run bsc-node test
+        cmake -B build -S . -DCMAKE_PREFIX_PATH="$LWS_PREFIX" -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX"
+        cmake --build build --parallel
+        ./build/test_hub-sc
+    - name: Build bsc-node test
+      timeout-minutes: 5
       run: |
         cd ./test/bacnet/datalink/bsc-node
-        mkdir build
-        cd build
-        cmake .. -DOPENSSL_ROOT_DIR=/usr/local/opt/openssl@3.0
-        make
+        cmake -B build -S . -DCMAKE_PREFIX_PATH="$LWS_PREFIX" -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX"
+        cmake --build build --parallel
         : # fixme: not completing on macOS
-        : # ./test_bsc-node
-    - name: Build and run bsc-datalink test
+        : # ./build/test_bsc-node
+    - name: Build bsc-datalink test
+      timeout-minutes: 5
       run: |
         cd ./test/bacnet/datalink/bsc-datalink
-        mkdir build
-        cd build
-        cmake .. -DOPENSSL_ROOT_DIR=/usr/local/opt/openssl@3.0
-        make
+        cmake -B build -S . -DCMAKE_PREFIX_PATH="$LWS_PREFIX" -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX"
+        cmake --build build --parallel
         : # fixme: not completing on macOS
-        : # ./test_bsc-datalink
+        : # ./build/test_bsc-datalink
