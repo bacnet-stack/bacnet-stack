@@ -2,6 +2,28 @@ name: BACnet/SC windows tests
 
 on:
   workflow_dispatch:
+  push:
+    # also keeps the dependency cache that pull requests share
+    branches:
+      - master
+  pull_request:
+    branches:
+      - '*'
+    paths:
+      - '.github/workflows/bsc-tests-windows.yml'
+      - 'ports/win32/bsc-event.c'
+      - 'ports/win32/websocket-*'
+      - 'ports/posix/bacfile-posix.*'
+      - 'src/bacnet/datalink/bsc/**'
+      - 'src/bacnet/basic/object/netport.*'
+      - 'src/bacnet/basic/object/sc_netport.*'
+      - 'src/bacnet/secure_connect.*'
+      - 'test/bacnet/datalink/bsc-*/**'
+      - 'test/bacnet/datalink/bvlc-sc/**'
+      - 'test/bacnet/datalink/hub-sc/**'
+      - 'test/bacnet/datalink/websockets/**'
+      - 'test/ports/win32/bsc_event/**'
+      - 'test/ztest/**'
 
 permissions:
   contents: read
