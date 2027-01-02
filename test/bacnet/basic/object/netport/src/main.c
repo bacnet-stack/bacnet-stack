@@ -1675,6 +1675,30 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_equal(
         memcmp(Test_Cert_Mem[1].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
 
+    /* An empty staged operational certificate does not replace the live
+       one, and the staged issuer certificate is not applied alone. */
+    n = bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
+    zassert_equal(n, sizeof(ca_old) - 1, NULL);
+    n = bacfile_write(ca_instance, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    zassert_true(bacfile_file_size_set(0, 0), NULL);
+    zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[0].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+    /* without a live operational certificate there is nothing to protect */
+    Test_Cert_Mem[0].len = 0;
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_new) - 1, NULL);
+    n = bacfile_pathname_write(active, new_cert, sizeof(new_cert) - 1);
+    zassert_equal(n, sizeof(new_cert) - 1, NULL);
+
     /* The disk becomes full while a longer issuer certificate replaces
        the active one. The shorter operational certificate was already
        written, and the issuer file uses the space that it released.

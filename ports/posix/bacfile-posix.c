@@ -382,7 +382,12 @@ size_t bacfile_posix_local_write_stream_data(
             (void)fseek(pFile, fileStartPosition, SEEK_SET);
         }
         bytes_written = fwrite(fileData, 1, fileDataLen, pFile);
-        fclose(pFile);
+        /* fclose() writes the buffered data, so it can lose the write */
+        if (fclose(pFile) != 0) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr, "Failed to write %s!\n", pathname);
+            bytes_written = 0;
+        }
     } else {
         debug_log_fprintf(
             DEBUG_LOG_DEBUG, stderr, "Failed to open %s for writing!\n",

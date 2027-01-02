@@ -562,6 +562,19 @@ static void test_local_record_and_size_set(void)
         zassert_true(chmod(local_file, 0600) == 0, NULL);
     }
 
+    /* a small write stays in the stdio buffer until fclose(), so a full
+       device reports the failure only from fclose() */
+    if (access("/dev/full", W_OK) == 0) {
+        zassert_equal(
+            bacfile_posix_local_write_stream_data(
+                "/dev/full", 0, (const uint8_t *)"lost", 4U),
+            0U, NULL);
+        zassert_equal(
+            bacfile_posix_local_write_stream_data(
+                "/dev/full", -1, (const uint8_t *)"lost", 4U),
+            0U, NULL);
+    }
+
     /* local file-size-set: error cases and success cases */
     zassert_true(
         bacfile_posix_local_file_size(local_file, &current_size), NULL);

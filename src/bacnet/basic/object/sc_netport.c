@@ -2018,6 +2018,8 @@ struct sc_cert_copy {
     uint8_t *old_buf;
     size_t new_len;
     size_t old_len;
+    /* an empty source must not replace a destination that has data */
+    bool keep_data;
     /* the destination did not exist before the copy */
     bool created;
     bool replace;
@@ -2183,6 +2185,12 @@ static bool sc_local_files_copy(
         }
         if (ok) {
             copy[i].created = !dst_exists;
+            if (copy[i].keep_data && (copy[i].new_len == 0) &&
+                (copy[i].old_len > 0)) {
+                ok = false;
+            }
+        }
+        if (ok) {
             same_bytes = (copy[i].new_len == copy[i].old_len) &&
                 ((copy[i].new_len == 0) ||
                  (memcmp(copy[i].new_buf, copy[i].old_buf, copy[i].new_len) ==
@@ -2274,6 +2282,10 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         }
         copy[count].src = to_active ? dirty : active;
         copy[count].dst = to_active ? active : dirty;
+        /* File_Size = 0 clears an issuer certificate. The datalink cannot
+           start without the operational certificate, so an empty staged
+           file does not replace it. */
+        copy[count].keep_data = to_active && (index == 0);
         count++;
     }
     ok = sc_local_files_copy(copy, count, !to_active, &changed);
