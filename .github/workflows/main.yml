@@ -109,3 +109,25 @@ jobs:
       shell: bash
       working-directory: build
       run: ./test_bacfile_init.exe
+
+  macos-file-identity:
+    # The other macOS jobs build the unit tests but do not run them.
+    # This suite uses ports/bsd/bacfile-init.c on macOS.
+    runs-on: macos-15
+    timeout-minutes: 10
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Show if the file system ignores case
+      run: diskutil info /System/Volumes/Data | grep -i 'personality'
+
+    - name: Build the file identity test
+      run: |
+        cmake -S test/bacnet/basic/sys/bstdiofs -B build \
+          -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+        cmake --build build
+
+    - name: Run the file identity test
+      working-directory: build
+      run: ./test_bstdiofs
