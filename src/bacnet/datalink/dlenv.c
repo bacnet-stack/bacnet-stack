@@ -989,6 +989,14 @@ void dlenv_network_port_bsc_init(uint32_t instance)
     debug_log_fprintf(
         DEBUG_LOG_DEBUG, stderr, "Certificate Key file path=%s\n",
         filename_key);
+    /* A leftover dirty file can be a link to a live file. Remove it before
+       a BACnet client can use the File objects. */
+    if (!Network_Port_SC_Certificate_Dirty_Files_Reset(instance)) {
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "Failed to replace the dirty certificate files!\n");
+        exit(1);
+    }
 
     if ((primary_hub_uri == NULL) && (failover_hub_uri == NULL) &&
         (direct_binding == NULL) && (hub_binding == NULL)) {

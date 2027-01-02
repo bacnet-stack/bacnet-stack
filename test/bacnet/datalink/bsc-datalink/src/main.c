@@ -18,6 +18,7 @@
 #include <direct.h>
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 #endif
 #include <zephyr/ztest.h>
@@ -2847,6 +2848,114 @@ static void test_sc_datalink_certificate_reload(void)
     bacfile_cleanup();
 }
 
+#if !defined(ZEPHYR_PLATFORM) && !defined(_WIN32)
+/**
+ * @brief Check that a file has the expected data
+ */
+static void verify_file(const char *pathname, const uint8_t *data, size_t size)
+{
+    static uint8_t buffer[8192];
+    BACNET_UNSIGNED_INTEGER file_size = 0;
+
+    zassert_true(bacfile_pathname_file_size(pathname, &file_size), NULL);
+    zassert_equal(file_size, size, NULL);
+    zassert_true(size <= sizeof(buffer), NULL);
+    zassert_equal(
+        bacfile_pathname_read(pathname, buffer, (uint32_t)size), size, NULL);
+    zassert_mem_equal(buffer, data, size, NULL);
+}
+
+/**
+ * @brief A leftover dirty file can be a link to a live file. The reset at
+ *  startup makes the dirty file independent and keeps the live files.
+ */
+static void test_sc_certificate_dirty_file_links(void)
+{
+    const char *active_ca_cert = FILE_PREFIX "active_ca_cert.pem";
+    const char *active_cert = FILE_PREFIX "active_cert.pem";
+    const char *dirty_cert = FILE_PREFIX "cert.pem";
+    const char *filename_key = FILE_PREFIX "key.pem";
+    const char *targets[2];
+    BACNET_SC_UUID uuid = { 0 };
+    BACNET_SC_VMAC_ADDRESS vmac = { 0 };
+    unsigned i;
+    int rc;
+
+    targets[0] = active_cert;
+    targets[1] = filename_key;
+    bacfile_init();
+    bacfile_posix_init();
+    netport_object_init(
+        SC_DATALINK_INSTANCE, ca_cert, sizeof(ca_cert), server_cert,
+        sizeof(server_cert), server_key, sizeof(server_key),
+        BSC_DATALINK_HUB_IFACE, BSC_DATALINK_DIRECT_IFACE, &uuid, &vmac, "", "",
+        false, false, true);
+    (void)unlink(active_cert);
+    bacfile_pathname_write(active_ca_cert, ca_cert, sizeof(ca_cert));
+    bacfile_pathname_write(active_cert, server_cert, sizeof(server_cert));
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Path_Set(
+            SC_DATALINK_INSTANCE, 0, active_ca_cert),
+        NULL);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Path_Set(
+            SC_DATALINK_INSTANCE, active_cert),
+        NULL);
+
+    /* symbolic link and hard link to the live PEM and to the private key */
+    for (i = 0; i < 4; i++) {
+        (void)unlink(dirty_cert);
+        if (i & 1) {
+            rc = link(targets[i / 2], dirty_cert);
+        } else {
+            /* a symbolic link is relative to its own directory */
+            rc = symlink(targets[i / 2] + strlen(FILE_PREFIX), dirty_cert);
+        }
+        zassert_equal(rc, 0, NULL);
+        zassert_true(
+            Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+            NULL);
+        zassert_true(
+            Network_Port_Changes_Pending_Set(SC_DATALINK_INSTANCE, false),
+            NULL);
+        zassert_false(Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
+        verify_file(dirty_cert, server_cert, sizeof(server_cert));
+        /* a write to the File object does not reach the live files */
+        zassert_equal(
+            bacfile_write(
+                BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE,
+                (const uint8_t *)"STAGED", 6),
+            6, NULL);
+        verify_file(active_cert, server_cert, sizeof(server_cert));
+        verify_file(filename_key, server_key, sizeof(server_key));
+    }
+
+    /* A client can leave a dirty file that is too large to back up. That
+       must not stop the next startup. */
+    zassert_equal(truncate(dirty_cert, 3000000), 0, NULL);
+    zassert_true(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    zassert_false(bacfile_pathname_file_exists(dirty_cert), NULL);
+    verify_file(active_cert, server_cert, sizeof(server_cert));
+
+    /* The live PEM can be a symbolic link to the dirty file. The reset
+       fails and does not lose the live certificate. */
+    (void)unlink(active_cert);
+    bacfile_pathname_write(dirty_cert, server_cert, sizeof(server_cert));
+    zassert_equal(
+        symlink(dirty_cert + strlen(FILE_PREFIX), active_cert), 0, NULL);
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    verify_file(active_cert, server_cert, sizeof(server_cert));
+    (void)unlink(active_cert);
+
+    Network_Port_Cleanup();
+    bacfile_cleanup();
+}
+#endif
+
 #if defined(CONFIG_ZTEST_NEW_API)
 static void *suite_setup(void)
 {
@@ -2880,5 +2989,10 @@ void test_main(void)
     ztest_run_test_suite(test_datalink_3);
     ztest_run_test_suite(test_datalink_4);
     ztest_run_test_suite(test_datalink_5);
+#if !defined(ZEPHYR_PLATFORM) && !defined(_WIN32)
+    ztest_test_suite(
+        test_datalink_6, ztest_unit_test(test_sc_certificate_dirty_file_links));
+    ztest_run_test_suite(test_datalink_6);
+#endif
 }
 #endif

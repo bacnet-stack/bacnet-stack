@@ -194,6 +194,8 @@ BACNET_STACK_EXPORT
 void Network_Port_SC_Certificate_File_Reload_Set(
     uint32_t object_instance, bool reload);
 BACNET_STACK_EXPORT
+bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance);
+BACNET_STACK_EXPORT
 int Network_Port_Issuer_Certificate_File_Encode(
     uint32_t object_instance, BACNET_ARRAY_INDEX index, uint8_t *apdu);
 

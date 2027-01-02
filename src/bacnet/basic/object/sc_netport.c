@@ -2281,6 +2281,156 @@ static bool sc_file_is_private_key(const char *pathname, const char *key)
 }
 
 /**
+ * @brief Get the active and dirty pathnames of one certificate slot.
+ * @param object_instance Network Port instance.
+ * @param index 0 is the operational certificate, 1..N are the issuers.
+ * @param active Receives the pathname of the live PEM.
+ * @param dirty Receives the pathname of the File object.
+ * @return true when the slot is configured.
+ */
+static bool sc_certificate_paths(
+    uint32_t object_instance,
+    uint8_t index,
+    const char **active,
+    const char **dirty)
+{
+    uint32_t file_instance = 0;
+
+    if (index == 0) {
+        file_instance =
+            Network_Port_Operational_Certificate_File(object_instance);
+        *active =
+            Network_Port_Operational_Certificate_File_Path(object_instance);
+    } else {
+        file_instance =
+            Network_Port_Issuer_Certificate_File(object_instance, index - 1);
+        *active = Network_Port_Issuer_Certificate_File_Path(
+            object_instance, index - 1);
+    }
+    *dirty = bacfile_pathname(file_instance);
+
+    /* 4194303 is unset (135-2024 Clause 12). Instance 0 is valid. */
+    return (file_instance != BACNET_MAX_INSTANCE) && *active &&
+        ((*active)[0] != '\0') && *dirty && ((*dirty)[0] != '\0');
+}
+
+/**
+ * @brief Remove one dirty file, and keep the protected files.
+ * @param dirty Dirty pathname.
+ * @param protect Live PEM and private key pathnames.
+ * @param count Number of protected pathnames.
+ * @return true when no dirty file remains and no protected file changed.
+ */
+static bool sc_dirty_file_remove(
+    const char *dirty, const char *const *protect, unsigned count)
+{
+    uint8_t *buf[SC_CERT_FILE_SLOTS + 1] = { NULL };
+    size_t len[SC_CERT_FILE_SLOTS + 1] = { 0 };
+    bool loaded[SC_CERT_FILE_SLOTS + 1] = { false };
+    uint8_t *dirty_buf = NULL;
+    uint8_t *check = NULL;
+    size_t dirty_len = 0;
+    size_t check_len = 0;
+    unsigned i = 0;
+    bool dirty_loaded = false;
+    bool all_loaded = true;
+    bool ok = false;
+
+    if (!bacfile_pathname_file_exists(dirty)) {
+        return true;
+    }
+    /* never remove a file that is a protected file by name */
+    if (filename_path_denied(dirty)) {
+        return false;
+    }
+    dirty_loaded = sc_local_file_load(
+        dirty, &dirty_buf, &dirty_len, NULL, false, SC_CERT_FILE_BACKUP_MAX);
+    for (i = 0; i < count; i++) {
+        loaded[i] = sc_local_file_load(
+            protect[i], &buf[i], &len[i], NULL, false, SC_CERT_FILE_BACKUP_MAX);
+        if (!loaded[i] && bacfile_pathname_file_exists(protect[i])) {
+            all_loaded = false;
+        }
+    }
+    /* A client can leave a dirty file that is too large to back up. It is
+       not a protected file when all of those files can be loaded, because
+       the same file gives the same result. Then no backup is necessary. */
+    ok = (dirty_loaded || all_loaded) && bacfile_pathname_file_delete(dirty);
+    if (ok) {
+        /* A protected pathname can be a symbolic link to the dirty file.
+           Then the data was only in the dirty file, so put it back. */
+        for (i = 0; ok && (i < count); i++) {
+            if (loaded[i]) {
+                ok = sc_local_file_load(
+                         protect[i], &check, &check_len, NULL, false,
+                         SC_CERT_FILE_BACKUP_MAX) &&
+                    (check_len == len[i]) &&
+                    ((check_len == 0) ||
+                     (memcmp(check, buf[i], check_len) == 0));
+                free(check);
+                check = NULL;
+            }
+        }
+        if (!ok && dirty_loaded) {
+            (void)sc_local_file_store(dirty, dirty_buf, dirty_len);
+        }
+    }
+    free(dirty_buf);
+    for (i = 0; i < count; i++) {
+        free(buf[i]);
+    }
+
+    return ok;
+}
+
+/**
+ * @brief Remove leftover dirty certificate files at startup.
+ *  A leftover dirty file can be a symbolic link or a hard link to the live
+ *  PEM or to the private key. A BACnet client could then read or write that
+ *  file through the File object. The next discard creates independent dirty
+ *  files from the live PEM files.
+ * @note Call this once before the first discard, after the certificate and
+ *  private key pathnames are set. Staged data does not survive a restart.
+ * @param object_instance Network Port instance.
+ * @return false when a dirty file cannot be replaced safely. The caller must
+ *  not give BACnet clients access to the File objects.
+ */
+bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance)
+{
+    const char *protect[SC_CERT_FILE_SLOTS + 1] = { NULL };
+    const char *active = NULL;
+    const char *dirty = NULL;
+    const char *key = NULL;
+    unsigned count = 0;
+    uint8_t index = 0;
+
+    key = Network_Port_Certificate_Key_File_Path(object_instance);
+    if (key && (key[0] != '\0')) {
+        protect[count++] = key;
+    }
+    for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
+        if (sc_certificate_paths(object_instance, index, &active, &dirty)) {
+            protect[count++] = active;
+        }
+    }
+    for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
+        if (!sc_certificate_paths(object_instance, index, &active, &dirty)) {
+            continue;
+        }
+        if (!sc_dirty_file_remove(dirty, protect, count)) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "Network Port %lu: dirty certificate file %s cannot be "
+                "replaced safely.\n",
+                (unsigned long)object_instance, dirty);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
  * @brief Copy between the dirty File objects and the active certificate paths.
  *  The copy is all-or-nothing across the operational and issuer files.
  * @param object_instance Network Port instance.
@@ -2294,7 +2444,6 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     struct sc_cert_copy copy[SC_CERT_FILE_SLOTS];
     unsigned count = 0;
     uint8_t index = 0;
-    uint32_t file_instance = 0;
     const char *active = NULL;
     const char *dirty = NULL;
     const char *key = NULL;
@@ -2303,21 +2452,7 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
 
     memset(copy, 0, sizeof(copy));
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
-        if (index == 0) {
-            file_instance =
-                Network_Port_Operational_Certificate_File(object_instance);
-            active =
-                Network_Port_Operational_Certificate_File_Path(object_instance);
-        } else {
-            file_instance = Network_Port_Issuer_Certificate_File(
-                object_instance, index - 1);
-            active = Network_Port_Issuer_Certificate_File_Path(
-                object_instance, index - 1);
-        }
-        dirty = bacfile_pathname(file_instance);
-        /* 4194303 is unset (135-2024 Clause 12). Instance 0 is valid. */
-        if ((file_instance == BACNET_MAX_INSTANCE) || !active ||
-            (active[0] == '\0') || !dirty || (dirty[0] == '\0')) {
+        if (!sc_certificate_paths(object_instance, index, &active, &dirty)) {
             continue;
         }
         /* One PEM file can hold the certificate and the private key. A
