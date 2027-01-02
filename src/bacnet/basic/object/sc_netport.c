@@ -2219,12 +2219,17 @@ static bool sc_cert_copy_dst_load(
 
     if (!copy->file_object) {
         return sc_local_file_load(
-            copy->dst, buf, len, NULL, false, SC_CERT_FILE_BACKUP_MAX);
+            copy->dst, buf, len, NULL, false,
+            copy->read_only ? UINT32_MAX : SC_CERT_FILE_BACKUP_MAX);
     }
     *buf = NULL;
     *len = 0;
     size = bacfile_file_size(copy->file_instance);
-    if ((size == 0) || (size > SC_CERT_FILE_BACKUP_MAX)) {
+    if (size == 0) {
+        /* an issuer slot with a File_Size of 0 holds no certificate */
+        return true;
+    }
+    if ((uint32_t)size != size) {
         return false;
     }
     *buf = calloc(1, (size_t)size);
@@ -2323,6 +2328,13 @@ static bool sc_local_files_copy(
         if (copy[i].read_only) {
             copy[i].verify = sc_cert_copy_dst_load(
                 &copy[i], &copy[i].old_buf, &copy[i].old_len);
+            if (!copy[i].verify && (copy[i].issuer || copy[i].keep_data)) {
+                /* the datalink cannot start when this read fails */
+                debug_log_fprintf(
+                    DEBUG_LOG_ERROR, stderr,
+                    "Certificate file %s cannot be read.\n", copy[i].dst);
+                ok = false;
+            }
             if (copy[i].issuer &&
                 sc_buffer_has_data(copy[i].old_buf, copy[i].old_len)) {
                 issuer_before = true;

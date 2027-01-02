@@ -2024,6 +2024,30 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[2].len, 0, NULL);
 
+    /* The datalink cannot start when it cannot read a configured issuer
+       certificate. The activation fails before a write, also when another
+       issuer certificate has data. */
+    n = bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
+    zassert_equal(n, sizeof(ca_old) - 1, NULL);
+    n = bacfile_pathname_write(ca_dirty, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    bacfile_file_size_callback_set(test_cert_other_size);
+    Network_Port_Changes_Pending_Set(instance, true);
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    bacfile_file_size_callback_set(test_cert_size);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[2].data, ca_old, sizeof(ca_old) - 1), 0, NULL);
+    /* an empty file is not a read failure */
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[2].data, ca_new, sizeof(ca_new) - 1), 0, NULL);
+    zassert_true(bacfile_pathname_file_size_set(ca_dirty, 0), NULL);
+
     /* The file that is used directly can be a link to the live file of the
        staged slot. Clearing that slot would clear both. */
     n = bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
