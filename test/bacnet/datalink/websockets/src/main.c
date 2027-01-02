@@ -1404,7 +1404,10 @@ static void fill_buf(uint8_t *buf, size_t bufsize, uint8_t shift)
 }
 
 static void check_connection(
-    uint8_t *issuer, size_t issuer_size, BSC_WEBSOCKET_EVENT expected)
+    const char *host,
+    uint8_t *issuer,
+    size_t issuer_size,
+    BSC_WEBSOCKET_EVENT expected)
 {
     BSC_WEBSOCKET_RET ret;
     static test_ctx_t cli_ctx;
@@ -1422,8 +1425,7 @@ static void check_connection(
     srv_ctx.ev = -1;
     srv_ctx.h = BSC_WEBSOCKET_INVALID_HANDLE;
     snprintf(
-        url, sizeof(url), "wss://%s:%d", BACNET_WEBSOCKET_SERVER_ADDR,
-        BACNET_WEBSOCKET_SERVER_PORT);
+        url, sizeof(url), "wss://%s:%d", host, BACNET_WEBSOCKET_SERVER_PORT);
 
     ret = bws_srv_start(
         BSC_WEBSOCKET_HUB_PROTOCOL, BACNET_WEBSOCKET_SERVER_PORT,
@@ -1488,7 +1490,9 @@ static void test_simple(void)
 {
     /* The server has CN=localhost and no IP SAN. By default an IP
        connection must still exchange data with this trusted server. */
-    check_connection(ca_cert, sizeof(ca_cert), BSC_WEBSOCKET_CONNECTED);
+    check_connection(
+        BACNET_WEBSOCKET_SERVER_ADDR, ca_cert, sizeof(ca_cert),
+        BSC_WEBSOCKET_CONNECTED);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
@@ -1499,7 +1503,11 @@ static void test_hostname_check_enabled(void)
 {
     /* The issuer is trusted, but 127.0.0.1 does not match localhost. */
     bws_cli_set_verify_hostname(true);
-    check_connection(ca_cert, sizeof(ca_cert), BSC_WEBSOCKET_DISCONNECTED);
+    check_connection(
+        BACNET_WEBSOCKET_SERVER_ADDR, ca_cert, sizeof(ca_cert),
+        BSC_WEBSOCKET_DISCONNECTED);
+    check_connection(
+        "localhost", ca_cert, sizeof(ca_cert), BSC_WEBSOCKET_CONNECTED);
     bws_cli_set_verify_hostname(false);
 }
 
@@ -1511,7 +1519,8 @@ static void test_untrusted_server(void)
 {
     /* Trust only the client certificate, leaving the server CA untrusted. */
     check_connection(
-        client_cert, sizeof(client_cert), BSC_WEBSOCKET_DISCONNECTED);
+        BACNET_WEBSOCKET_SERVER_ADDR, client_cert, sizeof(client_cert),
+        BSC_WEBSOCKET_DISCONNECTED);
 }
 
 #if defined(CONFIG_ZTEST_NEW_API)
