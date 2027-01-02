@@ -722,7 +722,9 @@ static void bacfile_data_changed(uint32_t object_instance)
 }
 
 /**
- * @brief Set the callback invoked after a successful File data write.
+ * @brief Set the callback invoked after File data changed.
+ *  A failed write can also change the data, for example when the disk is
+ *  full. The callback is then invoked although the write reports a failure.
  * @param callback - function pointer, or NULL to clear it
  */
 void bacfile_data_changed_callback_set(
@@ -802,6 +804,44 @@ static bool bacfile_stream_write_done(
 }
 
 /**
+ * @brief Write stream data, and tell the device when the data changed.
+ *  A failed write can truncate the file or write a part of the data, so it
+ *  also counts as a change. A failed erase counts only when the file size
+ *  is different.
+ * @param object_instance - object-instance number of the object
+ * @param pathname File path.
+ * @param position File start position.
+ * @param buffer Data to write.
+ * @param buffer_size Number of octets to write.
+ * @param written Receives the number of octets that the backend reported.
+ * @return true when the write completed.
+ */
+static bool bacfile_stream_write(
+    uint32_t object_instance,
+    const char *pathname,
+    int32_t position,
+    const uint8_t *buffer,
+    size_t buffer_size,
+    size_t *written)
+{
+    size_t size_before = 0;
+    bool done = false;
+
+    if (buffer_size == 0) {
+        size_before = bacfile_file_size_callback(pathname);
+    }
+    *written = bacfile_write_stream_data_callback(
+        pathname, position, buffer, buffer_size);
+    done = bacfile_stream_write_done(pathname, position, buffer_size, *written);
+    if (done || (buffer_size > 0) ||
+        (bacfile_file_size_callback(pathname) != size_before)) {
+        bacfile_data_changed(object_instance);
+    }
+
+    return done;
+}
+
+/**
  * @brief Write the entire file from a buffer
  * @param  object_instance - object-instance number of the object
  * @param  buffer - data store for the file
@@ -812,19 +852,15 @@ uint32_t bacfile_write(
     uint32_t object_instance, const uint8_t *buffer, uint32_t buffer_size)
 {
     const char *pathname = NULL;
-    long file_size = 0;
+    size_t file_size = 0;
 
     pathname = bacfile_pathname(object_instance);
     if (pathname) {
         if (bacfile_stream_capacity_exceeded(object_instance, 0, buffer_size)) {
             return 0;
         }
-        file_size = bacfile_write_stream_data_callback(
-            pathname, 0, buffer, buffer_size);
-        if (bacfile_stream_write_done(
-                pathname, 0, buffer_size, (size_t)file_size)) {
-            bacfile_data_changed(object_instance);
-        }
+        (void)bacfile_stream_write(
+            object_instance, pathname, 0, buffer, buffer_size, &file_size);
     }
 
     return (uint32_t)file_size;
@@ -845,7 +881,7 @@ uint32_t bacfile_write_offset(
     uint32_t buffer_size)
 {
     const char *pathname = NULL;
-    long file_size = 0;
+    size_t file_size = 0;
 
     pathname = bacfile_pathname(object_instance);
     if (pathname) {
@@ -853,12 +889,8 @@ uint32_t bacfile_write_offset(
                 object_instance, offset, buffer_size)) {
             return 0;
         }
-        file_size = bacfile_write_stream_data_callback(
-            pathname, offset, buffer, buffer_size);
-        if (bacfile_stream_write_done(
-                pathname, offset, buffer_size, (size_t)file_size)) {
-            bacfile_data_changed(object_instance);
-        }
+        (void)bacfile_stream_write(
+            object_instance, pathname, offset, buffer, buffer_size, &file_size);
     }
 
     return (uint32_t)file_size;
@@ -1223,6 +1255,7 @@ bool bacfile_file_size_set(
 {
     bool status = false;
     const char *pathname = NULL;
+    size_t size_before = 0;
     struct object_data *pObject;
 
     pObject = Keylist_Data(Object_List, object_instance);
@@ -1236,9 +1269,12 @@ bool bacfile_file_size_set(
                         (file_size > pObject->Capacity)) {
                         return false;
                     }
+                    size_before = bacfile_file_size_callback(pathname);
                     status = bacfile_file_size_set_callback(
                         pathname, (size_t)file_size);
-                    if (status) {
+                    /* a failed resize can also change the file */
+                    if (status ||
+                        (bacfile_file_size_callback(pathname) != size_before)) {
                         bacfile_data_changed(object_instance);
                     }
                 }
@@ -1890,23 +1926,16 @@ bool bacfile_write_stream_data(BACNET_ATOMIC_WRITE_FILE_DATA *data)
                 octetstring_length(&data->fileData[0]))) {
             return false;
         }
-        status = true;
         /* note: If 'File Start Position' parameter has the special
            value -1, then the write operation shall be treated
            as an append to the current end of file.
            If the 'File Start Position' parameter is 0,
            open the file as a clean slate. */
-        bytes_written = bacfile_write_stream_data_callback(
-            pathname, data->type.stream.fileStartPosition,
+        status = bacfile_stream_write(
+            data->object_instance, pathname,
+            data->type.stream.fileStartPosition,
             octetstring_value(&data->fileData[0]),
-            octetstring_length(&data->fileData[0]));
-        if (bacfile_stream_write_done(
-                pathname, data->type.stream.fileStartPosition,
-                octetstring_length(&data->fileData[0]), bytes_written)) {
-            bacfile_data_changed(data->object_instance);
-        } else {
-            status = false;
-        }
+            octetstring_length(&data->fileData[0]), &bytes_written);
     }
 
     return status;
@@ -1922,6 +1951,7 @@ bool bacfile_write_record_data(const BACNET_ATOMIC_WRITE_FILE_DATA *data)
 {
     const char *pathname = NULL;
     bool found = false;
+    bool attempted = false;
     size_t i = 0;
 
     if (!data) {
@@ -1941,6 +1971,7 @@ bool bacfile_write_record_data(const BACNET_ATOMIC_WRITE_FILE_DATA *data)
             value -1, then the write operation shall be treated
             as an append to the current end of file. */
         for (i = 0; i < data->type.record.returnedRecordCount; i++) {
+            attempted = true;
             if (!bacfile_write_record_data_callback(
                     pathname, data->type.record.fileStartRecord, i,
                     octetstring_value_const(&data->fileData[i]),
@@ -1950,7 +1981,8 @@ bool bacfile_write_record_data(const BACNET_ATOMIC_WRITE_FILE_DATA *data)
             }
         }
     }
-    if (found) {
+    /* a failed write can also change the file */
+    if (found || attempted) {
         bacfile_data_changed(data->object_instance);
     }
 

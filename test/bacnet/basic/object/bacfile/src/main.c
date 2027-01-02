@@ -1196,6 +1196,44 @@ static void test_BACnet_File_Pathname_Local_and_Denied(void)
     bacfile_cleanup();
 }
 
+/* a full disk: the write opens and truncates the file, and then fails */
+static size_t test_local_write_truncate(
+    const char *pathname, int32_t pos, const uint8_t *buffer, size_t len)
+{
+    (void)pathname;
+    (void)pos;
+    (void)buffer;
+    (void)len;
+    Local_File_Len = 0;
+
+    return 0;
+}
+
+static bool test_local_size_set_damage(const char *pathname, size_t file_size)
+{
+    (void)pathname;
+    (void)file_size;
+    Local_File_Len = 1;
+
+    return false;
+}
+
+static bool test_local_record_write_fail(
+    const char *pathname,
+    int32_t start,
+    size_t index,
+    const uint8_t *buffer,
+    size_t len)
+{
+    (void)pathname;
+    (void)start;
+    (void)index;
+    (void)buffer;
+    (void)len;
+
+    return false;
+}
+
 static unsigned Data_Changed_Count;
 
 static void test_data_changed(uint32_t object_instance)
@@ -1205,7 +1243,8 @@ static void test_data_changed(uint32_t object_instance)
 }
 
 /**
- * @brief A successful file write invokes the data-changed callback.
+ * @brief A file write invokes the data-changed callback, also when it fails
+ *  after it started.
  */
 #if defined(CONFIG_ZTEST_NEW_API)
 ZTEST(bacfile_tests, test_BACnet_File_Data_Changed)
@@ -1260,6 +1299,46 @@ static void test_BACnet_File_Data_Changed(void)
     zassert_true(bacfile_file_size_set(object_instance, 0), NULL);
     zassert_equal(Data_Changed_Count, 4, NULL);
     zassert_equal(Local_File_Len, 0, NULL);
+
+    /* A failed write can change the file. The device must know that. */
+    zassert_true(bacfile_write_stream_data(&awf), NULL);
+    zassert_equal(Data_Changed_Count, 5, NULL);
+    bacfile_write_stream_data_callback_set(test_local_write_truncate);
+    zassert_false(bacfile_write_stream_data(&awf), NULL);
+    zassert_equal(Data_Changed_Count, 6, NULL);
+    zassert_equal(Local_File_Len, 0, NULL);
+    zassert_equal(
+        bacfile_write(object_instance, cert, sizeof(cert) - 1), 0, NULL);
+    zassert_equal(Data_Changed_Count, 7, NULL);
+    zassert_equal(
+        bacfile_write_offset(object_instance, 1, cert, sizeof(cert) - 1), 0,
+        NULL);
+    zassert_equal(Data_Changed_Count, 8, NULL);
+    /* nothing is written for zero octets after the start of the file */
+    zassert_equal(bacfile_write_offset(object_instance, 1, cert, 0), 0, NULL);
+    zassert_equal(Data_Changed_Count, 8, NULL);
+    bacfile_write_stream_data_callback_set(test_local_write_stream);
+    /* a failed resize is a change only when the size is different */
+    zassert_true(bacfile_write_stream_data(&awf), NULL);
+    zassert_equal(Data_Changed_Count, 9, NULL);
+    zassert_false(bacfile_file_size_set(object_instance, 5), NULL);
+    zassert_equal(Data_Changed_Count, 9, NULL);
+    bacfile_file_size_set_callback_set(test_local_size_set_damage);
+    zassert_false(bacfile_file_size_set(object_instance, 5), NULL);
+    zassert_equal(Data_Changed_Count, 10, NULL);
+    /* a write that is refused before it starts is not a change */
+    bacfile_read_only_set(object_instance, true);
+    zassert_false(bacfile_write_stream_data(&awf), NULL);
+    zassert_equal(Data_Changed_Count, 10, NULL);
+    bacfile_read_only_set(object_instance, false);
+    /* a failed record write */
+    bacfile_write_record_data_callback_set(test_local_record_write_fail);
+    awf.access = FILE_RECORD_ACCESS;
+    awf.type.record.fileStartRecord = 0;
+    awf.type.record.returnedRecordCount = 1;
+    zassert_false(bacfile_write_record_data(&awf), NULL);
+    zassert_equal(Data_Changed_Count, 11, NULL);
+    bacfile_write_record_data_callback_set(NULL);
     bacfile_file_size_set_callback_set(NULL);
 
     bacfile_data_changed_callback_set(NULL);
