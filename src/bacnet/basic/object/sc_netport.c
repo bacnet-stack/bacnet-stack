@@ -2034,6 +2034,8 @@ struct sc_cert_copy {
     bool keep_data;
     /* one of the entries with this flag must keep data */
     bool issuer;
+    /* the destination data is known, and is checked after the last write */
+    bool verify;
     /* the destination did not exist before the copy */
     bool created;
     bool replace;
@@ -2230,7 +2232,52 @@ sc_direct_issuer_has_data(uint32_t file_instance, const char *active)
 }
 
 /**
+ * @brief Check all destinations after the last write.
+ *  Two pathnames can name one file, for example through a hard link. Then a
+ *  later write also changes a destination that was already written, or one
+ *  that is not written.
+ * @param copy Array of source and destination pairs.
+ * @param count Number of entries in copy.
+ * @return true when each destination holds the expected data.
+ */
+static bool sc_cert_copy_verify(const struct sc_cert_copy *copy, unsigned count)
+{
+    const uint8_t *expected = NULL;
+    size_t expected_len = 0;
+    uint8_t *check = NULL;
+    size_t check_len = 0;
+    unsigned i = 0;
+    bool ok = true;
+
+    for (i = 0; ok && (i < count); i++) {
+        if (!copy[i].verify) {
+            continue;
+        }
+        expected = copy[i].replace ? copy[i].new_buf : copy[i].old_buf;
+        expected_len = copy[i].replace ? copy[i].new_len : copy[i].old_len;
+        ok = sc_local_file_load(
+                 copy[i].dst, &check, &check_len, NULL, false,
+                 SC_CERT_FILE_BACKUP_MAX) &&
+            (check_len == expected_len) &&
+            ((check_len == 0) || (memcmp(check, expected, check_len) == 0));
+        free(check);
+        check = NULL;
+        if (!ok) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "Certificate file %s was changed by the write of another "
+                "certificate file.\n",
+                copy[i].dst);
+        }
+    }
+
+    return ok;
+}
+
+/**
  * @brief Copy a set of local files all-or-nothing.
+ *  An entry with the same source and destination is not written. It must
+ *  keep its data.
  *  Every source is read before any destination changes. A failed write
  *  restores the destinations that were already modified, and removes
  *  the destinations that did not exist before the copy.
@@ -2266,6 +2313,14 @@ static bool sc_local_files_copy(
     }
     for (i = 0; ok && (i < count); i++) {
         if (strcmp(copy[i].src, copy[i].dst) == 0) {
+            copy[i].verify = sc_local_file_load(
+                copy[i].dst, &copy[i].old_buf, &copy[i].old_len, NULL, false,
+                SC_CERT_FILE_BACKUP_MAX);
+            if (copy[i].issuer &&
+                sc_buffer_has_data(copy[i].old_buf, copy[i].old_len)) {
+                issuer_before = true;
+                issuer_after = true;
+            }
             continue;
         }
         ok = sc_local_file_load(
@@ -2317,6 +2372,7 @@ static bool sc_local_files_copy(
                 copy[i].replace = true;
                 copy[i].changed = !same_bytes;
             }
+            copy[i].verify = true;
         }
     }
     if (ok && issuer_before && !issuer_after) {
@@ -2332,6 +2388,9 @@ static bool sc_local_files_copy(
         }
         copy[i].written = true;
         ok = sc_local_file_store(copy[i].dst, copy[i].new_buf, copy[i].new_len);
+    }
+    if (ok) {
+        ok = sc_cert_copy_verify(copy, count);
     }
     if (ok) {
         for (i = 0; i < count; i++) {
@@ -2581,24 +2640,28 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     const char *dirty = NULL;
     const char *key = NULL;
     uint32_t file_instance = 0;
-    bool staged = false;
-    bool direct_issuer = false;
     bool changed = false;
     bool ok = false;
 
     memset(copy, 0, sizeof(copy));
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
-        staged = sc_certificate_paths(object_instance, index, &active, &dirty);
-        if ((index > 0) && (!staged || (strcmp(active, dirty) == 0))) {
-            /* the datalink uses this issuer File object directly */
-            file_instance = Network_Port_Issuer_Certificate_File(
-                object_instance, index - 1);
-            if ((file_instance != BACNET_MAX_INSTANCE) &&
-                sc_direct_issuer_has_data(file_instance, active)) {
-                direct_issuer = true;
+        if (!sc_certificate_paths(object_instance, index, &active, &dirty)) {
+            if (to_active && (index > 0)) {
+                file_instance = Network_Port_Issuer_Certificate_File(
+                    object_instance, index - 1);
+                if ((file_instance != BACNET_MAX_INSTANCE) &&
+                    sc_direct_issuer_has_data(file_instance, active)) {
+                    /* The datalink uses this issuer file directly. It is
+                       not copied, and it must keep its data. */
+                    if (!active || (active[0] == '\0')) {
+                        active = dirty;
+                    }
+                    copy[count].src = active;
+                    copy[count].dst = active;
+                    copy[count].issuer = true;
+                    count++;
+                }
             }
-        }
-        if (!staged) {
             continue;
         }
         /* One PEM file can hold the certificate and the private key. A
@@ -2633,10 +2696,6 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         copy[count].keep_data = to_active && (index == 0);
         copy[count].issuer = to_active && (index > 0);
         count++;
-    }
-    for (index = 0; direct_issuer && (index < count); index++) {
-        /* another issuer certificate stays in use */
-        copy[index].issuer = false;
     }
     ok = sc_local_files_copy(copy, count, !to_active, &changed);
     if (!ok) {
