@@ -2242,6 +2242,45 @@ static bool sc_local_files_copy(
 }
 
 /**
+ * @brief Check whether a certificate file is also the private key file.
+ *  Two pathnames can name the same file, for example through "./", letter
+ *  case, a symbolic link, or a hard link. The same file always has the same
+ *  bytes, so this function compares the data and not only the pathnames.
+ *  That works with every file backend, and it also finds a copy of a
+ *  combined certificate and key file.
+ * @param pathname Certificate file, active or dirty.
+ * @param key Private key file, or NULL.
+ * @return true when the files are the same or hold the same data.
+ */
+static bool sc_file_is_private_key(const char *pathname, const char *key)
+{
+    uint8_t *file_buf = NULL;
+    uint8_t *key_buf = NULL;
+    size_t file_len = 0;
+    size_t key_len = 0;
+    bool same = false;
+
+    if (!key || (key[0] == '\0')) {
+        return false;
+    }
+    if (strcmp(pathname, key) == 0) {
+        return true;
+    }
+    if (sc_local_file_load(
+            key, &key_buf, &key_len, NULL, false, SC_CERT_FILE_BACKUP_MAX) &&
+        sc_local_file_load(
+            pathname, &file_buf, &file_len, NULL, false,
+            SC_CERT_FILE_BACKUP_MAX)) {
+        same = (key_len > 0) && (key_len == file_len) &&
+            (memcmp(key_buf, file_buf, key_len) == 0);
+    }
+    free(key_buf);
+    free(file_buf);
+
+    return same;
+}
+
+/**
  * @brief Copy between the dirty File objects and the active certificate paths.
  *  The copy is all-or-nothing across the operational and issuer files.
  * @param object_instance Network Port instance.
@@ -2285,7 +2324,7 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
            discard would copy the key into the readable dirty file, and an
            activation would overwrite the key. */
         key = Network_Port_Certificate_Key_File_Path(object_instance);
-        if (key && (strcmp(active, key) == 0)) {
+        if (sc_file_is_private_key(active, key)) {
             debug_log_fprintf(
                 DEBUG_LOG_ERROR, stderr,
                 "Network Port %lu: certificate file %s is also the private "
@@ -2296,7 +2335,9 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         /* The dirty pathname can match another protected file, such as the
            private key. The device-local file API skips the denied paths,
            so refuse that file here before any copy. */
-        if ((strcmp(dirty, active) != 0) && filename_path_denied(dirty)) {
+        if ((strcmp(dirty, active) != 0) &&
+            (filename_path_denied(dirty) ||
+             sc_file_is_private_key(dirty, key))) {
             debug_log_fprintf(
                 DEBUG_LOG_ERROR, stderr,
                 "Network Port %lu: certificate file %s is a protected file.\n",

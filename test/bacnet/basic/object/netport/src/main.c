@@ -1223,6 +1223,9 @@ static struct test_cert_mem Test_Cert_Mem[TEST_CERT_MEM_MAX];
 static const char *Test_Cert_Write_Fail;
 /* octets that all files can use together, or 0 for no limit */
 static size_t Test_Cert_Space;
+/* a second pathname of the file Test_Cert_Mem[Test_Cert_Alias_Index] */
+static const char *Test_Cert_Alias;
+static unsigned Test_Cert_Alias_Index;
 
 static struct test_cert_mem *test_cert_mem_find(const char *pathname)
 {
@@ -1230,6 +1233,9 @@ static struct test_cert_mem *test_cert_mem_find(const char *pathname)
 
     if (!pathname) {
         return NULL;
+    }
+    if (Test_Cert_Alias && (strcmp(Test_Cert_Alias, pathname) == 0)) {
+        return &Test_Cert_Mem[Test_Cert_Alias_Index];
     }
     for (i = 0; i < TEST_CERT_MEM_MAX; i++) {
         if (Test_Cert_Mem[i].name &&
@@ -1400,6 +1406,7 @@ static void test_network_port_sc_certificate_dirty_file(void)
     Test_Cert_Mem[3].name = ca_dirty;
     Test_Cert_Write_Fail = NULL;
     Test_Cert_Space = 0;
+    Test_Cert_Alias = NULL;
     filename_denied_path_clear();
     Network_Port_Init();
     zassert_true(Network_Port_Object_Instance_Number_Set(0, instance), NULL);
@@ -1793,6 +1800,43 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_true(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[0].len, sizeof(key) - 1, NULL);
     zassert_equal(memcmp(Test_Cert_Mem[0].data, key, sizeof(key) - 1), 0, NULL);
+
+    /* A different pathname, such as a hard link, can name the same file.
+       The key is protected when it is an alias of the active file. */
+    Test_Cert_Alias = "certs/key-link.pem";
+    Test_Cert_Alias_Index = 0;
+    zassert_true(
+        Network_Port_Certificate_Key_File_Path_Set(instance, Test_Cert_Alias),
+        NULL);
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[1].len, sizeof(old_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[1].data, old_cert, sizeof(old_cert) - 1), 0, NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(key) - 1, NULL);
+    zassert_equal(memcmp(Test_Cert_Mem[0].data, key, sizeof(key) - 1), 0, NULL);
+    /* the key is protected when it is an alias of the dirty file */
+    Test_Cert_Alias_Index = 1;
+    n = bacfile_pathname_write(active, new_cert, sizeof(new_cert) - 1);
+    zassert_equal(n, sizeof(new_cert) - 1, NULL);
+    n = bacfile_pathname_write(Test_Cert_Alias, key, sizeof(key) - 1);
+    zassert_equal(n, sizeof(key) - 1, NULL);
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[1].len, sizeof(key) - 1, NULL);
+    zassert_equal(memcmp(Test_Cert_Mem[1].data, key, sizeof(key) - 1), 0, NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    Test_Cert_Alias = NULL;
+    /* the discard succeeds when the key is not one of these files */
+    zassert_true(
+        Network_Port_Certificate_Key_File_Path_Set(instance, NULL), NULL);
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[1].len, sizeof(new_cert) - 1, NULL);
 
     bacfile_posix_init();
     bacfile_cleanup();
