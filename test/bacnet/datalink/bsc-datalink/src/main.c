@@ -2741,6 +2741,7 @@ ZTEST(test_datalink_5, test_sc_datalink_certificate_reload)
 static void test_sc_datalink_certificate_reload(void)
 #endif
 {
+    const uint32_t other_port = SC_DATALINK_INSTANCE + 1;
     /* The fixture files are the staged (dirty) files. These active files
        have their own names, because an active path is denied to the File
        objects for the rest of the test run. */
@@ -2822,6 +2823,18 @@ static void test_sc_datalink_certificate_reload(void)
     bsc_maintenance_timer(1);
     verify_datalink_vmac(&vmac2);
 
+    /* This datalink serves the first port only. A reload request of another
+       port does not restart it, and stays pending for its own datalink. */
+    if (Network_Port_Count() > 1) {
+        zassert_true(
+            Network_Port_Object_Instance_Number_Set(1, other_port), NULL);
+        zassert_true(Network_Port_Type_Set(other_port, PORT_TYPE_BSC), NULL);
+        Network_Port_SC_Certificate_File_Reload_Set(other_port, true);
+        bsc_maintenance_timer(1);
+        verify_datalink_vmac(&vmac2);
+        zassert_true(Network_Port_SC_Certificate_File_Reload(other_port), NULL);
+    }
+
     /* a failed init leaves the reload pending, and each timer call retries */
     zassert_true(bacfile_pathname_file_size_set(filename_key, 0), NULL);
     activate_operational_cert(server_cert, sizeof(server_cert));
@@ -2842,6 +2855,9 @@ static void test_sc_datalink_certificate_reload(void)
     zassert_false(
         Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
     verify_datalink_vmac(&vmac3);
+    if (Network_Port_Count() > 1) {
+        zassert_true(Network_Port_SC_Certificate_File_Reload(other_port), NULL);
+    }
 
     bsc_cleanup();
     Network_Port_Cleanup();
