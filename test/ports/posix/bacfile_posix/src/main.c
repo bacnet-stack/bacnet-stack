@@ -611,6 +611,28 @@ static void test_local_record_and_size_set(void)
     zassert_true(bacfile_posix_local_file_sync("./bacfile_sync_dir.txt"), NULL);
     zassert_true(bacfile_posix_local_file_delete("bacfile_sync_dir.txt"), NULL);
 
+    /* A new name is stored in the directory, so a failed directory sync is
+       a failure. The super user can read each directory. */
+    if (geteuid() != 0) {
+        /* remove the files of a run that failed */
+        (void)chmod("bacfile_sync", 0700);
+        (void)unlink("bacfile_sync/a.txt");
+        (void)rmdir("bacfile_sync");
+        zassert_equal(mkdir("bacfile_sync", 0700), 0, NULL);
+        zassert_equal(
+            bacfile_posix_local_write_stream_data(
+                "bacfile_sync/a.txt", 0, (const uint8_t *)"x", 1),
+            1U, NULL);
+        zassert_true(bacfile_posix_local_file_sync("bacfile_sync/a.txt"), NULL);
+        zassert_equal(chmod("bacfile_sync", 0300), 0, NULL);
+        zassert_false(
+            bacfile_posix_local_file_sync("bacfile_sync/a.txt"), NULL);
+        zassert_equal(chmod("bacfile_sync", 0700), 0, NULL);
+        zassert_true(
+            bacfile_posix_local_file_delete("bacfile_sync/a.txt"), NULL);
+        zassert_equal(rmdir("bacfile_sync"), 0, NULL);
+    }
+
     /* local rename keeps the file, and fails for a missing file */
     zassert_false(
         bacfile_posix_local_file_rename(NULL, "local_renamed.txt"), NULL);

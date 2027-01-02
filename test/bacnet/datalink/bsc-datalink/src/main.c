@@ -3063,7 +3063,7 @@ static void test_sc_certificate_dirty_file_links(void)
     }
 
     /* The process can stop while the activation writes the live files. The
-       next startup completes the activation before it removes the dirty
+       next startup restores the live files before it removes the dirty
        files. */
     (void)unlink(dirty_cert);
     bacfile_pathname_write(dirty_cert, new_data, sizeof(new_data));
@@ -3086,29 +3086,24 @@ static void test_sc_certificate_dirty_file_links(void)
     verify_file(dirty_cert, new_data, sizeof(new_data));
     verify_file(dirty_ca_cert, new_ca, sizeof(new_ca));
     bacfile_posix_init();
-    /* A client can write the dirty files after the failed activation. The
-       startup does not activate that data, because no client asked for it. */
-    bacfile_pathname_write(dirty_cert, server_cert, sizeof(server_cert));
-    bacfile_pathname_write(dirty_ca_cert, ca_cert, sizeof(ca_cert));
     Network_Port_SC_Certificate_File_Reload_Set(SC_DATALINK_INSTANCE, false);
     zassert_true(
         Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
         NULL);
-    verify_file(active_cert, new_data, sizeof(new_data));
-    verify_file(active_ca_cert, new_ca, sizeof(new_ca));
+    verify_file(active_cert, server_cert, sizeof(server_cert));
+    verify_file(active_ca_cert, ca_cert, sizeof(ca_cert));
     zassert_false(bacfile_pathname_file_exists(dirty_cert), NULL);
     zassert_false(bacfile_pathname_file_exists(dirty_ca_cert), NULL);
     /* the datalink did not start yet, so a reload is not necessary */
     zassert_false(
         Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE), NULL);
-    /* the next startup does not activate staged data */
-    bacfile_pathname_write(dirty_cert, server_cert, sizeof(server_cert));
+    /* the next startup does not restore them again */
+    bacfile_pathname_write(active_cert, new_data, sizeof(new_data));
     zassert_true(
         Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
         NULL);
     verify_file(active_cert, new_data, sizeof(new_data));
     bacfile_pathname_write(active_cert, server_cert, sizeof(server_cert));
-    bacfile_pathname_write(active_ca_cert, ca_cert, sizeof(ca_cert));
     bacfile_pathname_write(dirty_cert, server_cert, sizeof(server_cert));
     bacfile_pathname_write(dirty_ca_cert, ca_cert, sizeof(ca_cert));
 

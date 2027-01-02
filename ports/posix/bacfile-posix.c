@@ -149,7 +149,7 @@ static bool posix_path_sync(const char *pathname)
     int fd = open(pathname, O_RDONLY);
 
     if (fd >= 0) {
-        status = (fsync(fd) == 0) || (errno == EINVAL);
+        status = (fsync(fd) == 0) || (errno == EINVAL) || (errno == ENOTSUP);
         (void)close(fd);
     }
 
@@ -180,8 +180,7 @@ bool bacfile_posix_local_file_sync(const char *pathname)
     }
 #ifdef BACNET_FILE_POSIX_FSYNC
     status = posix_path_sync(pathname);
-    /* A new name is stored in the directory. Not each file system can sync
-       a directory, so that is not a failure. */
+    /* a new name is stored in the directory */
     name = strrchr(pathname, '/');
     len = name ? (size_t)(name - pathname) + 1U : 0U;
     dir = calloc(1, len + 2U);
@@ -191,8 +190,10 @@ bool bacfile_posix_local_file_sync(const char *pathname)
         } else {
             dir[0] = '.';
         }
-        (void)posix_path_sync(dir);
+        status = posix_path_sync(dir) && status;
         free(dir);
+    } else {
+        status = false;
     }
 #elif defined(_WIN32)
     pFile = fopen(pathname, "rb+");
