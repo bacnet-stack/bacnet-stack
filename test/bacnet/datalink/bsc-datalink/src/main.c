@@ -3124,6 +3124,7 @@ static void test_sc_certificate_dirty_file_links(void)
     struct stat stat_after = { 0 };
     char aside[64] = { 0 };
     char long_name[300] = { 0 };
+    char long_dirty[320] = { 0 };
     const uint8_t new_data[] = { 'N', 'E', 'W' };
     const uint8_t new_ca[] = { 'N', 'E', 'W', '-', 'C', 'A' };
     unsigned i;
@@ -3507,6 +3508,48 @@ static void test_sc_certificate_dirty_file_links(void)
         NULL);
     zassert_false(bacfile_pathname_file_exists(dirty_cert), NULL);
     zassert_true(bacfile_pathname_file_exists(active_cert), NULL);
+
+    /* The active pathname can have the largest length that a port accepts.
+       The pathname of its dirty file is then longer. */
+    memset(long_name, 0, sizeof(long_name));
+    memset(long_name, 'd', 220);
+    memcpy(long_name, FILE_PREFIX, strlen(FILE_PREFIX));
+    (void)mkdir(long_name, 0700);
+    memset(&long_name[220], 'n', BACNET_SC_CERT_FILE_PATH_SIZE - 1 - 220);
+    long_name[220] = '/';
+    bacfile_pathname_write(long_name, server_cert, sizeof(server_cert));
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Path_Set(
+            SC_DATALINK_INSTANCE, long_name),
+        NULL);
+    snprintf(long_dirty, sizeof(long_dirty), "%s.1234.dirty", long_name);
+    zassert_true(
+        bacfile_pathname_set(
+            BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, long_dirty),
+        NULL);
+    for (i = 0; i < 2; i++) {
+        zassert_true(
+            Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+            NULL);
+        zassert_false(bacfile_pathname_file_exists(long_dirty), NULL);
+        zassert_true(
+            Network_Port_Changes_Pending_Set(SC_DATALINK_INSTANCE, true), NULL);
+        Network_Port_Changes_Pending_Discard(SC_DATALINK_INSTANCE);
+        zassert_false(Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
+        verify_file(long_dirty, server_cert, sizeof(server_cert));
+    }
+    (void)unlink(long_dirty);
+    (void)unlink(long_name);
+    long_name[220] = 0;
+    (void)rmdir(long_name);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Path_Set(
+            SC_DATALINK_INSTANCE, active_cert),
+        NULL);
+    zassert_true(
+        bacfile_pathname_set(
+            BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, dirty_cert),
+        NULL);
 
     /* A live PEM, a private key, or a directly loaded file of another port
        can also be a link to the dirty file. The reset and the discard of this

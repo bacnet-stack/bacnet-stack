@@ -475,7 +475,8 @@ static bool filename_path_denied_match(
         /* nothing shows that the files are different */
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
-            "Path is too long or malformed to compare with denied path: %s\n",
+            "Path is malformed, so it cannot be compared with denied path: "
+            "%s\n",
             pathname);
         return true;
     }
@@ -497,31 +498,61 @@ static bool filename_path_denied_match(
 }
 
 /**
+ * @brief Normalize a pathname of any length.
+ * @param pathname Pathname to normalize.
+ * @param buffer Buffer for a pathname that fits into it.
+ * @param buffer_size Size of buffer.
+ * @param storage Receives memory for a longer pathname, or NULL. The caller
+ *  frees it.
+ * @return normalized pathname, or NULL if it has no normalized form.
+ */
+static const char *filename_path_normalize_any(
+    const char *pathname, char *buffer, size_t buffer_size, char **storage)
+{
+    const size_t size = strlen(pathname) + 2U;
+
+    *storage = NULL;
+    if (filename_path_normalize(pathname, buffer, buffer_size)) {
+        return buffer;
+    }
+    if (size <= buffer_size) {
+        return NULL;
+    }
+    *storage = calloc(1, size);
+    if (*storage && filename_path_normalize(pathname, *storage, size)) {
+        return *storage;
+    }
+
+    return NULL;
+}
+
+/**
  * @brief Check whether a pathname matches an explicitly denied path.
  *  Remains active even when BACNET_FILE_PATH_RESTRICTED is 0.
  * @param pathname Pathname to check.
- * @return true if pathname is explicitly denied, or if it is too long or
- *  malformed to compare with a denied path, false otherwise.
+ * @return true if pathname is explicitly denied, or if it is malformed and
+ *  cannot be compared with a denied path, false otherwise.
  */
 bool filename_path_denied(const char *pathname)
 {
     char buffer[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
+    char *storage = NULL;
     const char *normalized = NULL;
     size_t i;
+    bool status = false;
 
-    if (!pathname || (pathname[0] == '\0')) {
+    if (!pathname || (pathname[0] == '\0') || (Denied_Path_Count == 0)) {
         return false;
     }
-    if (filename_path_normalize(pathname, buffer, sizeof(buffer))) {
-        normalized = buffer;
+    normalized =
+        filename_path_normalize_any(pathname, buffer, sizeof(buffer), &storage);
+    for (i = 0; !status && (i < Denied_Path_Count); i++) {
+        status =
+            filename_path_denied_match(pathname, normalized, Denied_Paths[i]);
     }
-    for (i = 0; i < Denied_Path_Count; i++) {
-        if (filename_path_denied_match(pathname, normalized, Denied_Paths[i])) {
-            return true;
-        }
-    }
+    free(storage);
 
-    return false;
+    return status;
 }
 
 /**
@@ -535,29 +566,25 @@ bool filename_path_denied(const char *pathname)
  */
 bool filename_path_denied_name(const char *pathname)
 {
+    char buffer[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
     char denied[BACNET_FILE_ALLOWED_DIR_LEN_MAX];
-    char *name = NULL;
-    size_t size = 0;
+    char *storage = NULL;
+    const char *normalized = NULL;
     size_t i = 0;
     bool status = false;
 
     if (!pathname || (pathname[0] == '\0') || (Denied_Path_Count == 0)) {
         return false;
     }
-    /* a file name at the limit of the file system is longer than a denied
-       path, and is not denied for that reason */
-    size = strlen(pathname) + 2U;
-    name = calloc(1, size);
-    if (!name || !filename_path_normalize(pathname, name, size)) {
-        free(name);
-        return true;
-    }
+    normalized =
+        filename_path_normalize_any(pathname, buffer, sizeof(buffer), &storage);
+    status = !normalized;
     for (i = 0; !status && (i < Denied_Path_Count); i++) {
         status =
             !filename_path_normalize(Denied_Paths[i], denied, sizeof(denied)) ||
-            filename_path_text_equal(name, denied);
+            filename_path_text_equal(normalized, denied);
     }
-    free(name);
+    free(storage);
 
     return status;
 }

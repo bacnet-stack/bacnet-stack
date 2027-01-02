@@ -253,8 +253,8 @@ static void testFilenameAllowedDirs(void)
 #endif
     filename_denied_path_clear();
 
-    /* a request that is too long to normalize is denied, unless the platform
-       knows that it names a different file */
+    /* a request that is longer than a denied path is also normalized. It is
+       denied, unless the platform knows that it names a different file. */
     (void)strcpy(long_path, "certs/");
     (void)memset(&long_path[6], 'd', 250);
     (void)strcpy(&long_path[256], "/../server_key.pem");
@@ -268,9 +268,14 @@ static void testFilenameAllowedDirs(void)
     zassert_false(filename_path_denied_name("certs/server_cert.pem"), NULL);
     zassert_false(filename_path_denied_name(NULL), NULL);
     zassert_false(filename_path_denied_name(""), NULL);
+    /* a different name is not denied because of its length, but a malformed
+       one is */
     (void)strcpy(&long_path[256], ".pem");
-    zassert_true(filename_path_denied(long_path), NULL);
+    zassert_false(filename_path_denied(long_path), NULL);
     zassert_false(filename_path_denied_name(long_path), NULL);
+    (void)strcpy(&long_path[256], "\x01.pem");
+    zassert_true(filename_path_denied(long_path), NULL);
+    zassert_true(filename_path_denied_name(long_path), NULL);
     (void)strcpy(&long_path[256], "/../server_key.pem");
     filename_path_identity_callback_set(test_different_cb);
     zassert_true(filename_path_denied_name("certs/server_key.pem"), NULL);
