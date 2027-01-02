@@ -2696,6 +2696,17 @@ static void test_sc_datalink_failed_requests(void)
 }
 
 #if !defined(ZEPHYR_PLATFORM) && !defined(_WIN32)
+static void *receive_thread(void *arg)
+{
+    BACNET_ADDRESS src = { 0 };
+    static uint8_t pdu[BVLC_SC_NPDU_SIZE_CONF];
+
+    /* returns immediately when the datalink is stopped */
+    (void)bsc_receive(&src, pdu, sizeof(pdu), 20000);
+
+    return arg;
+}
+
 static void *reload_thread(void *arg)
 {
     bsc_maintenance_timer(1);
@@ -2873,20 +2884,42 @@ static void test_sc_datalink_certificate_reload(void)
     }
 
 #if !defined(ZEPHYR_PLATFORM) && !defined(_WIN32)
+    /* A reload does not wait for the timeout of a receiver. The receiver is
+       in its wait after this time. */
+    {
+        pthread_t receiver;
+        time_t start = time(NULL);
+
+        zassert_equal(
+            pthread_create(&receiver, NULL, receive_thread, NULL), 0, NULL);
+        usleep(100000);
+        Network_Port_SC_Certificate_File_Reload_Set(SC_DATALINK_INSTANCE, true);
+        bsc_maintenance_timer(1);
+        zassert_false(
+            Network_Port_SC_Certificate_File_Reload(SC_DATALINK_INSTANCE),
+            NULL);
+        zassert_equal(pthread_join(receiver, NULL), 0, NULL);
+        zassert_true((time(NULL) - start) < 10, NULL);
+    }
+
     /* A shutdown from another thread can occur at each step of the reload.
        The datalink stays stopped after it. */
     for (i = 0; i < 20; i++) {
         pthread_t thread;
+        pthread_t receiver;
 
         bsc_cleanup();
         zassert_true(bsc_init(NULL), NULL);
         Network_Port_SC_Certificate_File_Reload_Set(SC_DATALINK_INSTANCE, true);
+        zassert_equal(
+            pthread_create(&receiver, NULL, receive_thread, NULL), 0, NULL);
         zassert_equal(
             pthread_create(&thread, NULL, reload_thread, NULL), 0, NULL);
         usleep((useconds_t)i * 200);
         bsc_cleanup();
         verify_datalink_vmac(NULL);
         zassert_equal(pthread_join(thread, NULL), 0, NULL);
+        zassert_equal(pthread_join(receiver, NULL), 0, NULL);
         bsc_maintenance_timer(1);
         verify_datalink_vmac(NULL);
     }

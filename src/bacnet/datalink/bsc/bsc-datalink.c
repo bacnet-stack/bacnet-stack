@@ -46,6 +46,8 @@ static bool bsc_reload_restart = false;
 /* One thread starts, stops, or reloads the datalink. Only that thread changes
    bsc_datalink_state and bsc_reload_restart. */
 static bool bsc_lifecycle_busy = false;
+/* number of threads that wait for bsc_data_event in bsc_receive() */
+static unsigned bsc_receivers = 0;
 static BSC_EVENT *bsc_event = NULL;
 static BSC_EVENT *bsc_data_event = NULL;
 
@@ -274,8 +276,15 @@ static void bsc_stop(void)
         bsc_node_stop(bsc_node);
         bws_dispatch_unlock();
         bsc_event_wait(bsc_event);
-        bsc_event_wait(bsc_data_event);
         bws_dispatch_lock();
+        /* The event must exist until the last receiver has returned from its
+           wait. Signal it again for a receiver that started to wait late. */
+        while (bsc_receivers > 0) {
+            bsc_event_signal(bsc_data_event);
+            bws_dispatch_unlock();
+            bsc_wait_ms(BSC_LIFECYCLE_WAIT_MS);
+            bws_dispatch_lock();
+        }
         bsc_deinit_resources();
         (void)bsc_node_deinit(bsc_node);
         bsc_node_conf_cleanup(&bsc_conf);
@@ -398,9 +407,11 @@ uint16_t bsc_receive(
 
     if (bsc_datalink_state == BSC_DATALINK_STATE_STARTED) {
         if (FIFO_Count(&bsc_fifo) <= sizeof(npdu16_len)) {
+            bsc_receivers++;
             bws_dispatch_unlock();
             bsc_event_timedwait(bsc_data_event, timeout_ms);
             bws_dispatch_lock();
+            bsc_receivers--;
         }
 
         if (bsc_datalink_state == BSC_DATALINK_STATE_STARTED &&
