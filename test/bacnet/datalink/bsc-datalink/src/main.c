@@ -3094,6 +3094,18 @@ static bool file_size_no_access(const char *pathname, size_t *file_size)
     return bacfile_stdio_local_file_size(pathname, file_size);
 }
 
+/* the last name that a dirty file with a long name got */
+static char File_Renamed[320];
+
+static bool file_rename_name(const char *pathname, const char *new_pathname)
+{
+    if (strlen(pathname) > BACNET_FILE_NAME_LEN_MAX) {
+        snprintf(File_Renamed, sizeof(File_Renamed), "%s", new_pathname);
+    }
+
+    return bacfile_stdio_local_file_rename(pathname, new_pathname);
+}
+
 static bool file_exists_no_access(const char *pathname)
 {
     if (strcmp(pathname, File_No_Access) == 0) {
@@ -3549,6 +3561,38 @@ static void test_sc_certificate_dirty_file_links(void)
         Network_Port_Operational_Certificate_File_Path_Set(
             SC_DATALINK_INSTANCE, active_cert),
         NULL);
+    zassert_true(
+        bacfile_pathname_set(
+            BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, dirty_cert),
+        NULL);
+
+    /* Two processes can have dirty files with long names that are different
+       only in the device instance. The names during a reset are different. */
+    bacfile_local_file_rename_callback_set(file_rename_name);
+    memset(long_dirty, 0, sizeof(long_dirty));
+    memset(long_dirty, 'n', strlen(FILE_PREFIX) + BACNET_FILE_NAME_LEN_MAX);
+    memcpy(long_dirty, FILE_PREFIX, strlen(FILE_PREFIX));
+    for (i = 0; i < 2; i++) {
+        memcpy(
+            &long_dirty[strlen(long_dirty) - 11],
+            (i == 0) ? ".1234.dirty" : ".1235.dirty", 11);
+        bacfile_pathname_write(long_dirty, ca_cert, sizeof(ca_cert));
+        zassert_true(
+            bacfile_pathname_set(
+                BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, long_dirty),
+            NULL);
+        File_Renamed[0] = 0;
+        zassert_true(
+            Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+            NULL);
+        zassert_false(bacfile_pathname_file_exists(long_dirty), NULL);
+        zassert_equal(strlen(File_Renamed), strlen(long_dirty), NULL);
+        if (i == 0) {
+            memcpy(long_name, File_Renamed, sizeof(long_name));
+        }
+    }
+    zassert_not_equal(strcmp(long_name, File_Renamed), 0, NULL);
+    bacfile_port_init();
     zassert_true(
         bacfile_pathname_set(
             BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE, dirty_cert),

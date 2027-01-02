@@ -2473,6 +2473,46 @@ sc_apply_mark_load(const char *mark, uint8_t **buffer, size_t *length)
 }
 
 /**
+ * @brief Add a suffix to a dirty pathname.
+ *  A filename that is too long for the suffix is made shorter. Two long
+ *  filenames can then be the same, for example when only the device instance
+ *  at the end is different. So that name also has a checksum of the complete
+ *  filename.
+ * @param dirty Dirty pathname.
+ * @param suffix Suffix to add.
+ * @return allocated pathname, or NULL.
+ */
+static char *sc_dirty_pathname_suffix(const char *dirty, const char *suffix)
+{
+    /* ".", and 8 hexadecimal digits */
+    char id[10] = { 0 };
+    const size_t suffix_len = strlen(suffix);
+    size_t len =
+        filename_length_limit(dirty, BACNET_FILE_NAME_LEN_MAX - suffix_len);
+    const char *name = NULL;
+    char *pathname = NULL;
+    size_t size = 0;
+
+    if (dirty[len] != '\0') {
+        name = &dirty[filename_length_limit(dirty, 0)];
+        (void)snprintf(
+            id, sizeof(id), ".%08lx",
+            (unsigned long)sc_apply_mark_checksum(
+                (const uint8_t *)name, strlen(name)));
+        len = filename_length_limit(
+            dirty, BACNET_FILE_NAME_LEN_MAX - suffix_len - strlen(id));
+    }
+    size = len + strlen(id) + suffix_len + 1;
+    pathname = calloc(1, size);
+    if (pathname) {
+        memcpy(pathname, dirty, len);
+        (void)snprintf(&pathname[len], size - len, "%s%s", id, suffix);
+    }
+
+    return pathname;
+}
+
+/**
  * @brief Make the pathname of the file that marks an incomplete activation.
  * @param dirty Dirty pathname of the first staged slot.
  * @param exists Set to true when an activation is not complete.
@@ -2481,18 +2521,13 @@ sc_apply_mark_load(const char *mark, uint8_t **buffer, size_t *length)
  */
 static char *sc_apply_mark_pathname(const char *dirty, bool *exists)
 {
-    const size_t suffix_size = sizeof(SC_CERT_FILE_APPLY_SUFFIX);
-    const size_t len = filename_length_limit(
-        dirty, BACNET_FILE_NAME_LEN_MAX - (suffix_size - 1));
     enum sc_apply_mark_state state = SC_APPLY_MARK_NONE;
     uint8_t *buf = NULL;
     size_t buf_len = 0;
-    char *mark = calloc(1, len + suffix_size);
+    char *mark = sc_dirty_pathname_suffix(dirty, SC_CERT_FILE_APPLY_SUFFIX);
 
     *exists = false;
     if (mark) {
-        memcpy(mark, dirty, len);
-        memcpy(&mark[len], SC_CERT_FILE_APPLY_SUFFIX, suffix_size);
         state = sc_apply_mark_load(mark, &buf, &buf_len);
         free(buf);
         *exists = (state == SC_APPLY_MARK_COMPLETE);
@@ -2918,9 +2953,9 @@ static bool sc_certificate_paths(
         ((*active)[0] != '\0') && *dirty && ((*dirty)[0] != '\0');
 }
 
-/* A dirty file gets this suffix, and one digit, while the reset checks the
-   live files. */
-#define SC_CERT_FILE_RESET_SUFFIX ".reset"
+/* A dirty file gets this suffix while the reset checks the live files. The
+   last character can be each digit. */
+#define SC_CERT_FILE_RESET_SUFFIX ".reset0"
 
 /**
  * @brief Make the first name for a renamed dirty file. The last character is
@@ -2930,20 +2965,7 @@ static bool sc_certificate_paths(
  */
 static char *sc_dirty_file_aside_first(const char *dirty)
 {
-    const size_t suffix_len = sizeof(SC_CERT_FILE_RESET_SUFFIX) - 1;
-    /* leave space in the filename for the suffix and the digit */
-    const size_t len = filename_length_limit(
-        dirty, BACNET_FILE_NAME_LEN_MAX - (suffix_len + 1));
-    /* the suffix, the digit, and the terminator */
-    char *aside = calloc(1, len + suffix_len + 2);
-
-    if (aside) {
-        memcpy(aside, dirty, len);
-        memcpy(&aside[len], SC_CERT_FILE_RESET_SUFFIX, suffix_len);
-        aside[len + suffix_len] = '0';
-    }
-
-    return aside;
+    return sc_dirty_pathname_suffix(dirty, SC_CERT_FILE_RESET_SUFFIX);
 }
 
 /**
