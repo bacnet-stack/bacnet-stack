@@ -2875,6 +2875,27 @@ static bool file_delete_fail(const char *pathname)
     return false;
 }
 
+/* a pathname that the callbacks below report as not accessible */
+static const char *File_No_Access;
+
+static bool file_size_no_access(const char *pathname, size_t *file_size)
+{
+    if (strcmp(pathname, File_No_Access) == 0) {
+        return false;
+    }
+
+    return bacfile_posix_local_file_size(pathname, file_size);
+}
+
+static bool file_exists_no_access(const char *pathname)
+{
+    if (strcmp(pathname, File_No_Access) == 0) {
+        return false;
+    }
+
+    return bacfile_posix_local_file_exists(pathname);
+}
+
 /**
  * @brief A leftover dirty file can be a link to a live file. The reset at
  *  startup makes the dirty file independent and keeps the live files.
@@ -3003,6 +3024,27 @@ static void test_sc_certificate_dirty_file_links(void)
         Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
         NULL);
     verify_file(active_cert, server_cert, sizeof(server_cert));
+
+    /* A live PEM that is not accessible also looks like a missing file. The
+       reset cannot know that it is not a link, so it keeps the dirty file. */
+    File_No_Access = active_cert;
+    bacfile_local_file_size_callback_set(file_size_no_access);
+    bacfile_local_file_exists_callback_set(file_exists_no_access);
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    bacfile_posix_init();
+    verify_file(active_cert, server_cert, sizeof(server_cert));
+    (void)unlink(active_cert);
+
+    /* a live PEM that is too large to back up is not the small dirty file */
+    bacfile_pathname_write(active_cert, server_cert, sizeof(server_cert));
+    zassert_equal(truncate(active_cert, 3000000), 0, NULL);
+    zassert_true(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    zassert_false(bacfile_pathname_file_exists(dirty_cert), NULL);
+    zassert_true(bacfile_pathname_file_exists(active_cert), NULL);
     (void)unlink(active_cert);
 
     Network_Port_Cleanup();

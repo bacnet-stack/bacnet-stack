@@ -2539,7 +2539,9 @@ static bool sc_dirty_file_remove(
     uint8_t *check = NULL;
     size_t dirty_len = 0;
     size_t check_len = 0;
+    BACNET_UNSIGNED_INTEGER size = 0;
     unsigned i = 0;
+    bool readable = true;
     bool dirty_loaded = false;
     bool all_loaded = true;
     bool ok = false;
@@ -2548,24 +2550,39 @@ static bool sc_dirty_file_remove(
     if (filename_path_denied(dirty)) {
         return false;
     }
-    if (!bacfile_pathname_file_exists(dirty)) {
-        /* A symbolic link to a missing file also looks like a missing file.
-           Remove the link, or a write would create the link target. */
-        return bacfile_pathname_file_delete(dirty);
-    }
-    dirty_loaded = sc_local_file_load(
-        dirty, &dirty_buf, &dirty_len, NULL, false, SC_CERT_FILE_BACKUP_MAX);
-    for (i = 0; i < count; i++) {
+    /* A protected pathname can be a link to the dirty file. That is not
+       known when the protected file cannot be read. A file that is not
+       accessible also looks like a missing file, so do not use the
+       existence check here. The datalink cannot start without these files. */
+    for (i = 0; readable && (i < count); i++) {
         loaded[i] = sc_local_file_load(
             protect[i], &buf[i], &len[i], NULL, false, SC_CERT_FILE_BACKUP_MAX);
-        if (!loaded[i] && bacfile_pathname_file_exists(protect[i])) {
+        if (!loaded[i]) {
             all_loaded = false;
+            readable = bacfile_pathname_file_size(protect[i], &size) &&
+                (size > SC_CERT_FILE_BACKUP_MAX);
         }
     }
-    /* A client can leave a dirty file that is too large to back up. It is
-       not a protected file when all of those files can be loaded, because
-       the same file gives the same result. Then no backup is necessary. */
-    ok = (dirty_loaded || all_loaded) && bacfile_pathname_file_delete(dirty);
+    if (!readable) {
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "A live certificate or key file cannot be read, so %s is kept.\n",
+            dirty);
+    } else if (!bacfile_pathname_file_exists(dirty)) {
+        /* A symbolic link to a missing file also looks like a missing file.
+           Remove the link, or a write would create the link target. */
+        ok = bacfile_pathname_file_delete(dirty);
+    } else {
+        dirty_loaded = sc_local_file_load(
+            dirty, &dirty_buf, &dirty_len, NULL, false,
+            SC_CERT_FILE_BACKUP_MAX);
+        /* A client can leave a dirty file that is too large to back up. It
+           is not a protected file when all of those files can be loaded,
+           because the same file gives the same result. Then no backup is
+           necessary. */
+        ok =
+            (dirty_loaded || all_loaded) && bacfile_pathname_file_delete(dirty);
+    }
     if (ok) {
         /* A protected pathname can be a symbolic link to the dirty file.
            Then the data was only in the dirty file, so put it back. */
