@@ -2939,6 +2939,7 @@ static void test_sc_certificate_dirty_file_links(void)
     BACNET_SC_VMAC_ADDRESS vmac = { 0 };
     struct stat stat_before = { 0 };
     struct stat stat_after = { 0 };
+    char aside[64] = { 0 };
     unsigned i;
     int rc;
 
@@ -3089,6 +3090,30 @@ static void test_sc_certificate_dirty_file_links(void)
         NULL);
     bacfile_posix_init();
     verify_file(dirty_cert, server_key, sizeof(server_key));
+
+    /* An interrupted reset can leave a renamed file, and a live file can be a
+       link to it. The reset does not remove it, and uses another name. */
+    for (i = 0; i < 10; i++) {
+        snprintf(aside, sizeof(aside), "%s.reset%u", dirty_cert, i);
+        bacfile_pathname_write(aside, server_cert, sizeof(server_cert));
+        if (i == 0) {
+            (void)unlink(active_cert);
+            zassert_equal(
+                symlink(aside + strlen(FILE_PREFIX), active_cert), 0, NULL);
+        }
+        bacfile_pathname_write(dirty_cert, server_key, sizeof(server_key));
+        /* the reset fails when no name is free */
+        zassert_equal(
+            Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+            i < 9, NULL);
+        zassert_equal(bacfile_pathname_file_exists(dirty_cert), i == 9, NULL);
+        verify_file(active_cert, server_cert, sizeof(server_cert));
+        verify_file(aside, server_cert, sizeof(server_cert));
+    }
+    for (i = 0; i < 10; i++) {
+        snprintf(aside, sizeof(aside), "%s.reset%u", dirty_cert, i);
+        (void)unlink(aside);
+    }
 
     /* also when the live file is too large to compare */
     (void)unlink(active_cert);

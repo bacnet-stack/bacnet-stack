@@ -2522,8 +2522,46 @@ static bool sc_certificate_paths(
         ((*active)[0] != '\0') && *dirty && ((*dirty)[0] != '\0');
 }
 
-/* A dirty file gets this suffix while the reset checks the live files. */
+/* A dirty file gets this suffix, and one digit, while the reset checks the
+   live files. */
 #define SC_CERT_FILE_RESET_SUFFIX ".reset"
+
+/**
+ * @brief Make a pathname for the renamed dirty file that no file has.
+ *  An interrupted reset can leave a renamed file, and a live pathname can be
+ *  a link to it. So never replace or remove an existing file.
+ * @param dirty Dirty pathname.
+ * @return allocated pathname, or NULL when no name is free.
+ */
+static char *sc_dirty_file_aside(const char *dirty)
+{
+    const size_t len = strlen(dirty);
+    const size_t suffix_len = sizeof(SC_CERT_FILE_RESET_SUFFIX) - 1;
+    char *aside = NULL;
+    char digit = '0';
+
+    /* the suffix, the digit, and the terminator */
+    aside = calloc(1, len + suffix_len + 2);
+    if (!aside) {
+        return NULL;
+    }
+    memcpy(aside, dirty, len);
+    memcpy(&aside[len], SC_CERT_FILE_RESET_SUFFIX, suffix_len);
+    for (digit = '0'; digit <= '9'; digit++) {
+        aside[len + suffix_len] = digit;
+        if (!filename_path_denied(aside) &&
+            !bacfile_pathname_file_exists(aside)) {
+            return aside;
+        }
+    }
+    debug_log_fprintf(
+        DEBUG_LOG_ERROR, stderr,
+        "No free name to rename %s. Remove the old %s%s files.\n", dirty, dirty,
+        SC_CERT_FILE_RESET_SUFFIX);
+    free(aside);
+
+    return NULL;
+}
 
 /**
  * @brief Check that a protected file still has the same data.
@@ -2574,7 +2612,6 @@ static bool sc_dirty_file_remove(
     size_t len[SC_CERT_FILE_SLOTS + 1] = { 0 };
     BACNET_UNSIGNED_INTEGER size = 0;
     char *aside = NULL;
-    size_t aside_size = 0;
     unsigned i = 0;
     bool readable = true;
     bool ok = false;
@@ -2596,8 +2633,6 @@ static bool sc_dirty_file_remove(
             len[i] = (size_t)size;
         }
     }
-    aside_size = strlen(dirty) + sizeof(SC_CERT_FILE_RESET_SUFFIX);
-    aside = calloc(1, aside_size);
     if (!readable) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
@@ -2607,16 +2642,9 @@ static bool sc_dirty_file_remove(
         /* A symbolic link to a missing file also looks like a missing file.
            Remove the link, or a write would create the link target. */
         ok = bacfile_pathname_file_delete(dirty);
-    } else if (aside) {
-        memcpy(aside, dirty, strlen(dirty));
-        memcpy(
-            &aside[strlen(dirty)], SC_CERT_FILE_RESET_SUFFIX,
-            sizeof(SC_CERT_FILE_RESET_SUFFIX));
-        /* An interrupted reset can leave this file. All live files are
-           readable, so it does not hold the only data of a live file. */
-        ok = !filename_path_denied(aside) &&
-            bacfile_pathname_file_delete(aside) &&
-            bacfile_pathname_file_rename(dirty, aside);
+    } else {
+        aside = sc_dirty_file_aside(dirty);
+        ok = aside && bacfile_pathname_file_rename(dirty, aside);
         if (ok) {
             for (i = 0; ok && (i < count); i++) {
                 ok = sc_protected_file_same(protect[i], buf[i], len[i]);
