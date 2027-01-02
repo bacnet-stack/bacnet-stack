@@ -2149,6 +2149,32 @@ sc_local_file_store(const char *pathname, const uint8_t *buf, size_t len)
 }
 
 /**
+ * @brief Check whether PEM data holds a private key block.
+ *  The label of each private key type ends with the same text, for example
+ *  "-----BEGIN RSA PRIVATE KEY-----".
+ * @param buf File data.
+ * @param len Number of bytes in buf.
+ * @return true when the data holds a private key block.
+ */
+static bool sc_buffer_has_private_key(const uint8_t *buf, size_t len)
+{
+    static const char label[] = "PRIVATE KEY-----";
+    const size_t label_len = sizeof(label) - 1;
+    size_t i = 0;
+
+    if (!buf) {
+        return false;
+    }
+    for (i = 0; (i + label_len) <= len; i++) {
+        if (memcmp(&buf[i], label, label_len) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
  * @brief Copy a set of local files all-or-nothing.
  *  Every source is read before any destination changes. A failed write
  *  restores the destinations that were already modified, and removes
@@ -2188,6 +2214,17 @@ static bool sc_local_files_copy(
         ok = sc_local_file_load(
             copy[i].src, &copy[i].new_buf, &copy[i].new_len, NULL, false,
             SC_CERT_FILE_COPY_MAX);
+        if (ok && sc_buffer_has_private_key(copy[i].new_buf, copy[i].new_len)) {
+            /* A discard would put the key into the readable dirty file. An
+               activation would make a live file that the next startup
+               discard refuses. */
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "Certificate file %s holds a private key. Store the key in "
+                "a separate file.\n",
+                copy[i].src);
+            ok = false;
+        }
         if (ok) {
             /* Discard keeps an oversized dirty file in the backup so a
                later write failure can restore those staged bytes. */

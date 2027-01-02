@@ -1396,6 +1396,11 @@ static void test_network_port_sc_certificate_dirty_file(void)
     uint32_t ca_instance = 0;
     const uint8_t old_cert[] = "OLD-CERT";
     const uint8_t new_cert[] = "NEW-CERT-DATA";
+    const char *const key_labels[] = { "PRIVATE KEY", "RSA PRIVATE KEY",
+                                       "EC PRIVATE KEY",
+                                       "ENCRYPTED PRIVATE KEY" };
+    char combined[96] = { 0 };
+    size_t i = 0;
     BSC_NODE_CONF conf;
     uint8_t read_buf[32] = { 0 };
     uint32_t n = 0;
@@ -1852,6 +1857,39 @@ static void test_network_port_sc_certificate_dirty_file(void)
     Network_Port_Changes_Pending_Discard(instance);
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[1].len, sizeof(new_cert) - 1, NULL);
+
+    /* A combined PEM can hold the key that is also in a separate key file.
+       The files are different, so discard looks for the key in the data. */
+    for (i = 0; i < ARRAY_SIZE(key_labels); i++) {
+        snprintf(
+            combined, sizeof(combined),
+            "CERT\n-----BEGIN %s-----\nAA\n-----END %s-----\n", key_labels[i],
+            key_labels[i]);
+        n = bacfile_pathname_write(
+            active, (const uint8_t *)combined, (uint32_t)strlen(combined));
+        zassert_equal(n, strlen(combined), NULL);
+        n = bacfile_pathname_write(dirty, old_cert, sizeof(old_cert) - 1);
+        zassert_equal(n, sizeof(old_cert) - 1, NULL);
+        Network_Port_Changes_Pending_Discard(instance);
+        zassert_true(Network_Port_Changes_Pending(instance), NULL);
+        zassert_equal(Test_Cert_Mem[1].len, sizeof(old_cert) - 1, NULL);
+        zassert_equal(
+            memcmp(Test_Cert_Mem[1].data, old_cert, sizeof(old_cert) - 1), 0,
+            NULL);
+        /* A staged PEM with a key does not become the live file, because
+           the next startup would refuse it. A discard removes it. */
+        n = bacfile_pathname_write(active, new_cert, sizeof(new_cert) - 1);
+        zassert_equal(n, sizeof(new_cert) - 1, NULL);
+        n = bacfile_pathname_write(
+            dirty, (const uint8_t *)combined, (uint32_t)strlen(combined));
+        zassert_equal(n, strlen(combined), NULL);
+        Network_Port_Changes_Pending_Activate(instance);
+        zassert_true(Network_Port_Changes_Pending(instance), NULL);
+        zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+        Network_Port_Changes_Pending_Set(instance, false);
+        zassert_false(Network_Port_Changes_Pending(instance), NULL);
+        zassert_equal(Test_Cert_Mem[1].len, sizeof(new_cert) - 1, NULL);
+    }
 
     /* The datalink loads the live certificate and not the staged one, for
        each protocol revision. */
