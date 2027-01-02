@@ -2380,39 +2380,113 @@ static bool sc_cert_copy_verify(const struct sc_cert_copy *copy, unsigned count)
     return ok;
 }
 
-/* An activation makes this file before it writes the first live file, and
-   removes it after the last one. The dirty files do not change in that time.
-   When the file remains after the process stopped, the next startup can
-   complete the activation from the dirty files. */
+/* An activation stores the new data of all live files in this file before it
+   writes the first live file, and removes it after the last one. When the
+   file remains after the process stopped, the next startup can complete the
+   activation. The dirty files are not used for that, because a client can
+   write them after the activation failed.
+   The file has the identifier, the entries, and a 32-bit checksum. An entry
+   has the 32-bit lengths of the pathname and of the data, the pathname, and
+   the data. */
 #define SC_CERT_FILE_APPLY_SUFFIX ".apply"
+#define SC_CERT_FILE_APPLY_ID "BACnet/SC certificate activation 1\n"
+#define SC_CERT_FILE_APPLY_ID_LEN (sizeof(SC_CERT_FILE_APPLY_ID) - 1)
+#define SC_CERT_FILE_APPLY_MAX \
+    ((size_t)SC_CERT_FILE_SLOTS * (SC_CERT_FILE_COPY_MAX + 8192U))
 
-/* the mark has this size, and another file with its pathname is not a mark */
-#define SC_CERT_FILE_APPLY_SIZE 1
+enum sc_apply_mark_state {
+    /* no mark, or a mark that was not complete before a live file changed */
+    SC_APPLY_MARK_NONE,
+    SC_APPLY_MARK_COMPLETE,
+    /* another file has the pathname of the mark */
+    SC_APPLY_MARK_OTHER_FILE
+};
+
+/**
+ * @brief Calculate the checksum of a mark (FNV-1a). It finds a mark that was
+ *  not fully stored.
+ * @param buf Data of the mark.
+ * @param len Number of octets in buf.
+ * @return checksum
+ */
+static uint32_t sc_apply_mark_checksum(const uint8_t *buf, size_t len)
+{
+    uint32_t sum = 2166136261UL;
+    size_t i = 0;
+
+    for (i = 0; i < len; i++) {
+        sum ^= buf[i];
+        sum *= 16777619UL;
+    }
+
+    return sum;
+}
+
+/**
+ * @brief Read the mark of an activation.
+ * @param mark Pathname of the mark.
+ * @param buffer Data of a complete mark, or NULL. The caller frees it.
+ * @param length Number of octets in buffer.
+ * @return state of the mark
+ */
+static enum sc_apply_mark_state
+sc_apply_mark_load(const char *mark, uint8_t **buffer, size_t *length)
+{
+    enum sc_apply_mark_state state = SC_APPLY_MARK_NONE;
+    uint32_t sum = 0;
+    size_t id_len = SC_CERT_FILE_APPLY_ID_LEN;
+
+    if (!sc_local_file_load(
+            mark, buffer, length, NULL, true, SC_CERT_FILE_APPLY_MAX)) {
+        return SC_APPLY_MARK_OTHER_FILE;
+    }
+    if (sc_buffer_has_data(*buffer, *length)) {
+        if (*length < id_len) {
+            id_len = *length;
+        }
+        if (memcmp(*buffer, SC_CERT_FILE_APPLY_ID, id_len) != 0) {
+            state = SC_APPLY_MARK_OTHER_FILE;
+        } else if (*length >= SC_CERT_FILE_APPLY_ID_LEN + sizeof(sum)) {
+            (void)decode_unsigned32(&(*buffer)[*length - sizeof(sum)], &sum);
+            if (sum == sc_apply_mark_checksum(*buffer, *length - sizeof(sum))) {
+                state = SC_APPLY_MARK_COMPLETE;
+            }
+        }
+    }
+    if (state != SC_APPLY_MARK_COMPLETE) {
+        free(*buffer);
+        *buffer = NULL;
+        *length = 0;
+    }
+
+    return state;
+}
 
 /**
  * @brief Make the pathname of the file that marks an incomplete activation.
  * @param dirty Dirty pathname of the first staged slot.
+ * @param exists Set to true when an activation is not complete.
  * @return allocated pathname, or NULL when another file has the pathname. The
  *  caller removes the mark, and must not remove that file.
  */
-static char *sc_apply_mark_pathname(const char *dirty)
+static char *sc_apply_mark_pathname(const char *dirty, bool *exists)
 {
     const size_t suffix_size = sizeof(SC_CERT_FILE_APPLY_SUFFIX);
     const size_t len = filename_length_limit(
         dirty, BACNET_FILE_NAME_LEN_MAX - (suffix_size - 1));
-    BACNET_UNSIGNED_INTEGER size = 0;
-    bool other = false;
+    enum sc_apply_mark_state state = SC_APPLY_MARK_NONE;
+    uint8_t *buf = NULL;
+    size_t buf_len = 0;
     char *mark = calloc(1, len + suffix_size);
 
+    *exists = false;
     if (mark) {
         memcpy(mark, dirty, len);
         memcpy(&mark[len], SC_CERT_FILE_APPLY_SUFFIX, suffix_size);
-        if (bacfile_pathname_file_size(mark, &size)) {
-            other = (size > SC_CERT_FILE_APPLY_SIZE);
-        } else {
-            other = bacfile_pathname_file_exists(mark);
-        }
-        if (other || filename_path_denied(mark)) {
+        state = sc_apply_mark_load(mark, &buf, &buf_len);
+        free(buf);
+        *exists = (state == SC_APPLY_MARK_COMPLETE);
+        if ((state == SC_APPLY_MARK_OTHER_FILE) || filename_path_denied(mark)) {
             debug_log_fprintf(
                 DEBUG_LOG_ERROR, stderr,
                 "File %s is not from a certificate activation. Move it to "
@@ -2427,31 +2501,65 @@ static char *sc_apply_mark_pathname(const char *dirty)
 }
 
 /**
- * @brief Check if an activation is not complete.
+ * @brief Store the data of an activation before it writes the live files.
  * @param mark Pathname of the mark.
- * @return true when the mark exists. An empty file is not a mark, because
- *  the live files are written after the mark is complete.
- */
-static bool sc_apply_mark_exists(const char *mark)
-{
-    BACNET_UNSIGNED_INTEGER size = 0;
-
-    return bacfile_pathname_file_size(mark, &size) && (size > 0);
-}
-
-/**
- * @brief Mark that an activation starts to write the live files.
- * @param mark Pathname of the mark.
+ * @param copy Array of source and destination pairs, with the loaded data.
+ * @param count Number of entries in copy.
  * @return true when the mark is stored.
  */
-static bool sc_apply_mark_set(const char *mark)
+static bool sc_apply_mark_set(
+    const char *mark, const struct sc_cert_copy *copy, unsigned count)
 {
-    const uint8_t data[SC_CERT_FILE_APPLY_SIZE] = { '1' };
+    size_t size = SC_CERT_FILE_APPLY_ID_LEN + sizeof(uint32_t);
+    size_t len = SC_CERT_FILE_APPLY_ID_LEN;
+    size_t path_len = 0;
+    size_t data_len = 0;
+    const uint8_t *data = NULL;
+    uint8_t *buf = NULL;
+    bool status = false;
+    unsigned i = 0;
 
+    for (i = 0; i < count; i++) {
+        if (!copy[i].read_only) {
+            size +=
+                (2 * sizeof(uint32_t)) + strlen(copy[i].dst) + copy[i].new_len;
+        }
+    }
+    if (size > SC_CERT_FILE_APPLY_MAX) {
+        return false;
+    }
+    buf = calloc(1, size);
+    if (!buf) {
+        return false;
+    }
+    memcpy(buf, SC_CERT_FILE_APPLY_ID, SC_CERT_FILE_APPLY_ID_LEN);
+    /* Include the files that do not change. A retry keeps this mark, and can
+       change them. */
+    for (i = 0; i < count; i++) {
+        if (copy[i].read_only) {
+            continue;
+        }
+        path_len = strlen(copy[i].dst);
+        data_len = copy[i].new_len;
+        /* identical data is only in the old buffer */
+        data = copy[i].replace ? copy[i].new_buf : copy[i].old_buf;
+        len += (size_t)encode_unsigned32(&buf[len], (uint32_t)path_len);
+        len += (size_t)encode_unsigned32(&buf[len], (uint32_t)data_len);
+        memcpy(&buf[len], copy[i].dst, path_len);
+        len += path_len;
+        if (data_len > 0) {
+            memcpy(&buf[len], data, data_len);
+            len += data_len;
+        }
+    }
+    len +=
+        (size_t)encode_unsigned32(&buf[len], sc_apply_mark_checksum(buf, len));
     /* remove a link, or the write would change the link target */
-    return bacfile_pathname_file_delete(mark) &&
-        sc_local_file_store(mark, data, sizeof(data)) &&
-        bacfile_pathname_file_sync(mark);
+    status = bacfile_pathname_file_delete(mark) &&
+        sc_local_file_store(mark, buf, len) && bacfile_pathname_file_sync(mark);
+    free(buf);
+
+    return status;
 }
 
 /**
@@ -2480,6 +2588,7 @@ static bool sc_apply_mark_clear(const char *mark)
  *  still fails before any write. false when the destination is a live
  *  file that must be backed up before it is replaced.
  * @param mark File that marks an incomplete activation, or NULL.
+ * @param mark_before true when an earlier activation is not complete.
  * @param changed Set when at least one destination's bytes changed.
  * @return false when the copy cannot be completed. The destinations are
  *  restored when this happens.
@@ -2489,9 +2598,9 @@ static bool sc_local_files_copy(
     unsigned count,
     bool allow_missing_dst,
     const char *mark,
+    bool mark_before,
     bool *changed)
 {
-    bool mark_before = mark && sc_apply_mark_exists(mark);
     bool mark_set = false;
     unsigned i = 0;
     bool dst_exists = false;
@@ -2603,12 +2712,9 @@ static bool sc_local_files_copy(
         }
     }
     if (mark_set) {
-        /* the dirty files must be complete in the storage before a live file
-           is not */
-        for (i = 0; ok && (i < count); i++) {
-            ok = copy[i].read_only || bacfile_pathname_file_sync(copy[i].src);
-        }
-        ok = ok && (mark_before || sc_apply_mark_set(mark));
+        /* Keep the mark of an earlier activation. A new one could be
+           incomplete at the same time as a live file. */
+        ok = ok && (mark_before || sc_apply_mark_set(mark, copy, count));
     }
     for (i = 0; ok && (i < count); i++) {
         if (!copy[i].replace) {
@@ -2620,13 +2726,18 @@ static bool sc_local_files_copy(
     if (ok) {
         ok = sc_cert_copy_verify(copy, count);
     }
-    for (i = 0; mark_set && ok && (i < count); i++) {
-        ok = !copy[i].written || bacfile_pathname_file_sync(copy[i].dst);
+    for (i = 0; mark && ok && (i < count); i++) {
+        if (copy[i].written || (mark_before && !copy[i].read_only)) {
+            ok = bacfile_pathname_file_sync(copy[i].dst);
+        }
     }
     if (ok && (mark_set || mark_before)) {
         ok = sc_apply_mark_clear(mark);
     }
     if (ok) {
+        /* The datalink did not load the files of an earlier activation that
+           was not complete, also when this one finds no difference. */
+        *changed = mark_before;
         for (i = 0; i < count; i++) {
             if (copy[i].changed) {
                 *changed = true;
@@ -2654,7 +2765,7 @@ static bool sc_local_files_copy(
             }
         }
         /* Keep the mark when a live file is not restored, or was incomplete
-           before. The dirty files then hold the only complete data. */
+           before. The mark then holds the only complete data. */
         if (mark_set && restored && !mark_before) {
             (void)sc_apply_mark_clear(mark);
         }
@@ -2892,7 +3003,94 @@ static bool sc_dirty_file_remove(
     return ok;
 }
 
-static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active);
+/**
+ * @brief Find the live file that an entry of a mark names.
+ * @param object_instance Network Port instance.
+ * @param path Pathname in the entry. It has no NUL at the end.
+ * @param path_len Number of characters in path.
+ * @return live pathname of a staged slot, or NULL when no slot has it, or
+ *  when it is the private key file.
+ */
+static const char *sc_apply_mark_live_path(
+    uint32_t object_instance, const uint8_t *path, size_t path_len)
+{
+    const char *active = NULL;
+    const char *dirty = NULL;
+    uint8_t index = 0;
+
+    for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
+        if (sc_certificate_paths(object_instance, index, &active, &dirty) &&
+            (strlen(active) == path_len) &&
+            (memcmp(active, path, path_len) == 0)) {
+            if (sc_file_is_private_key(
+                    active,
+                    Network_Port_Certificate_Key_File_Path(object_instance))) {
+                return NULL;
+            }
+            return active;
+        }
+    }
+
+    return NULL;
+}
+
+/**
+ * @brief Complete an activation that did not write all live files.
+ * @param object_instance Network Port instance.
+ * @param mark Pathname of the mark.
+ * @return true when all live files have the data of the activation, and the
+ *  mark is removed.
+ */
+static bool sc_apply_mark_recover(uint32_t object_instance, const char *mark)
+{
+    uint8_t *buf = NULL;
+    size_t buf_len = 0;
+    size_t len = 0;
+    uint32_t path_len = 0;
+    uint32_t data_len = 0;
+    const char *active = NULL;
+    const uint8_t *data = NULL;
+    bool ok = true;
+    unsigned pass = 0;
+
+    if (sc_apply_mark_load(mark, &buf, &buf_len) != SC_APPLY_MARK_COMPLETE) {
+        return false;
+    }
+    buf_len -= sizeof(uint32_t);
+    /* check all entries, write the files, and then verify them */
+    for (pass = 0; ok && (pass < 3); pass++) {
+        len = SC_CERT_FILE_APPLY_ID_LEN;
+        while (ok && (len < buf_len)) {
+            if ((buf_len - len) < (2 * sizeof(uint32_t))) {
+                ok = false;
+                break;
+            }
+            len += (size_t)decode_unsigned32(&buf[len], &path_len);
+            len += (size_t)decode_unsigned32(&buf[len], &data_len);
+            if ((path_len > (buf_len - len)) ||
+                (data_len > (buf_len - len - path_len))) {
+                ok = false;
+                break;
+            }
+            data = &buf[len + path_len];
+            active =
+                sc_apply_mark_live_path(object_instance, &buf[len], path_len);
+            if (!active) {
+                ok = false;
+            } else if (pass == 1) {
+                ok = sc_local_file_same(active, data, data_len) ||
+                    sc_local_file_store(active, data, data_len);
+            } else if (pass == 2) {
+                ok = sc_local_file_same(active, data, data_len) &&
+                    bacfile_pathname_file_sync(active);
+            }
+            len += (size_t)path_len + data_len;
+        }
+    }
+    free(buf);
+
+    return ok && sc_apply_mark_clear(mark);
+}
 
 /**
  * @brief Remove leftover dirty certificate files at startup.
@@ -2901,7 +3099,7 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active);
  *  file through the File object. The next discard creates independent dirty
  *  files from the live PEM files.
  *  When the process stopped during an activation, a live file can be
- *  incomplete. Then complete that activation from the dirty files first.
+ *  incomplete. Then complete that activation first.
  * @note Call this once before the first discard, after the certificate and
  *  private key pathnames are set. Staged data does not survive a restart.
  *  The file backend must have a delete callback and a rename callback.
@@ -2936,17 +3134,14 @@ bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance)
     if (!staged) {
         return true;
     }
-    mark = sc_apply_mark_pathname(staged);
+    mark = sc_apply_mark_pathname(staged, &incomplete);
     if (!mark) {
         return false;
     }
-    incomplete = sc_apply_mark_exists(mark);
     if (!incomplete) {
-        /* remove an empty file */
+        /* remove a mark that was not fully stored */
         (void)bacfile_pathname_file_delete(mark);
-    } else if (sc_certificate_files_copy(object_instance, true)) {
-        /* the datalink starts after this, and loads the new files */
-        Network_Port_SC_Certificate_File_Reload_Set(object_instance, false);
+    } else if (sc_apply_mark_recover(object_instance, mark)) {
         incomplete = false;
     } else {
         debug_log_fprintf(
@@ -3000,6 +3195,7 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     bool issuer[SC_CERT_FILE_SLOTS] = { false };
     const char *staged = NULL;
     char *mark = NULL;
+    bool mark_before = false;
     bool changed = false;
     bool ok = false;
 
@@ -3081,11 +3277,11 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         /* no certificate is copied */
         return true;
     }
-    mark = sc_apply_mark_pathname(staged);
+    mark = sc_apply_mark_pathname(staged, &mark_before);
     if (!mark) {
         return false;
     }
-    if (!to_active && sc_apply_mark_exists(mark)) {
+    if (!to_active && mark_before) {
         /* a live file can be incomplete, and must not replace the dirty file */
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,
@@ -3097,7 +3293,8 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         return false;
     }
     ok = sc_local_files_copy(
-        copy, count, !to_active, to_active ? mark : NULL, &changed);
+        copy, count, !to_active, to_active ? mark : NULL, mark_before,
+        &changed);
     free(mark);
     if (!ok) {
         debug_log_fprintf(
