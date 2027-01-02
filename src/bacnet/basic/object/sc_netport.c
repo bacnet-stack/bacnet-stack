@@ -2262,7 +2262,9 @@ static bool sc_local_files_copy(
  *  combined certificate and key file.
  * @param pathname Certificate file, active or dirty.
  * @param key Private key file, or NULL.
- * @return true when the files are the same or hold the same data.
+ * @return true when the files are the same or hold the same data, and also
+ *  when the private key file cannot be read, because then the files cannot be
+ *  compared. The caller must not copy the certificate file.
  */
 static bool sc_file_is_private_key(const char *pathname, const char *key)
 {
@@ -2278,9 +2280,16 @@ static bool sc_file_is_private_key(const char *pathname, const char *key)
     if (strcmp(pathname, key) == 0) {
         return true;
     }
+    if (!sc_local_file_load(
+            key, &key_buf, &key_len, NULL, false, SC_CERT_FILE_BACKUP_MAX)) {
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "Private key file %s cannot be read. Certificate files are not "
+            "copied.\n",
+            key);
+        return true;
+    }
     if (sc_local_file_load(
-            key, &key_buf, &key_len, NULL, false, SC_CERT_FILE_BACKUP_MAX) &&
-        sc_local_file_load(
             pathname, &file_buf, &file_len, NULL, false,
             SC_CERT_FILE_BACKUP_MAX)) {
         same = (key_len > 0) && (key_len == file_len) &&
@@ -2477,8 +2486,8 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         if (sc_file_is_private_key(active, key)) {
             debug_log_fprintf(
                 DEBUG_LOG_ERROR, stderr,
-                "Network Port %lu: certificate file %s is also the private "
-                "key file.\n",
+                "Network Port %lu: certificate file %s is, or can be, the "
+                "private key file.\n",
                 (unsigned long)object_instance, active);
             return false;
         }

@@ -1819,6 +1819,19 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_true(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[0].len, sizeof(key) - 1, NULL);
     zassert_equal(memcmp(Test_Cert_Mem[0].data, key, sizeof(key) - 1), 0, NULL);
+    /* The alias cannot be found when the key pathname is not readable. The
+       copy is refused, and the key does not reach the dirty file. */
+    Test_Cert_Alias = NULL;
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[1].len, sizeof(old_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[1].data, old_cert, sizeof(old_cert) - 1), 0, NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(key) - 1, NULL);
+    zassert_equal(memcmp(Test_Cert_Mem[0].data, key, sizeof(key) - 1), 0, NULL);
+    Test_Cert_Alias = "certs/key-link.pem";
     /* the key is protected when it is an alias of the dirty file */
     Test_Cert_Alias_Index = 1;
     n = bacfile_pathname_write(active, new_cert, sizeof(new_cert) - 1);
