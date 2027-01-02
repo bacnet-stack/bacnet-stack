@@ -677,6 +677,80 @@ bool Network_Port_Issuer_Certificate_File_Path_Set(
         sizeof(params->Issuer_Certificate_File_Path[index]), pathname);
 }
 
+/**
+ * @brief File object of a certificate slot.
+ * @param object_instance Network Port instance.
+ * @param slot 0 for the operational certificate, or 1 + the issuer index.
+ * @return File object-instance, or BACNET_MAX_INSTANCE when it is unset.
+ */
+static uint32_t sc_certificate_slot_file(uint32_t object_instance, uint8_t slot)
+{
+    if (slot == 0) {
+        return Network_Port_Operational_Certificate_File(object_instance);
+    }
+
+    return Network_Port_Issuer_Certificate_File(
+        object_instance, (uint8_t)(slot - 1));
+}
+
+/**
+ * @brief Live PEM pathname that the datalink loads for a certificate slot.
+ *  When a slot has a live pathname, that file is the live PEM, and the File
+ *  object pathname is the dirty temp file. A slot without one uses the File
+ *  object directly. But when another slot of this port has the same File
+ *  object and a live pathname, the File object holds staged data, so the
+ *  slot uses that live PEM. Another port can use the same File object, so
+ *  only the slots of this port are used.
+ * @param object_instance Network Port instance.
+ * @param slot 0 for the operational certificate, or 1 + the issuer index.
+ * @param live_slot Receives the slot that has the live pathname, or the same
+ *  slot when the function returns NULL. Can be NULL.
+ * @return live pathname, or NULL when the datalink reads the File object.
+ */
+const char *Network_Port_SC_Certificate_Live_Path(
+    uint32_t object_instance, uint8_t slot, uint8_t *live_slot)
+{
+    const uint8_t slot_max = 1 + BACNET_ISSUER_CERT_FILE_MAX;
+    const char *pathname = NULL;
+    uint32_t file_instance = 0;
+    uint8_t i = 0;
+    uint8_t n = 0;
+
+    if (live_slot) {
+        *live_slot = slot;
+    }
+    if (slot >= slot_max) {
+        return NULL;
+    }
+    file_instance = sc_certificate_slot_file(object_instance, slot);
+    /* 4194303 is not a File object (135-2024 Clause 12). */
+    if (file_instance == BACNET_MAX_INSTANCE) {
+        return NULL;
+    }
+    for (n = 0; n < slot_max; n++) {
+        /* start with the slot itself */
+        i = (uint8_t)((slot + n) % slot_max);
+        if (sc_certificate_slot_file(object_instance, i) != file_instance) {
+            continue;
+        }
+        if (i == 0) {
+            pathname =
+                Network_Port_Operational_Certificate_File_Path(object_instance);
+        } else {
+            pathname = Network_Port_Issuer_Certificate_File_Path(
+                object_instance, (uint8_t)(i - 1));
+        }
+        if (pathname && (pathname[0] != '\0')) {
+            if (live_slot) {
+                *live_slot = i;
+            }
+            return pathname;
+        }
+    }
+
+    return NULL;
+}
+
 bool Network_Port_SC_Certificate_File_Reload(uint32_t object_instance)
 {
     BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
@@ -2745,27 +2819,41 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     const char *dirty = NULL;
     const char *key = NULL;
     uint32_t file_instance = 0;
+    uint8_t live_slot[SC_CERT_FILE_SLOTS] = { 0 };
+    bool keep_data[SC_CERT_FILE_SLOTS] = { false };
+    bool issuer[SC_CERT_FILE_SLOTS] = { false };
     bool staged = false;
     bool changed = false;
     bool ok = false;
 
     memset(copy, 0, sizeof(copy));
+    /* The datalink can load one live file for more than one slot. The file
+       must then keep what each of those slots needs. */
+    for (index = 0; to_active && (index < SC_CERT_FILE_SLOTS); index++) {
+        (void)Network_Port_SC_Certificate_Live_Path(
+            object_instance, index, &live_slot[index]);
+        if (sc_certificate_slot_file(object_instance, index) ==
+            BACNET_MAX_INSTANCE) {
+            continue;
+        }
+        if (index == 0) {
+            keep_data[live_slot[index]] = true;
+        } else {
+            issuer[live_slot[index]] = true;
+        }
+    }
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
         if (!sc_certificate_paths(object_instance, index, &active, &dirty)) {
             if (to_active) {
-                if (index == 0) {
-                    file_instance = Network_Port_Operational_Certificate_File(
-                        object_instance);
-                } else {
-                    file_instance = Network_Port_Issuer_Certificate_File(
-                        object_instance, index - 1);
-                }
-                if (file_instance != BACNET_MAX_INSTANCE) {
+                file_instance =
+                    sc_certificate_slot_file(object_instance, index);
+                if ((file_instance != BACNET_MAX_INSTANCE) &&
+                    (live_slot[index] == index)) {
                     /* The datalink uses this file directly. It is not
                        copied, and it must keep its data. */
                     copy[count].read_only = true;
-                    copy[count].keep_data = (index == 0);
-                    copy[count].issuer = (index > 0);
+                    copy[count].keep_data = keep_data[index];
+                    copy[count].issuer = issuer[index];
                     copy[count].file_instance = file_instance;
                     copy[count].file_object = !active || (active[0] == '\0');
                     copy[count].dst =
@@ -2805,8 +2893,8 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         /* File_Size = 0 clears an issuer certificate. The datalink cannot
            start without the operational certificate, so an empty staged
            file does not replace it. */
-        copy[count].keep_data = to_active && (index == 0);
-        copy[count].issuer = to_active && (index > 0);
+        copy[count].keep_data = keep_data[index];
+        copy[count].issuer = issuer[index];
         count++;
         staged = true;
     }

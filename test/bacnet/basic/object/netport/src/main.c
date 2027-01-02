@@ -2147,6 +2147,35 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_true(Network_Port_SC_Certificate_File_Reload(instance), NULL);
     zassert_equal(Test_Cert_Mem[2].len, 0, NULL);
+    /* The operational certificate can use the File object of a staged issuer.
+       The datalink then loads the live file of that issuer, so the issuer
+       cannot be cleared. The File object callbacks can use a different
+       storage, and do not show the live file. */
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Set(
+            instance, Network_Port_Issuer_Certificate_File(instance, 0)),
+        NULL);
+    n = bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
+    zassert_equal(n, sizeof(ca_old) - 1, NULL);
+    bacfile_file_size_callback_set(test_cert_other_size);
+    bacfile_read_stream_data_callback_set(test_cert_other_read);
+    Network_Port_Changes_Pending_Set(instance, true);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+    /* a new certificate replaces the live file for both */
+    n = bacfile_pathname_write(ca_dirty, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[2].data, ca_new, sizeof(ca_new) - 1), 0, NULL);
+    bacfile_file_size_callback_set(test_cert_size);
+    bacfile_read_stream_data_callback_set(test_cert_read);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Set(instance, file_instance),
+        NULL);
+
     /* without a staged file, no certificate is copied, so an empty file does
        not stop the activation of the other properties */
     zassert_true(
