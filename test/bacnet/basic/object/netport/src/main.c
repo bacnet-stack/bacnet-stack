@@ -2435,6 +2435,39 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
 
+    /* The process can stop after a shorter operational certificate released
+       the space that a longer issuer certificate now uses. On a full disk,
+       the recovery restores the issuer certificate first. */
+    Test_Cert_Apply_Stored = 0;
+    bacfile_pathname_write(active, ca_long, sizeof(ca_long) - 1);
+    bacfile_pathname_write(dirty, old_cert, sizeof(old_cert) - 1);
+    bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
+    zassert_equal(
+        bacfile_write(ca_instance, new_cert, sizeof(new_cert) - 1),
+        sizeof(new_cert) - 1, NULL);
+    Test_Cert_Space = Test_Cert_Mem[0].len + Test_Cert_Mem[1].len +
+        Test_Cert_Mem[2].len + Test_Cert_Mem[3].len + Test_Cert_Mem[4].len +
+        Test_Cert_Mem[5].len;
+    Test_Cert_Sync_Fail = ca_active;
+    Network_Port_Changes_Pending_Set(instance, true);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_true(bacfile_pathname_file_exists(apply), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(new_cert) - 1, NULL);
+    Test_Cert_Sync_Fail = NULL;
+    Test_Cert_Write_Fail = NULL;
+    bacfile_pathname_write(active, old_cert, sizeof(old_cert) - 1);
+    (void)Network_Port_SC_Certificate_Dirty_Files_Reset(instance);
+    zassert_false(bacfile_pathname_file_exists(apply), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(ca_long) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[0].data, ca_long, sizeof(ca_long) - 1), 0, NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[2].data, ca_old, sizeof(ca_old) - 1), 0, NULL);
+    Test_Cert_Space = 0;
+    bacfile_pathname_write(active, new_cert, sizeof(new_cert) - 1);
+
     /* The activation does not remove another file that has the pathname of
        its mark, such as the private key. */
     for (i = 0; i < 2; i++) {

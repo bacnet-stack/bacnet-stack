@@ -3352,49 +3352,56 @@ static const char *sc_apply_mark_live_path(
 static bool sc_apply_mark_recover(uint32_t object_instance, const char *mark)
 {
     BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
+    struct {
+        const char *active;
+        const uint8_t *data;
+        size_t len;
+    } entry[SC_CERT_FILE_SLOTS];
     uint8_t *buf = NULL;
     size_t buf_len = 0;
     size_t len = 0;
     uint32_t path_len = 0;
     uint32_t data_len = 0;
-    const char *active = NULL;
-    const uint8_t *data = NULL;
+    unsigned count = 0;
+    unsigned i = 0;
     bool ok = true;
-    unsigned pass = 0;
 
     if (sc_apply_mark_load(mark, &buf, &buf_len) != SC_APPLY_MARK_COMPLETE) {
         return false;
     }
     buf_len -= sizeof(uint32_t);
-    /* check all entries, write the files, and then verify them */
-    for (pass = 0; ok && (pass < 3); pass++) {
-        len = SC_CERT_FILE_APPLY_ID_LEN;
-        while (ok && (len < buf_len)) {
-            if ((buf_len - len) < (2 * sizeof(uint32_t))) {
-                ok = false;
-                break;
-            }
-            len += (size_t)decode_unsigned32(&buf[len], &path_len);
-            len += (size_t)decode_unsigned32(&buf[len], &data_len);
-            if ((path_len > (buf_len - len)) ||
-                (data_len > (buf_len - len - path_len))) {
-                ok = false;
-                break;
-            }
-            data = &buf[len + path_len];
-            active =
-                sc_apply_mark_live_path(object_instance, &buf[len], path_len);
-            if (!active) {
-                ok = false;
-            } else if (pass == 1) {
-                ok = sc_local_file_same(active, data, data_len) ||
-                    sc_local_file_store(active, data, data_len);
-            } else if (pass == 2) {
-                ok = sc_local_file_same(active, data, data_len) &&
-                    bacfile_pathname_file_sync(active);
-            }
-            len += (size_t)path_len + data_len;
+    /* check all entries before a file is written */
+    len = SC_CERT_FILE_APPLY_ID_LEN;
+    while (ok && (len < buf_len)) {
+        if ((count >= SC_CERT_FILE_SLOTS) ||
+            ((buf_len - len) < (2 * sizeof(uint32_t)))) {
+            ok = false;
+            break;
         }
+        len += (size_t)decode_unsigned32(&buf[len], &path_len);
+        len += (size_t)decode_unsigned32(&buf[len], &data_len);
+        if ((path_len > (buf_len - len)) ||
+            (data_len > (buf_len - len - path_len))) {
+            ok = false;
+            break;
+        }
+        entry[count].active =
+            sc_apply_mark_live_path(object_instance, &buf[len], path_len);
+        entry[count].data = &buf[len + path_len];
+        entry[count].len = data_len;
+        ok = (entry[count].active != NULL);
+        count++;
+        len += (size_t)path_len + data_len;
+    }
+    /* Restore in reverse write order. A later file can hold the space that
+       an earlier file needs when the storage is full. */
+    for (i = count; ok && (i-- > 0);) {
+        ok = sc_local_file_same(entry[i].active, entry[i].data, entry[i].len) ||
+            sc_local_file_store(entry[i].active, entry[i].data, entry[i].len);
+    }
+    for (i = 0; ok && (i < count); i++) {
+        ok = sc_local_file_same(entry[i].active, entry[i].data, entry[i].len) &&
+            bacfile_pathname_file_sync(entry[i].active);
     }
     free(buf);
     /* without its data, the mark does not restore the files again */
