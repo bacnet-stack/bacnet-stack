@@ -36,6 +36,7 @@ add_compile_definitions(
     MAX_TSM_TRANSACTIONS=0
     BSC_CONF_TX_PRE=0
     BACFILE=1
+    BACNET_NETWORK_PORTS_MAX=2
     )
 
 include_directories(

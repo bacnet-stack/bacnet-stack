@@ -98,47 +98,68 @@ char *bsc_uuid_to_string(const BACNET_SC_UUID *uuid)
 #define ZERO_BYTE 0
 #endif
 
+/* certificate slots of a Network Port: the operational certificate, and then
+   each issuer certificate */
+#define BSC_CERT_SLOT_OPERATIONAL 0
+#define BSC_CERT_SLOT_ISSUER(index) ((index) + 1)
+#define BSC_CERT_SLOT_MAX (BACNET_ISSUER_CERT_FILE_MAX + 1)
+
 /**
- * @brief Active PEM path for a certificate File object, if configured.
+ * @brief File object of a certificate slot.
+ * @param netport_instance - Network Port instance
+ * @param slot - certificate slot
+ * @return File object-instance, or BACNET_MAX_INSTANCE when it is unset
+ */
+static uint32_t bsc_node_cert_file(uint32_t netport_instance, unsigned slot)
+{
+    if (slot == BSC_CERT_SLOT_OPERATIONAL) {
+        return Network_Port_Operational_Certificate_File(netport_instance);
+    }
+
+    return Network_Port_Issuer_Certificate_File(
+        netport_instance, (uint8_t)(slot - 1));
+}
+
+/**
+ * @brief Active PEM path of a certificate slot, if configured.
  *  When an active path is configured, that file is the live PEM and the
  *  File object pathname is the dirty temp file. When NULL is returned,
  *  the caller falls back to the BACnet File object callbacks directly.
- * @param file_instance - file instance
+ *  Another port can use the same File object, so only the slots of this
+ *  port are used. Another slot of this port with the same File object and
+ *  an active path shows that the File object holds staged data.
+ * @param netport_instance - Network Port instance
+ * @param slot - certificate slot
  * @return active pathname, or NULL when no active path is configured
  */
-static const char *bsc_node_cert_active_pathname(uint32_t file_instance)
+static const char *
+bsc_node_cert_active_pathname(uint32_t netport_instance, unsigned slot)
 {
-    unsigned port_index = 0;
-    unsigned port_count = 0;
-    uint32_t port = 0;
     const char *pathname = NULL;
-    uint8_t index = 0;
+    uint32_t file_instance = 0;
+    unsigned i = 0;
+    unsigned n = 0;
 
+    file_instance = bsc_node_cert_file(netport_instance, slot);
     /* 4194303 is not a File object (135-2024 Clause 12). */
     if (file_instance == BACNET_MAX_INSTANCE) {
         return NULL;
     }
-    port_count = Network_Port_Count();
-    for (port_index = 0; port_index < port_count; port_index++) {
-        port = Network_Port_Index_To_Instance(port_index);
-        if (!Network_Port_Type_SC(port)) {
+    for (n = 0; n < BSC_CERT_SLOT_MAX; n++) {
+        /* start with the slot itself */
+        i = (slot + n) % BSC_CERT_SLOT_MAX;
+        if (bsc_node_cert_file(netport_instance, i) != file_instance) {
             continue;
         }
-        if (file_instance == Network_Port_Operational_Certificate_File(port)) {
-            pathname = Network_Port_Operational_Certificate_File_Path(port);
-            if (pathname && (pathname[0] != '\0')) {
-                return pathname;
-            }
+        if (i == BSC_CERT_SLOT_OPERATIONAL) {
+            pathname = Network_Port_Operational_Certificate_File_Path(
+                netport_instance);
+        } else {
+            pathname = Network_Port_Issuer_Certificate_File_Path(
+                netport_instance, (uint8_t)(i - 1));
         }
-        for (index = 0; index < BACNET_ISSUER_CERT_FILE_MAX; index++) {
-            if (file_instance ==
-                Network_Port_Issuer_Certificate_File(port, index)) {
-                pathname =
-                    Network_Port_Issuer_Certificate_File_Path(port, index);
-                if (pathname && (pathname[0] != '\0')) {
-                    return pathname;
-                }
-            }
+        if (pathname && (pathname[0] != '\0')) {
+            return pathname;
         }
     }
 
@@ -148,7 +169,8 @@ static const char *bsc_node_cert_active_pathname(uint32_t file_instance)
 /**
  * @brief Load certificate from the active PEM, or from the File object
  *  when no active path is configured.
- * @param file_instance - file instance
+ * @param netport_instance - Network Port instance
+ * @param slot - certificate slot
  * @param pbuf - pointer to the buffer. NULL when the file is empty and
  *  allow_empty is true.
  * @param psize - pointer to the size
@@ -157,8 +179,13 @@ static const char *bsc_node_cert_active_pathname(uint32_t file_instance)
  * @return true if successful, else false
  */
 static bool bsc_node_load_cert_bacfile(
-    uint32_t file_instance, uint8_t **pbuf, size_t *psize, bool allow_empty)
+    uint32_t netport_instance,
+    unsigned slot,
+    uint8_t **pbuf,
+    size_t *psize,
+    bool allow_empty)
 {
+    const uint32_t file_instance = bsc_node_cert_file(netport_instance, slot);
     const char *pathname;
     const char *log_path;
     BACNET_UNSIGNED_INTEGER file_size = 0;
@@ -167,7 +194,7 @@ static bool bsc_node_load_cert_bacfile(
 
     *pbuf = NULL;
     *psize = 0;
-    pathname = bsc_node_cert_active_pathname(file_instance);
+    pathname = bsc_node_cert_active_pathname(netport_instance, slot);
     if (pathname) {
         if (!bacfile_pathname_file_size(pathname, &file_size)) {
             return false;
@@ -258,7 +285,8 @@ static bool bsc_node_load_issuer_chain(
             continue;
         }
         status = bsc_node_load_cert_bacfile(
-            file_instance, &slot_buf[index], &slot_size[index], true);
+            netport_instance, BSC_CERT_SLOT_ISSUER(index), &slot_buf[index],
+            &slot_size[index], true);
         if (!status) {
             break;
         }
@@ -356,7 +384,6 @@ bool bsc_node_conf_fill_from_netport(
     BSC_NODE_CONF *bsc_conf, BSC_NODE_EVENT_FUNC event_func)
 {
     uint32_t instance;
-    uint32_t file_instance;
     const char *key_path;
 
     instance = Network_Port_Index_To_Instance(0);
@@ -371,10 +398,9 @@ bool bsc_node_conf_fill_from_netport(
         return false;
     }
 
-    file_instance = Network_Port_Operational_Certificate_File(instance);
     if (!bsc_node_load_cert_bacfile(
-            file_instance, &bsc_conf->cert_chain, &bsc_conf->cert_chain_size,
-            false)) {
+            instance, BSC_CERT_SLOT_OPERATIONAL, &bsc_conf->cert_chain,
+            &bsc_conf->cert_chain_size, false)) {
         bsc_node_conf_cleanup(bsc_conf);
         return false;
     }
@@ -502,7 +528,8 @@ bool bsc_cert_files_check(uint32_t netport_instance)
         if (file_instance == BACNET_MAX_INSTANCE) {
             continue;
         }
-        active_path = bsc_node_cert_active_pathname(file_instance);
+        active_path = bsc_node_cert_active_pathname(
+            netport_instance, BSC_CERT_SLOT_ISSUER(index));
         if (active_path) {
             if (!bacfile_pathname_file_size(active_path, &file_size)) {
                 debug_log_fprintf(
@@ -526,7 +553,8 @@ bool bsc_cert_files_check(uint32_t netport_instance)
     }
 
     file_instance = Network_Port_Operational_Certificate_File(netport_instance);
-    active_path = bsc_node_cert_active_pathname(file_instance);
+    active_path = bsc_node_cert_active_pathname(
+        netport_instance, BSC_CERT_SLOT_OPERATIONAL);
     if (active_path) {
         if (!bacfile_pathname_file_size(active_path, &file_size) ||
             (file_size == 0)) {

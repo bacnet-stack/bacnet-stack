@@ -13,6 +13,7 @@
 #include <bacnet/basic/object/sc_netport.h>
 #include <bacnet/basic/object/bacfile.h>
 #include <bacnet/basic/sys/filename.h>
+#include <bacnet/datalink/bsc/bsc-datalink.h>
 #include <bacnet/datalink/bsc/bsc-util.h>
 #include <bacfile-posix.h>
 #include <property_test.h>
@@ -2117,6 +2118,125 @@ static void test_network_port_sc_certificate_dirty_file(void)
     Network_Port_Cleanup();
 }
 
+/**
+ * @brief Two ports can use the same File object. Each port loads the
+ *  certificates from its own slots.
+ */
+static void test_network_port_sc_certificate_port_scope(void)
+{
+#if defined(BACDL_BSC) && (BACNET_NETWORK_PORTS_MAX > 1)
+    const uint32_t port = 1234;
+    const uint32_t other_port = 4321;
+    const uint32_t cert_file = 54;
+    const uint32_t ca_file = 55;
+    const uint8_t cert[] = "FILE-CERT";
+    const uint8_t ca[] = "FILE-CA";
+    const uint8_t other_cert[] = "OTHER-PORT-CERT";
+    const uint8_t other_ca[] = "OTHER-PORT-CA";
+    const uint8_t key[] = "PRIVATE-KEY";
+    BSC_NODE_CONF conf;
+
+    memset(Test_Cert_Mem, 0, sizeof(Test_Cert_Mem));
+    Test_Cert_Mem[0].name = "certs/file_cert.pem";
+    Test_Cert_Mem[1].name = "certs/file_ca.pem";
+    Test_Cert_Mem[2].name = "certs/other_cert.pem";
+    Test_Cert_Mem[3].name = "certs/other_ca.pem";
+    Test_Cert_Mem[4].name = "certs/port_key.pem";
+    Test_Cert_Write_Fail = NULL;
+    Test_Cert_Space = 0;
+    Test_Cert_Alias = NULL;
+    filename_denied_path_clear();
+    Network_Port_Init();
+    bacfile_init();
+    bacfile_file_size_callback_set(test_cert_size);
+    bacfile_read_stream_data_callback_set(test_cert_read);
+    bacfile_local_file_size_callback_set(test_cert_size_get);
+    bacfile_local_file_exists_callback_set(test_cert_exists);
+    bacfile_local_read_stream_data_callback_set(test_cert_read);
+    bacfile_local_write_stream_data_callback_set(test_cert_write);
+    zassert_equal(
+        bacfile_pathname_write(Test_Cert_Mem[0].name, cert, sizeof(cert) - 1),
+        sizeof(cert) - 1, NULL);
+    zassert_equal(
+        bacfile_pathname_write(Test_Cert_Mem[1].name, ca, sizeof(ca) - 1),
+        sizeof(ca) - 1, NULL);
+    zassert_equal(
+        bacfile_pathname_write(
+            Test_Cert_Mem[2].name, other_cert, sizeof(other_cert) - 1),
+        sizeof(other_cert) - 1, NULL);
+    zassert_equal(
+        bacfile_pathname_write(
+            Test_Cert_Mem[3].name, other_ca, sizeof(other_ca) - 1),
+        sizeof(other_ca) - 1, NULL);
+    zassert_equal(
+        bacfile_pathname_write(Test_Cert_Mem[4].name, key, sizeof(key) - 1),
+        sizeof(key) - 1, NULL);
+    zassert_equal(bacfile_create(cert_file), cert_file, NULL);
+    zassert_equal(bacfile_create(ca_file), ca_file, NULL);
+    zassert_true(bacfile_pathname_set(cert_file, Test_Cert_Mem[0].name), NULL);
+    zassert_true(bacfile_pathname_set(ca_file, Test_Cert_Mem[1].name), NULL);
+
+    zassert_true(Network_Port_Object_Instance_Number_Set(0, port), NULL);
+    zassert_true(Network_Port_Object_Instance_Number_Set(1, other_port), NULL);
+    zassert_true(Network_Port_Type_Set(port, PORT_TYPE_BSC), NULL);
+    zassert_true(Network_Port_Type_Set(other_port, PORT_TYPE_BSC), NULL);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Set(port, cert_file), NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Set(port, 0, ca_file), NULL);
+    zassert_true(
+        Network_Port_Certificate_Key_File_Path_Set(port, Test_Cert_Mem[4].name),
+        NULL);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Set(other_port, cert_file),
+        NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Set(other_port, 0, ca_file), NULL);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Path_Set(
+            other_port, Test_Cert_Mem[2].name),
+        NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Path_Set(
+            other_port, 0, Test_Cert_Mem[3].name),
+        NULL);
+
+    /* this port has no live pathname, so it uses the File objects */
+    memset(&conf, 0, sizeof(conf));
+    zassert_true(bsc_node_conf_fill_from_netport(&conf, NULL), NULL);
+    zassert_true(conf.cert_chain_size >= sizeof(cert) - 1, NULL);
+    zassert_equal(memcmp(conf.cert_chain, cert, sizeof(cert) - 1), 0, NULL);
+    zassert_true(conf.ca_cert_chain_size >= sizeof(ca) - 1, NULL);
+    zassert_equal(memcmp(conf.ca_cert_chain, ca, sizeof(ca) - 1), 0, NULL);
+    bsc_node_conf_cleanup(&conf);
+    /* the startup check does not use the files of the other port */
+    Test_Cert_Mem[2].len = 0;
+    Test_Cert_Mem[3].unreadable = true;
+    zassert_true(bsc_cert_files_check(port), NULL);
+
+    /* A second slot of the same port can use the same File object. That
+       object holds staged data, so the slot uses the live PEM. */
+    Test_Cert_Mem[3].unreadable = false;
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Path_Set(
+            port, 1, Test_Cert_Mem[3].name),
+        NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Set(port, 1, ca_file), NULL);
+    memset(&conf, 0, sizeof(conf));
+    zassert_true(bsc_node_conf_fill_from_netport(&conf, NULL), NULL);
+    zassert_true(conf.ca_cert_chain_size >= sizeof(other_ca) - 1, NULL);
+    zassert_equal(
+        memcmp(conf.ca_cert_chain, other_ca, sizeof(other_ca) - 1), 0, NULL);
+    bsc_node_conf_cleanup(&conf);
+
+    bacfile_posix_init();
+    bacfile_cleanup();
+    filename_denied_path_clear();
+    Network_Port_Cleanup();
+#endif
+}
+
 static void test_network_port_sc_status_encode_decode(void)
 {
 #ifdef BACDL_BSC
@@ -2696,6 +2816,7 @@ void test_main(void)
         ztest_unit_test(test_network_port_sc_direct_connect_accept_uri),
         ztest_unit_test(test_network_port_sc_certificates),
         ztest_unit_test(test_network_port_sc_certificate_dirty_file),
+        ztest_unit_test(test_network_port_sc_certificate_port_scope),
         ztest_unit_test(test_network_port_sc_status_encode_decode),
         ztest_unit_test(test_network_port_name_description_write),
         ztest_unit_test(test_network_port_mstp_write_range),
