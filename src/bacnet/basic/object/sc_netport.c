@@ -2334,6 +2334,14 @@ static bool sc_local_files_copy(
                     DEBUG_LOG_ERROR, stderr,
                     "Certificate file %s cannot be read.\n", copy[i].dst);
                 ok = false;
+            } else if (
+                copy[i].keep_data &&
+                !sc_buffer_has_data(copy[i].old_buf, copy[i].old_len)) {
+                /* the datalink cannot start without this certificate */
+                debug_log_fprintf(
+                    DEBUG_LOG_ERROR, stderr, "Certificate file %s is empty.\n",
+                    copy[i].dst);
+                ok = false;
             }
             if (copy[i].issuer &&
                 sc_buffer_has_data(copy[i].old_buf, copy[i].old_len)) {
@@ -2731,20 +2739,27 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     const char *dirty = NULL;
     const char *key = NULL;
     uint32_t file_instance = 0;
+    bool staged = false;
     bool changed = false;
     bool ok = false;
 
     memset(copy, 0, sizeof(copy));
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
         if (!sc_certificate_paths(object_instance, index, &active, &dirty)) {
-            if (to_active && (index > 0)) {
-                file_instance = Network_Port_Issuer_Certificate_File(
-                    object_instance, index - 1);
+            if (to_active) {
+                if (index == 0) {
+                    file_instance = Network_Port_Operational_Certificate_File(
+                        object_instance);
+                } else {
+                    file_instance = Network_Port_Issuer_Certificate_File(
+                        object_instance, index - 1);
+                }
                 if (file_instance != BACNET_MAX_INSTANCE) {
-                    /* The datalink uses this issuer file directly. It is
-                       not copied, and it must keep its data. */
+                    /* The datalink uses this file directly. It is not
+                       copied, and it must keep its data. */
                     copy[count].read_only = true;
-                    copy[count].issuer = true;
+                    copy[count].keep_data = (index == 0);
+                    copy[count].issuer = (index > 0);
                     copy[count].file_instance = file_instance;
                     copy[count].file_object = !active || (active[0] == '\0');
                     copy[count].dst =
@@ -2787,6 +2802,11 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         copy[count].keep_data = to_active && (index == 0);
         copy[count].issuer = to_active && (index > 0);
         count++;
+        staged = true;
+    }
+    if (!staged) {
+        /* no certificate is copied */
+        return true;
     }
     ok = sc_local_files_copy(copy, count, !to_active, &changed);
     if (!ok) {

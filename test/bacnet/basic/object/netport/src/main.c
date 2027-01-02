@@ -2090,6 +2090,57 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_true(
         Network_Port_Issuer_Certificate_File_Path_Set(instance, 1, NULL), NULL);
 
+    /* The operational certificate can also be a file that is used directly.
+       It can be a link to the live file of an issuer, so clearing that
+       issuer would clear both. */
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Path_Set(instance, NULL),
+        NULL);
+    n = bacfile_pathname_write(dirty, old_cert, sizeof(old_cert) - 1);
+    zassert_equal(n, sizeof(old_cert) - 1, NULL);
+    n = bacfile_pathname_write(ca2_dirty, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    n = bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
+    zassert_equal(n, sizeof(ca_old) - 1, NULL);
+    zassert_true(bacfile_pathname_file_size_set(ca_dirty, 0), NULL);
+    Test_Cert_Alias = dirty;
+    Test_Cert_Alias_Index = 2;
+    Network_Port_Changes_Pending_Set(instance, true);
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[2].data, ca_old, sizeof(ca_old) - 1), 0, NULL);
+    Test_Cert_Alias = NULL;
+    /* the datalink cannot start when the certificate is empty */
+    zassert_true(bacfile_pathname_file_size_set(dirty, 0), NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+    /* an independent file with data is not changed */
+    n = bacfile_pathname_write(dirty, old_cert, sizeof(old_cert) - 1);
+    zassert_equal(n, sizeof(old_cert) - 1, NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_true(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, 0, NULL);
+    /* without a staged file, no certificate is copied, so an empty file does
+       not stop the activation of the other properties */
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Path_Set(instance, 0, NULL), NULL);
+    zassert_true(bacfile_pathname_file_size_set(dirty, 0), NULL);
+    Network_Port_Changes_Pending_Set(instance, true);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Path_Set(instance, 0, ca_active),
+        NULL);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Path_Set(instance, active),
+        NULL);
+
     /* The datalink loads the live certificate and not the staged one, for
        each protocol revision. */
     Test_Cert_Alias = "certs/key.pem";
