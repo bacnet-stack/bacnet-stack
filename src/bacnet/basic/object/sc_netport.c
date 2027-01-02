@@ -2378,6 +2378,18 @@ void Network_Port_SC_Pending_Params_Discard(uint32_t object_instance)
     if (!params) {
         return;
     }
+    if (!sc_certificate_files_copy(object_instance, false)) {
+        /* the staged certificate is still in the dirty file */
+        (void)Network_Port_Changes_Pending_Set(object_instance, true);
+        if (params->Pending_Params_Valid) {
+            /* keep the staged parameters with the staged certificate */
+            return;
+        }
+        /* The first discard sets the pending parameters at startup.
+           Without that, an activation would apply zeros. */
+    }
+    params->Pending_Params_Valid = true;
+
     params->Max_BVLC_Length_Accepted_dirty = params->Max_BVLC_Length_Accepted;
     params->Max_NPDU_Length_Accepted_dirty = params->Max_NPDU_Length_Accepted;
     params->SC_Minimum_Reconnect_Time_dirty = params->SC_Minimum_Reconnect_Time;
@@ -2426,9 +2438,4 @@ void Network_Port_SC_Pending_Params_Discard(uint32_t object_instance)
         params->SC_Direct_Connect_Binding_dirty,
         sizeof(params->SC_Direct_Connect_Binding_dirty), "%s:%d", ifname, port);
 #endif /* BSC_CONF_HUB_CONNECTORS_NUM!=0 */
-
-    if (!sc_certificate_files_copy(object_instance, false)) {
-        /* the staged certificate is still in the dirty file */
-        (void)Network_Port_Changes_Pending_Set(object_instance, true);
-    }
 }

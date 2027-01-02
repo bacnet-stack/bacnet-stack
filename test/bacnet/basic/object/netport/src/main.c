@@ -1430,6 +1430,38 @@ static void test_network_port_sc_certificate_dirty_file(void)
         NULL);
     zassert_true(filename_path_denied(active), NULL);
 
+    /* The first discard sets the pending SC parameters from the active
+       values, also when the certificate copy fails. A later activation
+       does not apply values that nobody set. */
+    n = bacfile_pathname_write(active, old_cert, sizeof(old_cert) - 1);
+    zassert_equal(n, sizeof(old_cert) - 1, NULL);
+    n = bacfile_pathname_write(dirty, new_cert, sizeof(new_cert) - 1);
+    zassert_equal(n, sizeof(new_cert) - 1, NULL);
+    zassert_true(
+        Network_Port_Max_BVLC_Length_Accepted_Set(instance, 1500), NULL);
+    Test_Cert_Write_Fail = dirty;
+    Network_Port_Changes_Pending_Discard(instance);
+    Test_Cert_Write_Fail = NULL;
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Network_Port_Max_BVLC_Length_Accepted(instance), 1500, NULL);
+
+    /* a later failed discard keeps the staged SC parameters together with
+       the staged certificate */
+    n = bacfile_pathname_write(active, old_cert, sizeof(old_cert) - 1);
+    zassert_equal(n, sizeof(old_cert) - 1, NULL);
+    zassert_true(
+        Network_Port_Max_BVLC_Length_Accepted_Dirty_Set(instance, 1700), NULL);
+    Test_Cert_Write_Fail = dirty;
+    Network_Port_Changes_Pending_Discard(instance);
+    Test_Cert_Write_Fail = NULL;
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Network_Port_Max_BVLC_Length_Accepted(instance), 1500, NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Network_Port_Max_BVLC_Length_Accepted(instance), 1700, NULL);
+
     n = bacfile_pathname_write(active, old_cert, sizeof(old_cert) - 1);
     zassert_equal(n, sizeof(old_cert) - 1, NULL);
     Network_Port_Changes_Pending_Discard(instance);

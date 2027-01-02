@@ -58,6 +58,8 @@ typedef struct BACnetSCAttributes_T {
     uint32_t Certificate_Signing_Request_File;
     /* Set when apply copies a certificate file. The datalink reloads it. */
     bool Certificate_File_Reload;
+    /* the pending (dirty) parameters were set from the active values */
+    bool Pending_Params_Valid;
     /* Optional params */
 #ifdef BACNET_SECURE_CONNECT_ROUTING_TABLE
     OS_Keylist Routing_Table;
