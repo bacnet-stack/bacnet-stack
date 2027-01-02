@@ -2211,7 +2211,9 @@ static bool sc_local_files_copy(
             }
         }
     } else {
-        for (i = 0; i < count; i++) {
+        /* Restore in reverse write order. A later file can hold the space
+           that an earlier file needs when the storage is full. */
+        for (i = count; i-- > 0;) {
             if (!copy[i].written) {
                 continue;
             }

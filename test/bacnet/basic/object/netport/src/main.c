@@ -1221,6 +1221,8 @@ struct test_cert_mem {
 #define TEST_CERT_MEM_MAX 4
 static struct test_cert_mem Test_Cert_Mem[TEST_CERT_MEM_MAX];
 static const char *Test_Cert_Write_Fail;
+/* octets that all files can use together, or 0 for no limit */
+static size_t Test_Cert_Space;
 
 static struct test_cert_mem *test_cert_mem_find(const char *pathname)
 {
@@ -1313,11 +1315,26 @@ static size_t test_cert_write(
     const char *pathname, int32_t pos, const uint8_t *buffer, size_t len)
 {
     struct test_cert_mem *file = test_cert_mem_find(pathname);
+    size_t used = 0;
+    unsigned i = 0;
 
     if (!file || (pos != 0) || !buffer || (len > sizeof(file->data)) ||
         (Test_Cert_Write_Fail &&
          (strcmp(Test_Cert_Write_Fail, pathname) == 0))) {
         return 0;
+    }
+    if (Test_Cert_Space > 0) {
+        /* a full disk stores only the octets that fit */
+        for (i = 0; i < TEST_CERT_MEM_MAX; i++) {
+            if (&Test_Cert_Mem[i] != file) {
+                used += Test_Cert_Mem[i].len;
+            }
+        }
+        if (used >= Test_Cert_Space) {
+            len = 0;
+        } else if (len > (Test_Cert_Space - used)) {
+            len = Test_Cert_Space - used;
+        }
     }
     memcpy(file->data, buffer, len);
     file->len = len;
@@ -1367,6 +1384,7 @@ static void test_network_port_sc_certificate_dirty_file(void)
     const char *ca_dirty = "certs/ca.pem.dirty";
     const uint8_t ca_old[] = "CA-OLD";
     const uint8_t ca_new[] = "CA-NEW";
+    const uint8_t ca_long[] = "CA-LONGER-THAN-THE-FREE-SPACE";
     uint32_t ca_instance = 0;
     const uint8_t old_cert[] = "OLD-CERT";
     const uint8_t new_cert[] = "NEW-CERT-DATA";
@@ -1380,6 +1398,7 @@ static void test_network_port_sc_certificate_dirty_file(void)
     Test_Cert_Mem[2].name = ca_active;
     Test_Cert_Mem[3].name = ca_dirty;
     Test_Cert_Write_Fail = NULL;
+    Test_Cert_Space = 0;
     filename_denied_path_clear();
     Network_Port_Init();
     zassert_true(Network_Port_Object_Instance_Number_Set(0, instance), NULL);
@@ -1655,6 +1674,31 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_equal(Test_Cert_Mem[1].len, sizeof(new_cert) - 1, NULL);
     zassert_equal(
         memcmp(Test_Cert_Mem[1].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
+
+    /* The disk becomes full while a longer issuer certificate replaces
+       the active one. The shorter operational certificate was already
+       written, and the issuer file uses the space that it released.
+       The rollback restores both active files. */
+    n = bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
+    zassert_equal(n, sizeof(ca_old) - 1, NULL);
+    n = bacfile_write(0, old_cert, sizeof(old_cert) - 1);
+    zassert_equal(n, sizeof(old_cert) - 1, NULL);
+    n = bacfile_write(ca_instance, ca_long, sizeof(ca_long) - 1);
+    zassert_equal(n, sizeof(ca_long) - 1, NULL);
+    Test_Cert_Space = Test_Cert_Mem[0].len + Test_Cert_Mem[1].len +
+        Test_Cert_Mem[2].len + Test_Cert_Mem[3].len;
+    zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    Test_Cert_Space = 0;
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[0].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[2].data, ca_old, sizeof(ca_old) - 1), 0, NULL);
 
     bacfile_posix_init();
     bacfile_cleanup();
