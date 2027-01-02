@@ -2034,6 +2034,11 @@ struct sc_cert_copy {
     bool keep_data;
     /* one of the entries with this flag must keep data */
     bool issuer;
+    /* the destination is not written, and must keep its data */
+    bool read_only;
+    /* read the destination with the File object callbacks */
+    bool file_object;
+    uint32_t file_instance;
     /* the destination data is known, and is checked after the last write */
     bool verify;
     /* the destination did not exist before the copy */
@@ -2198,37 +2203,43 @@ static bool sc_buffer_has_data(const uint8_t *buf, size_t len)
 }
 
 /**
- * @brief Check whether an issuer that is not staged holds a certificate.
- *  The datalink loads the active pathname, or the File object when there is
- *  no active pathname. This function reads the same data.
- * @param file_instance File object instance of the issuer certificate.
- * @param active Active pathname, or NULL.
- * @return true when the data can be read and is not empty.
+ * @brief Read the destination of an entry.
+ *  The datalink reads an issuer certificate without an active pathname with
+ *  the File object callbacks, which can use a different storage than the
+ *  device-local callbacks. Read the same data here.
+ * @param copy Entry to read.
+ * @param buf Receives the allocated data, or NULL when there is no data.
+ * @param len Receives the number of bytes.
+ * @return true when the destination was read.
  */
-static bool
-sc_direct_issuer_has_data(uint32_t file_instance, const char *active)
+static bool sc_cert_copy_dst_load(
+    const struct sc_cert_copy *copy, uint8_t **buf, size_t *len)
 {
     BACNET_UNSIGNED_INTEGER size = 0;
-    uint8_t *buf = NULL;
-    size_t len = 0;
-    bool status = false;
 
-    if (active && (active[0] != '\0')) {
-        (void)sc_local_file_load(
-            active, &buf, &len, NULL, false, SC_CERT_FILE_BACKUP_MAX);
-    } else {
-        size = bacfile_file_size(file_instance);
-        if ((size > 0) && (size <= SC_CERT_FILE_BACKUP_MAX)) {
-            buf = calloc(1, (size_t)size);
-        }
-        if (buf) {
-            len = bacfile_read(file_instance, buf, (uint32_t)size);
-        }
+    if (!copy->file_object) {
+        return sc_local_file_load(
+            copy->dst, buf, len, NULL, false, SC_CERT_FILE_BACKUP_MAX);
     }
-    status = sc_buffer_has_data(buf, len);
-    free(buf);
+    *buf = NULL;
+    *len = 0;
+    size = bacfile_file_size(copy->file_instance);
+    if ((size == 0) || (size > SC_CERT_FILE_BACKUP_MAX)) {
+        return false;
+    }
+    *buf = calloc(1, (size_t)size);
+    if (!*buf) {
+        return false;
+    }
+    *len = bacfile_read(copy->file_instance, *buf, (uint32_t)size);
+    if (*len != (size_t)size) {
+        free(*buf);
+        *buf = NULL;
+        *len = 0;
+        return false;
+    }
 
-    return status;
+    return true;
 }
 
 /**
@@ -2255,9 +2266,7 @@ static bool sc_cert_copy_verify(const struct sc_cert_copy *copy, unsigned count)
         }
         expected = copy[i].replace ? copy[i].new_buf : copy[i].old_buf;
         expected_len = copy[i].replace ? copy[i].new_len : copy[i].old_len;
-        ok = sc_local_file_load(
-                 copy[i].dst, &check, &check_len, NULL, false,
-                 SC_CERT_FILE_BACKUP_MAX) &&
+        ok = sc_cert_copy_dst_load(&copy[i], &check, &check_len) &&
             (check_len == expected_len) &&
             ((check_len == 0) || (memcmp(check, expected, check_len) == 0));
         free(check);
@@ -2276,8 +2285,7 @@ static bool sc_cert_copy_verify(const struct sc_cert_copy *copy, unsigned count)
 
 /**
  * @brief Copy a set of local files all-or-nothing.
- *  An entry with the same source and destination is not written. It must
- *  keep its data.
+ *  A read-only entry is not written. It must keep its data.
  *  Every source is read before any destination changes. A failed write
  *  restores the destinations that were already modified, and removes
  *  the destinations that did not exist before the copy.
@@ -2312,10 +2320,9 @@ static bool sc_local_files_copy(
         dest_max = SC_CERT_FILE_BACKUP_MAX;
     }
     for (i = 0; ok && (i < count); i++) {
-        if (strcmp(copy[i].src, copy[i].dst) == 0) {
-            copy[i].verify = sc_local_file_load(
-                copy[i].dst, &copy[i].old_buf, &copy[i].old_len, NULL, false,
-                SC_CERT_FILE_BACKUP_MAX);
+        if (copy[i].read_only) {
+            copy[i].verify = sc_cert_copy_dst_load(
+                &copy[i], &copy[i].old_buf, &copy[i].old_len);
             if (copy[i].issuer &&
                 sc_buffer_has_data(copy[i].old_buf, copy[i].old_len)) {
                 issuer_before = true;
@@ -2649,16 +2656,15 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
             if (to_active && (index > 0)) {
                 file_instance = Network_Port_Issuer_Certificate_File(
                     object_instance, index - 1);
-                if ((file_instance != BACNET_MAX_INSTANCE) &&
-                    sc_direct_issuer_has_data(file_instance, active)) {
+                if (file_instance != BACNET_MAX_INSTANCE) {
                     /* The datalink uses this issuer file directly. It is
                        not copied, and it must keep its data. */
-                    if (!active || (active[0] == '\0')) {
-                        active = dirty;
-                    }
-                    copy[count].src = active;
-                    copy[count].dst = active;
+                    copy[count].read_only = true;
                     copy[count].issuer = true;
+                    copy[count].file_instance = file_instance;
+                    copy[count].file_object = !active || (active[0] == '\0');
+                    copy[count].dst =
+                        copy[count].file_object ? "File object" : active;
                     count++;
                 }
             }
@@ -2690,6 +2696,7 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         }
         copy[count].src = to_active ? dirty : active;
         copy[count].dst = to_active ? active : dirty;
+        copy[count].read_only = (strcmp(dirty, active) == 0);
         /* File_Size = 0 clears an issuer certificate. The datalink cannot
            start without the operational certificate, so an empty staged
            file does not replace it. */

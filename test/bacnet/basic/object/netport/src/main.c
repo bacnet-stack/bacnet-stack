@@ -1285,6 +1285,30 @@ static bool test_cert_delete(const char *pathname)
     return true;
 }
 
+/* a storage that holds the same certificate for each pathname */
+static const char Test_Cert_Other[] = "CA-OTHER";
+
+static size_t test_cert_other_size(const char *pathname)
+{
+    (void)pathname;
+
+    return sizeof(Test_Cert_Other) - 1;
+}
+
+static size_t test_cert_other_read(
+    const char *pathname, int32_t pos, uint8_t *buffer, size_t len)
+{
+    size_t size = sizeof(Test_Cert_Other) - 1;
+
+    (void)pathname;
+    if ((pos != 0) || (len < size)) {
+        return 0;
+    }
+    memcpy(buffer, Test_Cert_Other, size);
+
+    return size;
+}
+
 static size_t test_cert_size(const char *pathname)
 {
     size_t file_size = 0;
@@ -1982,6 +2006,21 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_equal(n, sizeof(ca_new) - 1, NULL);
     Network_Port_Changes_Pending_Set(instance, true);
     Network_Port_Changes_Pending_Activate(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, 0, NULL);
+
+    /* The File object callbacks can use a different storage than the local
+       file callbacks. The file that is used directly is read with the File
+       object callbacks, as the datalink does. */
+    n = bacfile_pathname_write(ca_active, ca_old, sizeof(ca_old) - 1);
+    zassert_equal(n, sizeof(ca_old) - 1, NULL);
+    zassert_true(bacfile_pathname_file_delete(ca2_dirty), NULL);
+    bacfile_file_size_callback_set(test_cert_other_size);
+    bacfile_read_stream_data_callback_set(test_cert_other_read);
+    Network_Port_Changes_Pending_Set(instance, true);
+    Network_Port_Changes_Pending_Activate(instance);
+    bacfile_file_size_callback_set(test_cert_size);
+    bacfile_read_stream_data_callback_set(test_cert_read);
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[2].len, 0, NULL);
 
