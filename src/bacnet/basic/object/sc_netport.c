@@ -2552,7 +2552,7 @@ static char *sc_dirty_file_aside(const char *dirty)
     const size_t len = strlen(dirty);
     const size_t suffix_len = sizeof(SC_CERT_FILE_RESET_SUFFIX) - 1;
     char *aside = NULL;
-    char digit = '0';
+    char digit;
 
     /* the suffix, the digit, and the terminator */
     aside = calloc(1, len + suffix_len + 2);
