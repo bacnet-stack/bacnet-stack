@@ -23,6 +23,7 @@
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/basic/bbmd/h_bbmd.h"
 #include "bacnet/basic/bbmd6/h_bbmd6.h"
+#include "bacnet/basic/object/device.h"
 #include "bacnet/basic/object/netport.h"
 #include "bacnet/basic/object/bacfile.h"
 #include "bacnet/basic/object/sc_netport.h"
@@ -728,7 +729,8 @@ static void dlenv_bsc_allow_cert_parent_dir(const char *pathname)
     (void)filename_allowed_parent_dir_add(pathname);
 }
 
-#define DLENV_BSC_DIRTY_PATH_SIZE (BACNET_URI_LENGTH + 8)
+/* active pathname, ".", device instance of up to 10 digits, ".dirty" */
+#define DLENV_BSC_DIRTY_PATH_SIZE (BACNET_URI_LENGTH + 20)
 /* operational certificate plus each issuer certificate */
 static char DLENV_BSC_Dirty_Path[1 + BACNET_ISSUER_CERT_FILE_MAX]
                                 [DLENV_BSC_DIRTY_PATH_SIZE];
@@ -736,6 +738,10 @@ static char DLENV_BSC_Dirty_Path[1 + BACNET_ISSUER_CERT_FILE_MAX]
 /**
  * @brief Build the dirty pathname for an active certificate file.
  *  The dirty file is the BACnet File object. The active file stays local.
+ *  Processes on one host can share an active file, such as the issuer
+ *  certificate of a server and its clients. Each process removes its dirty
+ *  files at startup, so the device instance is part of the name. A client
+ *  then does not remove a certificate that is staged in a server.
  * @param active_path Active PEM pathname.
  * @param dirty_path Buffer for the dirty pathname.
  * @param dirty_size Size of dirty_path.
@@ -744,22 +750,17 @@ static char DLENV_BSC_Dirty_Path[1 + BACNET_ISSUER_CERT_FILE_MAX]
 static bool dlenv_bsc_dirty_pathname(
     const char *active_path, char *dirty_path, size_t dirty_size)
 {
-    static const char suffix[] = ".dirty";
-    size_t len = 0;
-    size_t suffix_len = 0;
+    int len = 0;
 
-    if (!active_path || !dirty_path || (dirty_size == 0)) {
+    if (!active_path || (active_path[0] == '\0') || !dirty_path ||
+        (dirty_size == 0)) {
         return false;
     }
-    len = strlen(active_path);
-    suffix_len = strlen(suffix);
-    if ((len == 0) || ((len + suffix_len + 1U) > dirty_size)) {
-        return false;
-    }
-    memcpy(dirty_path, active_path, len);
-    memcpy(&dirty_path[len], suffix, suffix_len + 1U);
+    len = snprintf(
+        dirty_path, dirty_size, "%s.%lu.dirty", active_path,
+        (unsigned long)Device_Object_Instance_Number());
 
-    return true;
+    return (len > 0) && ((size_t)len < dirty_size);
 }
 
 /**
