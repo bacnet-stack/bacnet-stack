@@ -150,6 +150,27 @@ bool bacnet_address_net_same(
 }
 
 /**
+ * @brief Select the DNET of a destination from the parts that a user gave
+ * @param dnet - network number 0..65535, or any other value when not given
+ * @param mac - MAC address on the local network, or of the router, or NULL
+ * @param adr - MAC address on the destination network, or NULL
+ * @return the network number when it was given. If not, 0 (local network)
+ *  for a MAC address alone, and #BACNET_BROADCAST_NETWORK for all else.
+ */
+uint16_t bacnet_address_dnet_select(
+    long dnet, const BACNET_MAC_ADDRESS *mac, const BACNET_MAC_ADDRESS *adr)
+{
+    if ((dnet >= 0) && (dnet <= BACNET_BROADCAST_NETWORK)) {
+        return (uint16_t)dnet;
+    }
+    if (mac && mac->len && !(adr && adr->len)) {
+        return 0;
+    }
+
+    return BACNET_BROADCAST_NETWORK;
+}
+
+/**
  * @brief Configure a #BACNET_ADDRESS from mac, dnet, and adr
  * @param dest - #BACNET_ADDRESS to be configured
  * @param mac - #BACNET_MAC_ADDRESS used in configuration

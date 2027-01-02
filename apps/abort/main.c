@@ -222,6 +222,7 @@ int main(int argc, char *argv[])
     }
     /* setup my info */
     if (specific_address) {
+        dnet = bacnet_address_dnet_select(dnet, &mac, &adr);
         bacnet_address_init(&dest, &mac, dnet, &adr);
     }
     /* setup my info */

@@ -31,6 +31,11 @@ The git repositories are hosted at the following sites:
 
 ### Fixed
 
+* Fixed the demo apps to send a request with `--mac` and no `--dnet` to the
+  device on the local network, and not to the global broadcast network. Added
+  bacnet_address_dnet_select() for all apps, and unit and integration
+  tests. (#1709)
+
 ### Removed
 
 ## [1.8.0] - 2026-12-08
