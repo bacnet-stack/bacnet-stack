@@ -2857,6 +2857,30 @@ static bool sc_certificate_paths(
 #define SC_CERT_FILE_RESET_SUFFIX ".reset"
 
 /**
+ * @brief Make the first name for a renamed dirty file. The last character is
+ *  a digit, so there are ten names.
+ * @param dirty Dirty pathname.
+ * @return allocated pathname, or NULL.
+ */
+static char *sc_dirty_file_aside_first(const char *dirty)
+{
+    const size_t suffix_len = sizeof(SC_CERT_FILE_RESET_SUFFIX) - 1;
+    /* leave space in the filename for the suffix and the digit */
+    const size_t len = filename_length_limit(
+        dirty, BACNET_FILE_NAME_LEN_MAX - (suffix_len + 1));
+    /* the suffix, the digit, and the terminator */
+    char *aside = calloc(1, len + suffix_len + 2);
+
+    if (aside) {
+        memcpy(aside, dirty, len);
+        memcpy(&aside[len], SC_CERT_FILE_RESET_SUFFIX, suffix_len);
+        aside[len + suffix_len] = '0';
+    }
+
+    return aside;
+}
+
+/**
  * @brief Make a pathname for the renamed dirty file that no file has.
  *  An interrupted reset can leave a renamed file, and a live pathname can be
  *  a link to it. So never replace or remove an existing file.
@@ -2865,27 +2889,20 @@ static bool sc_certificate_paths(
  */
 static char *sc_dirty_file_aside(const char *dirty)
 {
-    const size_t suffix_len = sizeof(SC_CERT_FILE_RESET_SUFFIX) - 1;
-    /* leave space in the filename for the suffix and the digit */
-    const size_t len = filename_length_limit(
-        dirty, BACNET_FILE_NAME_LEN_MAX - (suffix_len + 1));
-    char *aside = NULL;
-    char digit;
+    char *aside = sc_dirty_file_aside_first(dirty);
+    char *digit = NULL;
 
-    /* the suffix, the digit, and the terminator */
-    aside = calloc(1, len + suffix_len + 2);
     if (!aside) {
         return NULL;
     }
-    memcpy(aside, dirty, len);
-    memcpy(&aside[len], SC_CERT_FILE_RESET_SUFFIX, suffix_len);
-    for (digit = '0'; digit <= '9'; digit++) {
-        aside[len + suffix_len] = digit;
+    digit = &aside[strlen(aside) - 1];
+    for (*digit = '0'; *digit <= '9'; (*digit)++) {
         if (!filename_path_denied(aside) &&
             !bacfile_pathname_file_exists(aside)) {
             return aside;
         }
     }
+    *digit = '9';
     debug_log_fprintf(
         DEBUG_LOG_ERROR, stderr,
         "No free name to rename %s. Remove the old files with a name like "
@@ -2894,6 +2911,80 @@ static char *sc_dirty_file_aside(const char *dirty)
     free(aside);
 
     return NULL;
+}
+
+/**
+ * @brief Count the protected files that are missing or not accessible.
+ * @param protect Live PEM and private key pathnames.
+ * @param count Number of entries in protect.
+ * @return number of files without a known size
+ */
+static unsigned
+sc_protected_files_missing(const char *const *protect, unsigned count)
+{
+    BACNET_UNSIGNED_INTEGER size = 0;
+    unsigned missing = 0;
+    unsigned i = 0;
+
+    for (i = 0; i < count; i++) {
+        if (!bacfile_pathname_file_size(protect[i], &size)) {
+            missing++;
+        }
+    }
+
+    return missing;
+}
+
+/**
+ * @brief Undo a rename that sc_dirty_file_remove() did not complete, because
+ *  the process stopped. A live PEM or the private key can be a link to the
+ *  dirty file, and is missing until the file has its name again.
+ * @param dirty Dirty pathname.
+ * @param protect Live PEM and private key pathnames.
+ * @param count Number of entries in protect.
+ */
+static void sc_dirty_file_rename_undo(
+    const char *dirty, const char *const *protect, unsigned count)
+{
+    const unsigned missing = sc_protected_files_missing(protect, count);
+    char *aside = NULL;
+    char *digit = NULL;
+    char found = 0;
+    unsigned files = 0;
+
+    if ((missing == 0) || filename_path_denied(dirty) ||
+        bacfile_pathname_file_exists(dirty)) {
+        return;
+    }
+    aside = sc_dirty_file_aside_first(dirty);
+    if (!aside) {
+        return;
+    }
+    digit = &aside[strlen(aside) - 1];
+    for (*digit = '0'; *digit <= '9'; (*digit)++) {
+        if (!filename_path_denied(aside) &&
+            bacfile_pathname_file_exists(aside)) {
+            found = *digit;
+            files++;
+        }
+    }
+    if (files == 1) {
+        *digit = found;
+        if (bacfile_pathname_file_rename(aside, dirty) &&
+            (sc_protected_files_missing(protect, count) >= missing)) {
+            /* this file is not the cause */
+            (void)bacfile_pathname_file_rename(dirty, aside);
+        }
+    } else if (files > 1) {
+        *digit = found;
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "A live certificate or key file is missing. It can be a link to "
+            "%s, which has now one of %u names like %s. Rename the correct "
+            "file.\n",
+            dirty, files, aside);
+    }
+    free(aside);
 }
 
 /**
@@ -3143,6 +3234,11 @@ bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance)
     }
     if (!staged) {
         return true;
+    }
+    for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
+        if (sc_certificate_paths(object_instance, index, &active, &dirty)) {
+            sc_dirty_file_rename_undo(dirty, protect, count);
+        }
     }
     mark = sc_apply_mark_pathname(staged, &incomplete);
     if (!mark) {

@@ -2960,6 +2960,17 @@ static bool file_size_set_crash(const char *pathname, size_t file_size)
     return !Crashed && bacfile_posix_local_file_size_set(pathname, file_size);
 }
 
+/* the process stops after the first rename */
+static bool file_rename_crash(const char *pathname, const char *new_pathname)
+{
+    if (Crashed) {
+        return false;
+    }
+    Crashed = true;
+
+    return bacfile_posix_local_file_rename(pathname, new_pathname);
+}
+
 static bool file_delete_crash(const char *pathname)
 {
     return !Crashed && bacfile_posix_local_file_delete(pathname);
@@ -3186,6 +3197,48 @@ static void test_sc_certificate_dirty_file_links(void)
     zassert_equal(stat_after.st_ino, stat_before.st_ino, NULL);
     (void)unlink(filename_key);
     bacfile_pathname_write(filename_key, server_key, sizeof(server_key));
+
+    /* The process can stop after the reset renamed the dirty file. A live
+       file that is a link to the dirty file is then missing. The next reset
+       gives the file its name again, before it reads the live files. */
+    bacfile_pathname_write(dirty_cert, server_key, sizeof(server_key));
+    (void)unlink(filename_key);
+    zassert_equal(
+        symlink(dirty_cert + strlen(FILE_PREFIX), filename_key), 0, NULL);
+    Crashed = false;
+    bacfile_local_file_rename_callback_set(file_rename_crash);
+    bacfile_local_file_delete_callback_set(file_delete_crash);
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    bacfile_posix_init();
+    zassert_true(Crashed, NULL);
+    zassert_false(bacfile_pathname_file_exists(filename_key), NULL);
+    /* with two renamed files, the correct one is not known */
+    snprintf(aside, sizeof(aside), "%s.reset5", dirty_cert);
+    bacfile_pathname_write(aside, server_cert, sizeof(server_cert));
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    zassert_false(bacfile_pathname_file_exists(dirty_cert), NULL);
+    verify_file(aside, server_cert, sizeof(server_cert));
+    (void)unlink(aside);
+    /* the key is a link to the dirty file, so the reset keeps that file */
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    verify_file(filename_key, server_key, sizeof(server_key));
+    /* a renamed file that is not the cause of a missing file keeps its name */
+    (void)unlink(filename_key);
+    (void)unlink(dirty_cert);
+    bacfile_pathname_write(aside, server_cert, sizeof(server_cert));
+    zassert_false(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
+        NULL);
+    verify_file(aside, server_cert, sizeof(server_cert));
+    (void)unlink(aside);
+    bacfile_pathname_write(filename_key, server_key, sizeof(server_key));
+    bacfile_pathname_write(dirty_cert, server_key, sizeof(server_key));
 
     /* the reset fails and keeps the dirty file when it cannot be renamed, or
        cannot be removed after that */
