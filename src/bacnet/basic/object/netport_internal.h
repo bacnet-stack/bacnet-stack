@@ -60,6 +60,9 @@ typedef struct BACnetSCAttributes_T {
     bool Certificate_File_Reload;
     /* the pending (dirty) parameters were set from the active values */
     bool Pending_Params_Valid;
+    /* A discard and its rollback failed, so a dirty certificate file can be
+       incomplete. Do not activate it. */
+    bool Dirty_Files_Invalid;
     /* Optional params */
 #ifdef BACNET_SECURE_CONNECT_ROUTING_TABLE
     OS_Keylist Routing_Table;

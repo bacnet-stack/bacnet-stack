@@ -2609,16 +2609,19 @@ static bool sc_apply_mark_clear(const char *mark)
  *  file that must be backed up before it is replaced.
  * @param mark File that marks an incomplete activation, or NULL.
  * @param changed Set when at least one destination's bytes changed.
+ * @param damaged Set when a destination can be incomplete.
  * @return false when the copy cannot be completed. The destinations are
  *  restored when this happens. When changed is set, they have the new data,
- *  and only the mark cannot be removed.
+ *  and only the mark cannot be removed. When damaged is set, a destination
+ *  could not be restored.
  */
 static bool sc_local_files_copy(
     struct sc_cert_copy *copy,
     unsigned count,
     bool allow_missing_dst,
     const char *mark,
-    bool *changed)
+    bool *changed,
+    bool *damaged)
 {
     bool mark_set = false;
     unsigned i = 0;
@@ -2632,6 +2635,7 @@ static bool sc_local_files_copy(
     size_t dest_max = SC_CERT_FILE_COPY_MAX;
 
     *changed = false;
+    *damaged = false;
     if (allow_missing_dst) {
         dest_max = SC_CERT_FILE_BACKUP_MAX;
     }
@@ -2801,6 +2805,7 @@ static bool sc_local_files_copy(
         }
         /* Keep the mark when a live file is not restored. The mark then
            holds the only complete data. */
+        *damaged = !restored;
         if (mark_set && restored) {
             (void)sc_apply_mark_clear(mark);
         }
@@ -3389,6 +3394,8 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
     char *mark = NULL;
     bool mark_before = false;
     bool changed = false;
+    bool damaged = false;
+    BACNET_SC_PARAMS *params = Network_Port_SC_Params(object_instance);
     bool ok = false;
 
     memset(copy, 0, sizeof(copy));
@@ -3468,6 +3475,15 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         /* no certificate is copied */
         return true;
     }
+    if (to_active && params && params->Dirty_Files_Invalid) {
+        debug_log_fprintf(
+            DEBUG_LOG_ERROR, stderr,
+            "Network Port %lu: the last discard of the certificate files "
+            "failed, and a dirty file can be incomplete. Discard the changes "
+            "again before the next activation.\n",
+            (unsigned long)object_instance);
+        return false;
+    }
     mark = sc_apply_mark_pathname(staged, &mark_before);
     if (!mark) {
         return false;
@@ -3479,8 +3495,15 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
         return false;
     }
     ok = sc_local_files_copy(
-        copy, count, !to_active, to_active ? mark : NULL, &changed);
+        copy, count, !to_active, to_active ? mark : NULL, &changed, &damaged);
     free(mark);
+    if (params && !to_active) {
+        if (ok) {
+            params->Dirty_Files_Invalid = false;
+        } else if (damaged) {
+            params->Dirty_Files_Invalid = true;
+        }
+    }
     if (!ok && !changed) {
         debug_log_fprintf(
             DEBUG_LOG_ERROR, stderr,

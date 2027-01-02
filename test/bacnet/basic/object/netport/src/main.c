@@ -1667,6 +1667,26 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_false(Network_Port_Changes_Pending(instance), NULL);
     zassert_equal(Test_Cert_Mem[3].len, sizeof(ca_old) - 1, NULL);
 
+    /* A discard and its rollback can both fail, and leave an incomplete
+       dirty file. It does not become a live file. */
+    n = bacfile_write(ca_instance, ca_new, sizeof(ca_new) - 1);
+    zassert_equal(n, sizeof(ca_new) - 1, NULL);
+    zassert_true(Network_Port_Changes_Pending_Set(instance, true), NULL);
+    Test_Cert_Write_Cut = ca_dirty;
+    Network_Port_Changes_Pending_Discard(instance);
+    Test_Cert_Write_Cut = NULL;
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[3].len, 1, NULL);
+    Network_Port_SC_Certificate_File_Reload_Set(instance, false);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
+    /* after a complete discard, an activation is possible again */
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_false(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[3].len, sizeof(ca_old) - 1, NULL);
+
     /* both staged files and pending SC parameters apply together and
        clear Changes_Pending */
     zassert_true(
