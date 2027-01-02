@@ -589,6 +589,28 @@ class ServiceTests(ServerTestCase):
                 self.assert_ok(result)
                 self.assert_logged("RP: Sending Ack!", since)
 
+    def test_mac_address_without_a_network(self):
+        """A MAC address alone is a device on the local network."""
+        mac = ("--mac", "127.0.0.1:%d" % self.server.port)
+        value = ("analog-value", 1, "present-value")
+        for app, args, text in (
+            ("bacrp", (INSTANCE, "device", INSTANCE, "object-name"), None),
+            ("bacwp", (INSTANCE, *value, 16, -1, 4, "1.0"), "Acknowledged"),
+            ("bacpt", (INSTANCE, 260, 1, 4, "1.5"), "PrivateTransfer:vendorID=260"),
+            ("bacco", (INSTANCE, "analog-value", 98), None),
+            ("bacdo", (INSTANCE, ANALOG_VALUE, 98), None),
+        ):
+            with self.subTest(app=app):
+                if itest.missing_apps(BIN_DIR, [app]):
+                    self.skipTest("not built in %s: %s" % (BIN_DIR, app))
+                result = self.run_app(app, *mac, *args, env=SHORT_WAIT)
+                self.assert_ok(result, text)
+        with self.subTest(app="bacdcc"):
+            if itest.missing_apps(BIN_DIR, ["bacdcc"]):
+                self.skipTest("not built in %s: bacdcc" % BIN_DIR)
+            result = self.run_app("bacdcc", *mac, INSTANCE, 0, env=SHORT_WAIT)
+            self.assertIn("password-failure", result.text, result)
+
     @needs("bacwg")
     def test_write_group(self):
         # the example in the help of bacwg: the channel, the priority, the value

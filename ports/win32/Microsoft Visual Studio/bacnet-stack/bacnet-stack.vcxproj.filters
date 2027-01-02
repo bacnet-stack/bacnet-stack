@@ -46,6 +46,9 @@
     <Filter Include="Source Files\src\bacnet\basic\binding">
       <UniqueIdentifier>{4221463c-bad1-4ec5-b4b3-4dfbea8345d3}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Source Files\src\bacnet\basic\client">
+      <UniqueIdentifier>{8c4e2a71-6b19-4d3f-9a55-1e7c0b4d8f21}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Source Files\ports\win32">
       <UniqueIdentifier>{dafdfbc0-5a48-441c-8682-4d5423832141}</UniqueIdentifier>
     </Filter>
@@ -597,6 +600,9 @@
     <ClCompile Include="..\..\..\..\src\bacnet\basic\binding\address.c">
       <Filter>Source Files\src\bacnet\basic\binding</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\..\..\src\bacnet\basic\client\bac-rw.c">
+      <Filter>Source Files\src\bacnet\basic\client</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\datetime-init.c">
       <Filter>Source Files\ports\win32</Filter>
     </ClCompile>
@@ -681,7 +687,10 @@
     <ClCompile Include="..\..\..\..\src\bacnet\youare.c">
       <Filter>Source Files\src\bacnet\basic</Filter>
     </ClCompile>
-    <ClCompile Include="..\..\..\..\ports\posix\bacfile-posix.c">
+    <ClCompile Include="..\..\..\..\src\bacnet\basic\sys\bstdiofs.c">
+      <Filter>Source Files\src\bacnet\basic\sys</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\bacfile-init.c">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="..\..\..\..\src\bacnet\basic\npdu\h_npdu.c">
@@ -1253,6 +1262,9 @@
     <ClInclude Include="..\..\..\..\src\bacnet\basic\binding\address.h">
       <Filter>Source Files\src\bacnet\basic\binding</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\..\..\src\bacnet\basic\client\bac-rw.h">
+      <Filter>Source Files\src\bacnet\basic\client</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\..\..\src\bacnet\basic\sys\linear.h">
       <Filter>Source Files\src\bacnet\basic\sys</Filter>
     </ClInclude>
@@ -1340,7 +1352,10 @@
     <ClInclude Include="..\..\..\..\src\bacnet\youare.h">
       <Filter>Source Files\src\bacnet\basic</Filter>
     </ClInclude>
-    <ClInclude Include="..\..\..\..\ports\posix\bacfile-posix.h">
+    <ClInclude Include="..\..\..\..\src\bacnet\basic\sys\bstdiofs.h">
+      <Filter>Source Files\src\bacnet\basic\sys</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\bacfile-init.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\..\..\..\src\bacnet\basic\npdu\h_npdu.h">

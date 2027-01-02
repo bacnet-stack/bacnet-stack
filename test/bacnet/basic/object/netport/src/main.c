@@ -15,7 +15,7 @@
 #include <bacnet/basic/sys/filename.h>
 #include <bacnet/datalink/bsc/bsc-datalink.h>
 #include <bacnet/datalink/bsc/bsc-util.h>
-#include <bacfile-posix.h>
+#include <bacfile-init.h>
 #include <property_test.h>
 #ifndef BACDL_BSC
 #define BACDL_BSC
@@ -1137,7 +1137,7 @@ static void test_network_port_sc_certificates(void)
         BACNET_MAX_INSTANCE, NULL);
 
     bacfile_init();
-    bacfile_posix_init();
+    bacfile_port_init();
     // CA certificate
     status = bacfile_create(BSC_ISSUER_CERTIFICATE_FILE_1_INSTANCE);
     zassert_true(status, NULL);
@@ -2460,7 +2460,7 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_true(
         Network_Port_Certificate_Key_File_Path_Set(instance, NULL), NULL);
 
-    bacfile_posix_init();
+    bacfile_port_init();
     bacfile_cleanup();
     filename_denied_path_clear();
 #endif /* BACDL_BSC */
@@ -2665,7 +2665,7 @@ static void test_network_port_sc_certificate_port_scope(void)
         memcmp(conf.ca_cert_chain, other_ca, sizeof(other_ca) - 1), 0, NULL);
     bsc_node_conf_cleanup(&conf);
 
-    bacfile_posix_init();
+    bacfile_port_init();
     bacfile_cleanup();
     filename_denied_path_clear();
     Network_Port_Cleanup();

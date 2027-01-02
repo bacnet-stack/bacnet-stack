@@ -153,6 +153,7 @@ list(APPEND testdirs
 # bacnet/basic/*
 list(APPEND testdirs
   bacnet/basic/binding/address
+  bacnet/basic/client/bac-rw
   bacnet/basic/bbmd
   bacnet/basic/bbmd6
   bacnet/basic/bzll
@@ -274,9 +275,10 @@ elseif(${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
   list(APPEND testdirs
   apps/router
   ports/linux/bsc_event
+  ports/linux/bip_interface
   ports/linux/bip_subnet
   ports/linux/dlmstp_linux
-  ports/posix/bacfile_posix
+  bacnet/basic/sys/bstdiofs
   ports/bip_broadcast_port
   )
 
@@ -284,6 +286,7 @@ elseif(WIN32)
   message(STATUS "Added ports specific tests for win32")
 
   list(APPEND testdirs
+  ports/win32/bacfile_init
   ports/win32/bsc_event
   ports/bip_broadcast_port
   )
@@ -292,7 +295,7 @@ elseif(APPLE)
   message(STATUS "Added ports specific tests for APPLE")
   list(APPEND testdirs
   ports/bsd/bsc_event
-  ports/posix/bacfile_posix
+  bacnet/basic/sys/bstdiofs
   ports/bip_broadcast_port
   )
 endif()

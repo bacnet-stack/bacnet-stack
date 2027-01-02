@@ -8,6 +8,25 @@
 #include <zephyr/ztest.h>
 #include <bacnet/basic/sys/filename.h>
 
+static FILENAME_IDENTITY test_identity_cb(const char *path1, const char *path2)
+{
+    if (!path1 || !path2) {
+        return FILENAME_IDENTITY_UNKNOWN;
+    }
+    if ((strcmp(path1, "certs/server_key.pem") == 0) &&
+        (strcmp(path2, "/abs/path/certs/server_key.pem") == 0)) {
+        return FILENAME_IDENTITY_SAME;
+    }
+    return FILENAME_IDENTITY_UNKNOWN;
+}
+
+static FILENAME_IDENTITY test_different_cb(const char *path1, const char *path2)
+{
+    (void)path1;
+    (void)path2;
+    return FILENAME_IDENTITY_DIFFERENT;
+}
+
 /**
  * @addtogroup bacnet_tests
  * @{
@@ -28,6 +47,9 @@ static void testFilename(void)
     const char *data4 = "//Mary/data/run";
     const char *data5 = "bin\\run";
     const char *data6 = "run.exe";
+    const char *data7 = "c:\\Program Files/Christopher/run.exe";
+    const char *data8 = "/home/Anna\\run";
+    const char *data9 = "dir\\sub/file.txt";
     const char *filename = NULL;
 
     filename = filename_remove_path(data1);
@@ -42,6 +64,12 @@ static void testFilename(void)
     zassert_equal(strcmp("run", filename), 0, NULL);
     filename = filename_remove_path(data6);
     zassert_equal(strcmp("run.exe", filename), 0, NULL);
+    filename = filename_remove_path(data7);
+    zassert_equal(strcmp("run.exe", filename), 0, NULL);
+    filename = filename_remove_path(data8);
+    zassert_equal(strcmp("run", filename), 0, NULL);
+    filename = filename_remove_path(data9);
+    zassert_equal(strcmp("file.txt", filename), 0, NULL);
 
     return;
 }
@@ -114,6 +142,7 @@ ZTEST(filename_tests, testFilenameAllowedDirs)
 static void testFilenameAllowedDirs(void)
 #endif
 {
+    char long_path[512];
     size_t added = 0U;
 
     filename_allowed_dir_clear();
@@ -186,8 +215,86 @@ static void testFilenameAllowedDirs(void)
     zassert_false(filename_path_denied("certs/server_cert.pem"), NULL);
     zassert_true(filename_path_denied("certs/server_key.pem"), NULL);
     zassert_true(filename_path_valid("certs/server_key.pem"), NULL);
+    /* lexical variants match the normalized denied path */
+    zassert_true(filename_path_denied("./certs/server_key.pem"), NULL);
+    zassert_true(filename_path_denied("certs//server_key.pem"), NULL);
+    zassert_true(filename_path_denied("certs/./server_key.pem"), NULL);
+    zassert_true(filename_path_denied("certs/sub/../server_key.pem"), NULL);
     filename_denied_path_clear();
     zassert_false(filename_path_denied("certs/server_key.pem"), NULL);
+
+    /* denied paths registered with leading "./" or redundant segments still
+       match canonical relative spellings and deduplicate cleanly */
+    zassert_true(filename_denied_path_add("./certs/server_key.pem"), NULL);
+    zassert_true(filename_denied_path_add("certs//server_key.pem"), NULL);
+    zassert_true(filename_denied_path_add("certs/sub/../server_key.pem"), NULL);
+    zassert_true(filename_path_denied("certs/server_key.pem"), NULL);
+    zassert_true(filename_path_denied("./certs/server_key.pem"), NULL);
+    zassert_false(filename_path_denied("certs/server_cert.pem"), NULL);
+
+    /* invalid denied paths are rejected */
+    zassert_false(filename_denied_path_add(NULL), NULL);
+    zassert_false(filename_denied_path_add(""), NULL);
+    zassert_false(filename_denied_path_add("."), NULL);
+    zassert_false(filename_denied_path_add(".."), NULL);
+    zassert_false(filename_denied_path_add("/"), NULL);
+    zassert_false(filename_denied_path_add("certs/.."), NULL);
+    zassert_false(filename_denied_path_add("certs/"), NULL);
+    zassert_false(filename_denied_path_add("certs/bad\nkey.pem"), NULL);
+    filename_denied_path_clear();
+
+    /* a drive prefix is an ordinary directory name except on Windows */
+    zassert_true(
+        filename_denied_path_add("x:folder/../certs/server_key.pem"), NULL);
+#if defined(_WIN32)
+    zassert_false(filename_path_denied("certs/server_key.pem"), NULL);
+#else
+    zassert_true(filename_path_denied("certs/server_key.pem"), NULL);
+#endif
+    filename_denied_path_clear();
+
+    /* a request that is too long to normalize is denied, unless the platform
+       knows that it names a different file */
+    (void)strcpy(long_path, "certs/");
+    (void)memset(&long_path[6], 'd', 250);
+    (void)strcpy(&long_path[256], "/../server_key.pem");
+    zassert_false(filename_path_denied(long_path), NULL);
+    zassert_true(filename_denied_path_add("certs/server_key.pem"), NULL);
+    zassert_true(filename_path_denied(long_path), NULL);
+    /* the name check has no length limit, and ignores the platform result */
+    zassert_true(filename_path_denied_name(long_path), NULL);
+    zassert_true(
+        filename_path_denied_name("./certs//sub/../server_key.pem"), NULL);
+    zassert_false(filename_path_denied_name("certs/server_cert.pem"), NULL);
+    zassert_false(filename_path_denied_name(NULL), NULL);
+    zassert_false(filename_path_denied_name(""), NULL);
+    (void)strcpy(&long_path[256], ".pem");
+    zassert_true(filename_path_denied(long_path), NULL);
+    zassert_false(filename_path_denied_name(long_path), NULL);
+    (void)strcpy(&long_path[256], "/../server_key.pem");
+    filename_path_identity_callback_set(test_different_cb);
+    zassert_true(filename_path_denied_name("certs/server_key.pem"), NULL);
+    filename_path_identity_callback_set(test_identity_cb);
+    zassert_true(filename_path_denied(long_path), NULL);
+    filename_path_identity_callback_set(test_different_cb);
+    zassert_false(filename_path_denied(long_path), NULL);
+    /* the platform result takes precedence over equal text */
+    zassert_false(filename_path_denied("certs/sub/../server_key.pem"), NULL);
+    filename_path_identity_callback_set(NULL);
+    zassert_true(filename_path_denied("certs/sub/../server_key.pem"), NULL);
+    filename_denied_path_clear();
+
+    /* platform identity callback catches resolved aliases (e.g. abs vs rel) */
+    zassert_true(
+        filename_denied_path_add("/abs/path/certs/server_key.pem"), NULL);
+    zassert_false(filename_path_denied("certs/server_key.pem"), NULL);
+    filename_path_identity_callback_set(test_identity_cb);
+    zassert_true(filename_path_denied("certs/server_key.pem"), NULL);
+    zassert_true(filename_path_denied("./certs/server_key.pem"), NULL);
+    zassert_false(filename_path_denied("certs/server_cert.pem"), NULL);
+    filename_path_identity_callback_set(NULL);
+    zassert_false(filename_path_denied("certs/server_key.pem"), NULL);
+    filename_denied_path_clear();
 
     filename_allowed_dir_clear();
     zassert_equal(filename_allowed_dir_count(), 0U, NULL);

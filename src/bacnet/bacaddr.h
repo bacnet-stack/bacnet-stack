@@ -53,6 +53,9 @@ BACNET_STACK_EXPORT
 bool bacnet_address_net_same(
     const BACNET_ADDRESS *dest, const BACNET_ADDRESS *src);
 BACNET_STACK_EXPORT
+uint16_t bacnet_address_dnet_select(
+    long dnet, const BACNET_MAC_ADDRESS *mac, const BACNET_MAC_ADDRESS *adr);
+BACNET_STACK_EXPORT
 bool bacnet_address_init(
     BACNET_ADDRESS *dest,
     const BACNET_MAC_ADDRESS *mac,

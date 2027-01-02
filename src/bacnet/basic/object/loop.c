@@ -45,6 +45,10 @@ static OS_Keylist Object_Lists[MAX_NUM_DEVICES];
 static const BACNET_OBJECT_TYPE Object_Type = OBJECT_LOOP;
 /* handling for manipulated and reference properties */
 static write_property_function Write_Property_Internal_Callback;
+static write_property_encoded_function Write_Property_Queue_Callback;
+static BACNET_WRITE_PROPERTY_DATA
+    Loop_Queue_Write_Data[BACNET_WRITE_PROPERTY_NESTING_MAX];
+static uint8_t Loop_Queue_Nesting;
 static read_property_function Read_Property_Internal_Callback;
 static uint8_t Read_Property_Buffer[MAX_APDU];
 /* Write Property notification callbacks for logging or other purposes */
@@ -2155,6 +2159,16 @@ void Loop_Write_Property_Internal_Callback_Set(write_property_function cb)
 }
 
 /**
+ * @brief Sets the callback used to queue encoded WriteProperty requests
+ *  without allocating BACNET_WRITE_PROPERTY_DATA on the C stack.
+ * @param cb - pointer to the queue callback function
+ */
+void Loop_Write_Property_Queue_Callback_Set(write_property_encoded_function cb)
+{
+    Write_Property_Queue_Callback = cb;
+}
+
+/**
  * @brief Add a Loop notification callback
  * @param notification - pointer to the notification structure
  */
@@ -2198,6 +2212,47 @@ void Loop_Write_Property_Notify(
 }
 
 /**
+ * @brief Write a member of the Loop object with the direct callback.
+ *  Separate from the queued path to keep the request record off its C stack.
+ * @param object_instance - object-instance number of the object
+ * @param member - object property reference to write
+ * @param value - application value
+ * @param priority - BACnet priority 0=none,1..16
+ * @return  true if values are within range and value is written.
+ */
+static bool Loop_Write_Manipulated_Variable_Direct(
+    uint32_t object_instance,
+    BACNET_OBJECT_PROPERTY_REFERENCE *member,
+    float value,
+    uint8_t priority)
+{
+    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    bool status = false;
+
+    wp_data.object_type = member->object_identifier.type;
+    wp_data.object_instance = member->object_identifier.instance;
+    wp_data.object_property = member->property_identifier;
+    wp_data.array_index = member->property_array_index;
+    wp_data.error_class = ERROR_CLASS_PROPERTY;
+    wp_data.error_code = ERROR_CODE_SUCCESS;
+    wp_data.priority = priority;
+    wp_data.application_data_len =
+        encode_application_real(wp_data.application_data, value);
+    if (Write_Property_Internal_Callback) {
+        status = write_property_bacnet_array_valid(&wp_data);
+        if (status) {
+            status = Write_Property_Internal_Callback(&wp_data);
+            if (status) {
+                wp_data.error_code = ERROR_CODE_SUCCESS;
+            }
+        }
+    }
+    Loop_Write_Property_Notify(object_instance, status, &wp_data);
+
+    return status;
+}
+
+/**
  * @brief For a given object, writes to the manipulated-variable-reference
  * @param pObject - object instance data
  * @param object_instance - object-instance number of the object
@@ -2211,9 +2266,14 @@ static bool Loop_Write_Manipulated_Variable(
     float value,
     uint8_t priority)
 {
-    BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
+    int application_data_len = 0;
     BACNET_OBJECT_PROPERTY_REFERENCE *member;
     bool status = false;
+    uint8_t nest = 0;
+    BACNET_WRITE_PROPERTY_DATA *wp_data = NULL;
+    bool executed = false;
+    BACNET_ERROR_CLASS error_class = ERROR_CLASS_PROPERTY;
+    BACNET_ERROR_CODE error_code = ERROR_CODE_SUCCESS;
 
     if (pObject) {
         member = &pObject->Manipulated_Variable_Reference;
@@ -2222,25 +2282,56 @@ static bool Loop_Write_Manipulated_Variable(
             /* self - perform simulation by setting the controlled variable */
             pObject->Controlled_Variable_Value = value;
         } else if (!Object_Property_Reference_Empty(member)) {
-            wp_data.object_type = member->object_identifier.type;
-            wp_data.object_instance = member->object_identifier.instance;
-            wp_data.object_property = member->property_identifier;
-            wp_data.array_index = member->property_array_index;
-            wp_data.error_class = ERROR_CLASS_PROPERTY;
-            wp_data.error_code = ERROR_CODE_SUCCESS;
-            wp_data.priority = priority;
-            wp_data.application_data_len =
-                encode_application_real(wp_data.application_data, value);
-            if (Write_Property_Internal_Callback) {
-                status = write_property_bacnet_array_valid(&wp_data);
-                if (status) {
-                    status = Write_Property_Internal_Callback(&wp_data);
-                    if (status) {
-                        wp_data.error_code = ERROR_CODE_SUCCESS;
+            if (Write_Property_Queue_Callback &&
+                (Loop_Queue_Nesting < BACNET_WRITE_PROPERTY_NESTING_MAX)) {
+                nest = Loop_Queue_Nesting;
+                Loop_Queue_Nesting++;
+                wp_data = &Loop_Queue_Write_Data[nest];
+                memset(wp_data, 0, sizeof(*wp_data));
+                application_data_len =
+                    encode_application_real(wp_data->application_data, value);
+                if (application_data_len > 0) {
+                    wp_data->object_type = member->object_identifier.type;
+                    wp_data->object_instance =
+                        member->object_identifier.instance;
+                    wp_data->object_property = member->property_identifier;
+                    wp_data->array_index = member->property_array_index;
+                    wp_data->priority = priority;
+                    wp_data->error_class = ERROR_CLASS_PROPERTY;
+                    wp_data->error_code = ERROR_CODE_SUCCESS;
+                    wp_data->application_data_len = application_data_len;
+                    executed = false;
+                    error_class = ERROR_CLASS_PROPERTY;
+                    error_code = ERROR_CODE_SUCCESS;
+                    status = Write_Property_Queue_Callback(
+                        BACNET_MAX_INSTANCE, member->object_identifier.type,
+                        member->object_identifier.instance,
+                        member->property_identifier, wp_data->application_data,
+                        (uint16_t)application_data_len, priority,
+                        member->property_array_index, &executed, &error_class,
+                        &error_code);
+                    if (!status && !executed &&
+                        Write_Property_Internal_Callback) {
+                        status = write_property_bacnet_array_valid(wp_data);
+                        if (status) {
+                            status = Write_Property_Internal_Callback(wp_data);
+                            if (status) {
+                                wp_data->error_code = ERROR_CODE_SUCCESS;
+                            }
+                        }
+                    } else if (!status) {
+                        wp_data->error_class = error_class;
+                        wp_data->error_code = error_code;
                     }
+                    Loop_Write_Property_Notify(
+                        object_instance, status, wp_data);
                 }
+                Loop_Queue_Nesting--;
+            } else {
+                /* no queue, or no request record is free at this depth */
+                status = Loop_Write_Manipulated_Variable_Direct(
+                    object_instance, member, value, priority);
             }
-            Loop_Write_Property_Notify(object_instance, status, &wp_data);
         }
     }
 

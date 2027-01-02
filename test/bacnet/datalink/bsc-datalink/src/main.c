@@ -35,7 +35,8 @@
 #include <bacnet/bacdef.h>
 #include <bacnet/basic/sys/debug.h>
 #include <bacnet/basic/sys/filename.h>
-#include <bacfile-posix.h>
+#include <bacnet/basic/sys/bstdiofs.h>
+#include <bacfile-init.h>
 
 unsigned char ca_key[] = {
     0x2d, 0x2d, 0x2d, 0x2d, 0x2d, 0x42, 0x45, 0x47, 0x49, 0x4e, 0x20, 0x52,
@@ -1805,7 +1806,7 @@ static void test_sc_parameters(void)
 
     // prepare
     bacfile_init();
-    bacfile_posix_init();
+    bacfile_port_init();
     netport_object_init(
         SC_DATALINK_INSTANCE, ca_cert, sizeof(ca_cert), server_cert,
         sizeof(server_cert), server_key, sizeof(server_key),
@@ -2014,7 +2015,7 @@ static void test_sc_datalink(void)
         SC_NETPORT_DIRECT_SERVER_PORT);
 
     bacfile_init();
-    bacfile_posix_init();
+    bacfile_port_init();
     netport_object_init(
         SC_DATALINK_INSTANCE, ca_cert, sizeof(ca_cert), server_cert,
         sizeof(server_cert), server_key, sizeof(server_key),
@@ -2703,11 +2704,11 @@ static size_t file_write_cut(
     const char *pathname, int32_t pos, const uint8_t *data, size_t len)
 {
     if (strcmp(pathname, Write_Cut_File) == 0) {
-        (void)bacfile_posix_local_file_size_set(pathname, 0);
+        (void)bacfile_stdio_local_file_size_set(pathname, 0);
         return 0;
     }
 
-    return bacfile_posix_local_write_stream_data(pathname, pos, data, len);
+    return bacfile_stdio_local_write_stream_data(pathname, pos, data, len);
 }
 
 static void *receive_thread(void *arg)
@@ -2808,7 +2809,7 @@ static void test_sc_datalink_certificate_reload(void)
     memset(&vmac3, 0x4A, sizeof(vmac3));
 
     bacfile_init();
-    bacfile_posix_init();
+    bacfile_port_init();
     /* Run only the hub function. A refused hub connection makes
        lws_context_destroy() run in a worker thread during the file access
        of this test. Some libwebsockets versions close a descriptor two
@@ -2898,7 +2899,7 @@ static void test_sc_datalink_certificate_reload(void)
         bsc_maintenance_timer(1);
         verify_datalink_vmac(&vmac2);
     }
-    bacfile_posix_init();
+    bacfile_port_init();
     Network_Port_Changes_Pending_Discard(SC_DATALINK_INSTANCE);
     zassert_false(Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
     zassert_true(
@@ -2919,7 +2920,7 @@ static void test_sc_datalink_certificate_reload(void)
         Network_Port_Changes_Pending_Set(SC_DATALINK_INSTANCE, true), NULL);
     Network_Port_Changes_Pending_Activate(SC_DATALINK_INSTANCE);
     zassert_true(Network_Port_Changes_Pending(SC_DATALINK_INSTANCE), NULL);
-    bacfile_posix_init();
+    bacfile_port_init();
     snprintf(
         mark, sizeof(mark), "%s.apply",
         bacfile_pathname(BSC_OPERATIONAL_CERTIFICATE_FILE_INSTANCE));
@@ -3052,17 +3053,17 @@ static size_t file_write_crash(
         return 0;
     }
     if (strcmp(pathname, Crash_File) == 0) {
-        (void)bacfile_posix_local_file_size_set(pathname, 0);
+        (void)bacfile_stdio_local_file_size_set(pathname, 0);
         Crashed = true;
         return 0;
     }
 
-    return bacfile_posix_local_write_stream_data(pathname, pos, data, len);
+    return bacfile_stdio_local_write_stream_data(pathname, pos, data, len);
 }
 
 static bool file_size_set_crash(const char *pathname, size_t file_size)
 {
-    return !Crashed && bacfile_posix_local_file_size_set(pathname, file_size);
+    return !Crashed && bacfile_stdio_local_file_size_set(pathname, file_size);
 }
 
 /* the process stops after the first rename */
@@ -3073,12 +3074,12 @@ static bool file_rename_crash(const char *pathname, const char *new_pathname)
     }
     Crashed = true;
 
-    return bacfile_posix_local_file_rename(pathname, new_pathname);
+    return bacfile_stdio_local_file_rename(pathname, new_pathname);
 }
 
 static bool file_delete_crash(const char *pathname)
 {
-    return !Crashed && bacfile_posix_local_file_delete(pathname);
+    return !Crashed && bacfile_port_local_file_delete(pathname);
 }
 
 /* a pathname that the callbacks below report as not accessible */
@@ -3090,7 +3091,7 @@ static bool file_size_no_access(const char *pathname, size_t *file_size)
         return false;
     }
 
-    return bacfile_posix_local_file_size(pathname, file_size);
+    return bacfile_stdio_local_file_size(pathname, file_size);
 }
 
 static bool file_exists_no_access(const char *pathname)
@@ -3099,7 +3100,7 @@ static bool file_exists_no_access(const char *pathname)
         return false;
     }
 
-    return bacfile_posix_local_file_exists(pathname);
+    return bacfile_port_local_file_exists(pathname);
 }
 
 /**
@@ -3128,7 +3129,7 @@ static void test_sc_certificate_dirty_file_links(void)
     targets[0] = active_cert;
     targets[1] = filename_key;
     bacfile_init();
-    bacfile_posix_init();
+    bacfile_port_init();
     netport_object_init(
         SC_DATALINK_INSTANCE, ca_cert, sizeof(ca_cert), server_cert,
         sizeof(server_cert), server_key, sizeof(server_key),
@@ -3205,7 +3206,7 @@ static void test_sc_certificate_dirty_file_links(void)
     zassert_false(
         Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
         NULL);
-    bacfile_posix_init();
+    bacfile_port_init();
     zassert_true(Crashed, NULL);
     zassert_false(bacfile_pathname_file_exists(dirty_cert), NULL);
     zassert_false(
@@ -3268,7 +3269,7 @@ static void test_sc_certificate_dirty_file_links(void)
         NULL);
     verify_file(dirty_cert, new_data, sizeof(new_data));
     verify_file(dirty_ca_cert, new_ca, sizeof(new_ca));
-    bacfile_posix_init();
+    bacfile_port_init();
     Network_Port_SC_Certificate_File_Reload_Set(SC_DATALINK_INSTANCE, false);
     zassert_true(
         Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
@@ -3325,7 +3326,7 @@ static void test_sc_certificate_dirty_file_links(void)
     zassert_false(
         Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
         NULL);
-    bacfile_posix_init();
+    bacfile_port_init();
     (void)unlink(dirty_cert);
     bacfile_pathname_write(dirty_cert, server_cert, sizeof(server_cert));
 
@@ -3383,7 +3384,7 @@ static void test_sc_certificate_dirty_file_links(void)
     zassert_false(
         Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
         NULL);
-    bacfile_posix_init();
+    bacfile_port_init();
     zassert_true(Crashed, NULL);
     zassert_false(bacfile_pathname_file_exists(filename_key), NULL);
     /* with two renamed files, the correct one is not known */
@@ -3418,13 +3419,13 @@ static void test_sc_certificate_dirty_file_links(void)
     zassert_false(
         Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
         NULL);
-    bacfile_posix_init();
+    bacfile_port_init();
     verify_file(dirty_cert, server_key, sizeof(server_key));
     bacfile_local_file_delete_callback_set(file_delete_fail);
     zassert_false(
         Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
         NULL);
-    bacfile_posix_init();
+    bacfile_port_init();
     verify_file(dirty_cert, server_key, sizeof(server_key));
 
     /* the renamed file also has a valid name when the dirty file has the
@@ -3491,7 +3492,7 @@ static void test_sc_certificate_dirty_file_links(void)
     zassert_false(
         Network_Port_SC_Certificate_Dirty_Files_Reset(SC_DATALINK_INSTANCE),
         NULL);
-    bacfile_posix_init();
+    bacfile_port_init();
     verify_file(active_cert, server_cert, sizeof(server_cert));
     (void)unlink(active_cert);
 

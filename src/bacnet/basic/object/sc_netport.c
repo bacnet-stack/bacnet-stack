@@ -2492,7 +2492,10 @@ static char *sc_apply_mark_pathname(const char *dirty, bool *exists)
         state = sc_apply_mark_load(mark, &buf, &buf_len);
         free(buf);
         *exists = (state == SC_APPLY_MARK_COMPLETE);
-        if ((state == SC_APPLY_MARK_OTHER_FILE) || filename_path_denied(mark)) {
+        /* a link to another file with data has the state OTHER_FILE, so only
+           the name is checked here */
+        if ((state == SC_APPLY_MARK_OTHER_FILE) ||
+            filename_path_denied_name(mark)) {
             debug_log_fprintf(
                 DEBUG_LOG_ERROR, stderr,
                 "File %s is not from a certificate activation. Move it to "
@@ -2948,7 +2951,7 @@ static char *sc_dirty_file_aside(const char *dirty)
     }
     digit = &aside[strlen(aside) - 1];
     for (*digit = '0'; *digit <= '9'; (*digit)++) {
-        if (!filename_path_denied(aside) &&
+        if (!filename_path_denied_name(aside) &&
             !bacfile_pathname_file_exists(aside)) {
             return aside;
         }
@@ -3038,7 +3041,7 @@ static void sc_dirty_file_rename_undo(
     char found = 0;
     unsigned files = 0;
 
-    if ((missing == 0) || filename_path_denied(dirty) ||
+    if ((missing == 0) || filename_path_denied_name(dirty) ||
         bacfile_pathname_file_exists(dirty)) {
         return;
     }
@@ -3048,7 +3051,7 @@ static void sc_dirty_file_rename_undo(
     }
     digit = &aside[strlen(aside) - 1];
     for (*digit = '0'; *digit <= '9'; (*digit)++) {
-        if (!filename_path_denied(aside) &&
+        if (!filename_path_denied_name(aside) &&
             bacfile_pathname_file_exists(aside)) {
             found = *digit;
             files++;
@@ -3125,8 +3128,9 @@ static bool sc_dirty_file_remove(
     bool readable = true;
     bool ok = false;
 
-    /* never remove a file that is a protected file by name */
-    if (filename_path_denied(dirty)) {
+    /* Never remove a file that is a protected file by name. A link to a
+       protected file is removed below, and the protected file stays. */
+    if (filename_path_denied_name(dirty)) {
         return false;
     }
     /* A link is not known when the protected file cannot be read. A file

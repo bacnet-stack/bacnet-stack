@@ -316,10 +316,8 @@ int main(int argc, char *argv[])
     /* setup my info */
     address_init();
     if (specific_address) {
-        if (dnet < 0) {
-            dnet = 0;
-        }
-        bacnet_address_init(&dest, &mac, (uint16_t)dnet, &adr);
+        dnet = bacnet_address_dnet_select(dnet, &mac, &adr);
+        bacnet_address_init(&dest, &mac, dnet, &adr);
         address_add(Target_Device_Object_Instance, MAX_APDU, &dest);
         printf(
             "Added Device %lu to address cache\n",
