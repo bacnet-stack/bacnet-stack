@@ -3174,6 +3174,59 @@ static bool sc_dirty_file_remove(
 }
 
 /**
+ * @brief Check if another port loads the dirty file of this port.
+ *  That port can use the File object, or its pathname, without a dirty file.
+ *  A write to the dirty file would then change the live file of that port.
+ * @param object_instance Network Port instance that has the dirty file.
+ * @param index Certificate slot that has the dirty file.
+ * @param dirty Dirty pathname of the slot.
+ * @return true when the dirty file is a live file of another port.
+ */
+static bool sc_dirty_file_other_port(
+    uint32_t object_instance, uint8_t index, const char *dirty)
+{
+    const uint32_t dirty_instance =
+        sc_certificate_slot_file(object_instance, index);
+    uint32_t file_instance = 0;
+    uint32_t port = 0;
+    const char *live = NULL;
+    unsigned i = 0;
+    uint8_t slot = 0;
+
+    for (i = 0; i < Network_Port_Count(); i++) {
+        port = Network_Port_Index_To_Instance(i);
+        if ((port == object_instance) || !Network_Port_SC_Params(port)) {
+            continue;
+        }
+        for (slot = 0; slot < SC_CERT_FILE_SLOTS; slot++) {
+            file_instance = sc_certificate_slot_file(port, slot);
+            if (file_instance == BACNET_MAX_INSTANCE) {
+                continue;
+            }
+            live = Network_Port_SC_Certificate_Live_Path(port, slot, NULL);
+            if (!live) {
+                /* this slot uses the File object directly */
+                if (file_instance == dirty_instance) {
+                    live = dirty;
+                } else {
+                    live = bacfile_pathname(file_instance);
+                }
+            }
+            if (live && (strcmp(live, dirty) == 0)) {
+                debug_log_fprintf(
+                    DEBUG_LOG_ERROR, stderr,
+                    "Network Port %lu: dirty certificate file %s is a live "
+                    "file of Network Port %lu. Use a different File object.\n",
+                    (unsigned long)object_instance, dirty, (unsigned long)port);
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
  * @brief Find the live file that an entry of a mark names.
  * @param object_instance Network Port instance.
  * @param path Pathname in the entry. It has no NUL at the end.
@@ -3291,8 +3344,9 @@ static bool sc_apply_mark_recover(uint32_t object_instance, const char *mark)
  *  When the process stopped during an activation, a live file can be
  *  incomplete. Then restore the live files first.
  * @note Call this once before the first discard, after the certificate and
- *  private key pathnames are set. Staged data does not survive a restart.
- *  The file backend must have a delete callback and a rename callback.
+ *  private key pathnames and File objects of all ports are set. Staged data
+ * does not survive a restart. The file backend must have a delete callback and
+ * a rename callback.
  * @param object_instance Network Port instance.
  * @return false when a dirty file cannot be replaced safely. The caller must
  *  not give BACnet clients access to the File objects.
@@ -3317,6 +3371,9 @@ bool Network_Port_SC_Certificate_Dirty_Files_Reset(uint32_t object_instance)
     }
     for (index = 0; index < SC_CERT_FILE_SLOTS; index++) {
         if (sc_certificate_paths(object_instance, index, &active, &dirty)) {
+            if (sc_dirty_file_other_port(object_instance, index, dirty)) {
+                return false;
+            }
             protect[count++].pathname = active;
             if (!staged) {
                 staged = dirty;
@@ -3466,6 +3523,10 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
                 DEBUG_LOG_ERROR, stderr,
                 "Network Port %lu: certificate file %s is a protected file.\n",
                 (unsigned long)object_instance, dirty);
+            return false;
+        }
+        if (!to_active &&
+            sc_dirty_file_other_port(object_instance, index, dirty)) {
             return false;
         }
         copy[count].src = to_active ? dirty : active;

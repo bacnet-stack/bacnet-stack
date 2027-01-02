@@ -1326,6 +1326,24 @@ static bool test_cert_delete(const char *pathname)
     return true;
 }
 
+#if defined(BACDL_BSC) && (BACNET_NETWORK_PORTS_MAX > 1)
+static bool test_cert_rename(const char *old_name, const char *new_name)
+{
+    /* only one file at a time has a new name */
+    static char name[128];
+    struct test_cert_mem *file = test_cert_mem_find(old_name);
+
+    if (!file || !file->exists || test_cert_exists(new_name) ||
+        (strlen(new_name) >= sizeof(name))) {
+        return false;
+    }
+    strcpy(name, new_name);
+    file->name = name;
+
+    return true;
+}
+#endif
+
 /* a storage that holds the same certificate for each pathname */
 static const char Test_Cert_Other[] = "CA-OTHER";
 
@@ -2500,6 +2518,8 @@ static void test_network_port_sc_certificate_port_scope(void)
     const uint32_t other_port = 4321;
     const uint32_t cert_file = 54;
     const uint32_t ca_file = 55;
+    const uint32_t other_file = 56;
+    unsigned i = 0;
     const uint8_t cert[] = "FILE-CERT";
     const uint8_t ca[] = "FILE-CA";
     const uint8_t other_cert[] = "OTHER-PORT-CERT";
@@ -2580,6 +2600,50 @@ static void test_network_port_sc_certificate_port_scope(void)
     zassert_true(conf.ca_cert_chain_size >= sizeof(ca) - 1, NULL);
     zassert_equal(memcmp(conf.ca_cert_chain, ca, sizeof(ca) - 1), 0, NULL);
     bsc_node_conf_cleanup(&conf);
+    /* The other port cannot use these files as dirty files. A reset would
+       remove, and a discard would replace, the live files of this port. The
+       File object can be the same, or only its pathname. */
+    bacfile_local_file_delete_callback_set(test_cert_delete);
+    bacfile_local_file_rename_callback_set(test_cert_rename);
+    bacfile_local_file_sync_callback_set(test_cert_sync);
+    zassert_equal(bacfile_create(other_file), other_file, NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Set(
+            other_port, 0, BACNET_MAX_INSTANCE),
+        NULL);
+    for (i = 0; i < 2; i++) {
+        if (i == 1) {
+            zassert_true(
+                bacfile_pathname_set(other_file, Test_Cert_Mem[0].name), NULL);
+            zassert_true(
+                Network_Port_Operational_Certificate_File_Set(
+                    other_port, other_file),
+                NULL);
+        }
+        zassert_false(
+            Network_Port_SC_Certificate_Dirty_Files_Reset(other_port), NULL);
+        zassert_true(Test_Cert_Mem[0].exists, NULL);
+        zassert_true(Network_Port_Changes_Pending_Set(other_port, true), NULL);
+        Network_Port_Changes_Pending_Discard(other_port);
+        zassert_true(Network_Port_Changes_Pending(other_port), NULL);
+        zassert_equal(Test_Cert_Mem[0].len, sizeof(cert) - 1, NULL);
+        zassert_equal(
+            memcmp(Test_Cert_Mem[0].data, cert, sizeof(cert) - 1), 0, NULL);
+    }
+    /* the other port can have its own dirty file */
+    Test_Cert_Mem[5].name = "certs/other_cert.dirty";
+    zassert_true(bacfile_pathname_set(other_file, Test_Cert_Mem[5].name), NULL);
+    zassert_true(
+        Network_Port_SC_Certificate_Dirty_Files_Reset(other_port), NULL);
+    Network_Port_Changes_Pending_Discard(other_port);
+    zassert_false(Network_Port_Changes_Pending(other_port), NULL);
+    zassert_equal(Test_Cert_Mem[5].len, sizeof(other_cert) - 1, NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(cert) - 1, NULL);
+    zassert_true(
+        Network_Port_Operational_Certificate_File_Set(other_port, cert_file),
+        NULL);
+    zassert_true(
+        Network_Port_Issuer_Certificate_File_Set(other_port, 0, ca_file), NULL);
     /* the startup check does not use the files of the other port */
     Test_Cert_Mem[2].len = 0;
     Test_Cert_Mem[3].unreadable = true;
