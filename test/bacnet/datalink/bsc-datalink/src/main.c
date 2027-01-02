@@ -2752,7 +2752,6 @@ static void test_sc_datalink_certificate_reload(void)
     BACNET_SC_VMAC_ADDRESS vmac1;
     BACNET_SC_VMAC_ADDRESS vmac2;
     BACNET_SC_VMAC_ADDRESS vmac3;
-    char url[128];
 
 #ifdef ZEPHYR_PLATFORM
     init_zephyr_env();
@@ -2764,16 +2763,18 @@ static void test_sc_datalink_certificate_reload(void)
     memset(&vmac1, 0x42, sizeof(vmac1));
     memset(&vmac2, 0x46, sizeof(vmac2));
     memset(&vmac3, 0x4A, sizeof(vmac3));
-    snprintf(
-        url, sizeof(url), "wss://%s:%d", BACNET_LOCALHOST, BACNET_CLOSED_PORT);
 
     bacfile_init();
     bacfile_posix_init();
+    /* Run only the hub function. A refused hub connection makes
+       lws_context_destroy() run in a worker thread during the file access
+       of this test. Some libwebsockets versions close a descriptor two
+       times there, and the second close can hit a certificate file. */
     netport_object_init(
         SC_DATALINK_INSTANCE, ca_cert, sizeof(ca_cert), server_cert,
         sizeof(server_cert), server_key, sizeof(server_key),
-        BSC_DATALINK_HUB_IFACE, BSC_DATALINK_DIRECT_IFACE, &uuid, &vmac1, url,
-        url, false, false, false);
+        BSC_DATALINK_HUB_IFACE, BSC_DATALINK_DIRECT_IFACE, &uuid, &vmac1, "",
+        "", false, false, true);
     zassert_equal(
         bacfile_pathname_write(active_ca_cert, ca_cert, sizeof(ca_cert)),
         sizeof(ca_cert), NULL);
