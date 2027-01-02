@@ -102,7 +102,6 @@ elseif(WIN32)
                         psapi.lib
                         iphlpapi.lib
                         crypt32.lib
-                        C:\\vcpkg\\installed\\x64-windows-custom\\lib\\zlib.lib
                         C:\\vcpkg\\installed\\x64-windows-custom\\lib\\uv.lib
                         kernel32.lib
                         user32.lib
@@ -119,10 +118,15 @@ elseif(APPLE)
   message(STATUS "Websockets test: building for APPLE")
   set(BACNET_PORT_DIRECTORY_PATH ${CMAKE_CURRENT_LIST_DIR}/ports/bsd)
   add_compile_definitions(BACNET_PORT=bsd)
-  execute_process (
-         COMMAND bash -c "brew --prefix openssl"
-         OUTPUT_VARIABLE OPEN_SSL_DIR OUTPUT_STRIP_TRAILING_WHITESPACE
-  )
+  # use the same OpenSSL that libwebsockets was built with
+  if(OPENSSL_ROOT_DIR)
+    set(OPEN_SSL_DIR ${OPENSSL_ROOT_DIR})
+  else()
+    execute_process (
+           COMMAND bash -c "brew --prefix openssl"
+           OUTPUT_VARIABLE OPEN_SSL_DIR OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+  endif()
   include_directories(${OPEN_SSL_DIR}/include)
   add_executable(${PROJECT_NAME}
     ${PORTS_DIR}/bsd/websocket-cli.c

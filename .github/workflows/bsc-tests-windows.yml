@@ -2,79 +2,141 @@ name: BACnet/SC windows tests
 
 on:
   workflow_dispatch:
+  push:
+    # also keeps the dependency cache that pull requests share
+    branches:
+      - master
+  pull_request:
+    branches:
+      - '*'
+    paths:
+      - '.github/workflows/bsc-tests-windows.yml'
+      - 'ports/win32/bsc-event.c'
+      - 'ports/win32/websocket-*'
+      - 'ports/posix/bacfile-posix.*'
+      - 'src/bacnet/datalink/bsc/**'
+      - 'src/bacnet/basic/object/netport.*'
+      - 'src/bacnet/basic/object/sc_netport.*'
+      - 'src/bacnet/secure_connect.*'
+      - 'test/bacnet/datalink/bsc-*/**'
+      - 'test/bacnet/datalink/bvlc-sc/**'
+      - 'test/bacnet/datalink/hub-sc/**'
+      - 'test/bacnet/datalink/websockets/**'
+      - 'test/ports/win32/bsc_event/**'
+      - 'test/ztest/**'
+
+permissions:
+  contents: read
+
+env:
+  VCPKG_PREFIX: c:/vcpkg/installed/x64-windows-custom
+  CMAKE_TEST_ARGS: >-
+    -DCMAKE_TOOLCHAIN_FILE=c:/vcpkg/scripts/buildsystems/vcpkg.cmake
+    -DVCPKG_TARGET_TRIPLET=x64-windows-custom
+    -Dlibwebsockets_DIR=c:/vcpkg/installed/x64-windows-custom/cmake
 
 jobs:
   job_bsc_tests_windows:
     runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        # Git bash stops at the first command that fails
+        shell: bash
     steps:
     - uses: actions/checkout@v7
-    - name: Create Build Environment
+    - name: Remove OpenSSL and Perl that conflict with vcpkg
+      run: rm -rf "/c/Program Files/OpenSSL" /c/Strawberry
+    - name: Create vcpkg triplet
       run: |
-        rmdir 'C:\Program Files\OpenSSL' -Recurse -Force
-        rmdir 'C:\Strawberry' -Recurse -Force
-        copy c:\vcpkg\triplets\x64-windows.cmake c:\vcpkg\triplets\x64-windows-custom.cmake
-        "set(VCPKG_BUILD_TYPE release)`n" >> c:\vcpkg\triplets\x64-windows-custom.cmake
-        c:\vcpkg\vcpkg.exe install pthreads --triplet x64-windows-custom
-        c:\vcpkg\vcpkg.exe install libuv --triplet x64-windows-custom
-        c:\vcpkg\vcpkg.exe install openssl --triplet x64-windows-custom
-        c:\vcpkg\vcpkg.exe install libwebsockets --triplet x64-windows-custom
-        git clone --branch v4.3-stable https://github.com/warmcat/libwebsockets.git
-        cd libwebsockets
-        mkdir build
-        cd build
-        cmake .. -DOPENSSL_ROOT_DIR=c:\vcpkg\installed\x64-windows-custom -DCMAKE_TOOLCHAIN_FILE=c:\vcpkg\scripts\buildsystems\vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-custom -DCMAKE_INSTALL_PREFIX="./pkg" -DLWS_WITH_MINIMAL_EXAMPLES=0 -DLWS_MAX_SMP=32 -DLWS_WITH_LIBUV=1 -DLWS_HAVE_PTHREAD_H=1 -DLWS_EXT_PTHREAD_INCLUDE_DIR="C:\vcpkg\installed\x64-windows-custom\include" -DLWS_EXT_PTHREAD_LIBRARIES="C:\vcpkg\installed\x64-windows-custom\lib\pthreadVC3.lib"
-        cmake --build . --config RELEASE
-        cmake --install . --config RELEASE
-        Copy-Item -Path .\pkg\bin -Destination c:\vcpkg\installed\x64-windows-custom -Recurse -Force
-        Copy-Item -Path .\pkg\include -Destination c:\vcpkg\installed\x64-windows-custom -Recurse -Force
-        Copy-Item -Path .\pkg\lib -Destination c:\vcpkg\installed\x64-windows-custom -Recurse -Force
-        Copy-Item -Path .\pkg\share -Destination c:\vcpkg\installed\x64-windows-custom -Recurse -Force
-        cd ../../
-    - name: Setup MSBuild
-      uses: microsoft/setup-msbuild@v3
+        cd /c/vcpkg/triplets
+        cp x64-windows.cmake x64-windows-custom.cmake
+        printf '\nset(VCPKG_BUILD_TYPE release)\n' >> x64-windows-custom.cmake
+    - name: Restore dependencies
+      id: cache
+      uses: actions/cache/restore@v6
       with:
-        msbuild-architecture: x64
+        path: c:\vcpkg\installed
+        # changing this workflow file rebuilds the dependencies
+        key: bsc-windows-${{ runner.arch }}-${{ hashFiles('.github/workflows/bsc-tests-windows.yml') }}
+    - name: Build dependencies
+      if: steps.cache.outputs.cache-hit != 'true'
+      env:
+        # libwebsockets builds with /WX: don't fail on new compiler warnings
+        _CL_: -WX-
+      run: |
+        /c/vcpkg/vcpkg.exe install pthreads libuv openssl --triplet x64-windows-custom
+        git clone --depth 1 --branch v4.3-stable https://github.com/warmcat/libwebsockets.git "$RUNNER_TEMP/libwebsockets"
+        cd "$RUNNER_TEMP/libwebsockets"
+        cmake -B build -S . \
+          -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+          -DCMAKE_TOOLCHAIN_FILE=c:/vcpkg/scripts/buildsystems/vcpkg.cmake \
+          -DVCPKG_TARGET_TRIPLET=x64-windows-custom \
+          -DCMAKE_INSTALL_PREFIX="$VCPKG_PREFIX" \
+          -DOPENSSL_ROOT_DIR="$VCPKG_PREFIX" \
+          -DLWS_WITHOUT_TESTAPPS=1 \
+          -DLWS_WITH_MINIMAL_EXAMPLES=0 \
+          -DLWS_MAX_SMP=32 \
+          -DLWS_WITH_LIBUV=1 \
+          -DLWS_HAVE_PTHREAD_H=1 \
+          -DLWS_EXT_PTHREAD_INCLUDE_DIR="$VCPKG_PREFIX/include" \
+          -DLWS_EXT_PTHREAD_LIBRARIES="$VCPKG_PREFIX/lib/pthreadVC3.lib"
+        cmake --build build --config Release --parallel
+        cmake --install build --config Release
+    - name: Save dependencies
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: c:\vcpkg\installed
+        key: ${{ steps.cache.outputs.cache-primary-key }}
     - name: Build and run bsc_event test
+      timeout-minutes: 5
       run: |
         cd ./test/ports/win32/bsc_event
-        cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=c:\vcpkg\scripts\buildsystems\vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-custom
-        msbuild build/test_bsc_event.sln /Property:Configuration=Release
+        cmake -B build -S . $CMAKE_TEST_ARGS
+        cmake --build build --config Release --parallel
         ./build/Release/test_bsc_event.exe
     - name: Build and run bvlc-sc test
+      timeout-minutes: 5
       run: |
         cd ./test/bacnet/datalink/bvlc-sc
-        cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=c:\vcpkg\scripts\buildsystems\vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-custom
-        msbuild build/test_bvlc-sc.sln /Property:Configuration=Release
+        cmake -B build -S . $CMAKE_TEST_ARGS
+        cmake --build build --config Release --parallel
         ./build/Release/test_bvlc-sc.exe
     - name: Build and run websockets test
+      timeout-minutes: 5
       run: |
         cd ./test/bacnet/datalink/websockets
-        cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=c:\vcpkg\scripts\buildsystems\vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-custom
-        msbuild build/test_websockets.sln /Property:Configuration=Release
+        cmake -B build -S . $CMAKE_TEST_ARGS
+        cmake --build build --config Release --parallel
         ./build/Release/test_websockets.exe
     - name: Build and run bsc-socket test
+      timeout-minutes: 5
       run: |
         cd ./test/bacnet/datalink/bsc-socket
-        cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=c:\vcpkg\scripts\buildsystems\vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-custom
-        msbuild build/test_bsc-socket.sln /Property:Configuration=Release
+        cmake -B build -S . $CMAKE_TEST_ARGS
+        cmake --build build --config Release --parallel
         ./build/Release/test_bsc-socket.exe
     # (Link target) ->
     #  bacreal.obj : error LNK2019: unresolved external symbol big_endian referenced in function decode_double [D:\a\bacnet-stack-upstream\bacnet-stack-upstream\test\bacnet\datalink\hub-sc\build\test_hub-sc.vcxproj]
     # - name: Build and run hub-sc test
+    #   timeout-minutes: 5
     #   run: |
     #     cd ./test/bacnet/datalink/hub-sc
-    #     cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=c:\vcpkg\scripts\buildsystems\vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-custom
-    #     msbuild build/test_hub-sc.sln /Property:Configuration=Release
+    #     cmake -B build -S . $CMAKE_TEST_ARGS
+    #     cmake --build build --config Release --parallel
     #     ./build/Release/test_hub-sc.exe
     - name: Build and run bsc-node test
+      timeout-minutes: 5
       run: |
         cd ./test/bacnet/datalink/bsc-node
-        cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=c:\vcpkg\scripts\buildsystems\vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-custom
-        msbuild build/test_bsc-node.sln /Property:Configuration=Release
+        cmake -B build -S . $CMAKE_TEST_ARGS
+        cmake --build build --config Release --parallel
         ./build/Release/test_bsc-node.exe
     - name: Build and run bsc-datalink test
+      timeout-minutes: 5
       run: |
         cd ./test/bacnet/datalink/bsc-datalink
-        cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=c:\vcpkg\scripts\buildsystems\vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-custom
-        msbuild build/test_bsc-datalink.sln /Property:Configuration=Release
+        cmake -B build -S . $CMAKE_TEST_ARGS
+        cmake --build build --config Release --parallel
         ./build/Release/test_bsc-datalink.exe

@@ -1,0 +1,62 @@
+name: Retry jobs without a runner
+
+# GitHub cancels a job after about 15 minutes when it has no free runner for it.
+# This happens often with macOS. Such a job never starts, so it cannot retry
+# itself. This workflow runs it again.
+
+on:
+  workflow_run:
+    workflows:
+      - CMake
+      - BACnet/SC macOS/BSD tests
+    types:
+      - completed
+
+# This workflow can restart runs: do not check out or run pull request code here.
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Run the jobs again that did not get a runner
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        RUN_ID: ${{ github.event.workflow_run.id }}
+        RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        MAX_RETRIES: 2
+      run: |
+        run="repos/$REPO/actions/runs/$RUN_ID"
+        # Count only the automatic retries. The approval of a pull request
+        # from a fork and a manual restart also add an attempt.
+        retries=0
+        for attempt in $(seq 2 "$RUN_ATTEMPT"); do
+          actor=$(gh api "$run/attempts/$attempt" --jq '.triggering_actor.login')
+          if [ "$actor" = "github-actions[bot]" ]; then
+            retries=$((retries + 1))
+          fi
+        done
+        if [ "$retries" -ge "$MAX_RETRIES" ]; then
+          echo "No retry: already retried $retries times."
+          exit 0
+        fi
+        jobs=$(gh api --paginate "$run/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+          --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+        if [ -z "$jobs" ]; then
+          echo "No retry: no failed jobs."
+          exit 0
+        fi
+        for job in $jobs; do
+          messages=$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message')
+          if ! grep -q "was not acquired by Runner" <<< "$messages"; then
+            echo "No retry: job $job failed for a different reason."
+            exit 0
+          fi
+        done
+        echo "Retry $((retries + 1)) of $MAX_RETRIES for the jobs that did not get a runner:" $jobs
+        gh api --method POST "$run/rerun-failed-jobs"
