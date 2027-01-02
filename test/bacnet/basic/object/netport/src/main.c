@@ -1384,6 +1384,7 @@ static void test_network_port_sc_certificate_dirty_file(void)
     const char *ca_dirty = "certs/ca.pem.dirty";
     const uint8_t ca_old[] = "CA-OLD";
     const uint8_t ca_new[] = "CA-NEW";
+    const uint8_t key[] = "PRIVATE-KEY";
     const uint8_t ca_long[] = "CA-LONGER-THAN-THE-FREE-SPACE";
     uint32_t ca_instance = 0;
     const uint8_t old_cert[] = "OLD-CERT";
@@ -1723,6 +1724,23 @@ static void test_network_port_sc_certificate_dirty_file(void)
     zassert_equal(Test_Cert_Mem[2].len, sizeof(ca_old) - 1, NULL);
     zassert_equal(
         memcmp(Test_Cert_Mem[2].data, ca_old, sizeof(ca_old) - 1), 0, NULL);
+
+    /* A private key can have the same pathname as the dirty file. Discard
+       does not overwrite the key, and activation does not copy it. */
+    n = bacfile_pathname_write(dirty, key, sizeof(key) - 1);
+    zassert_equal(n, sizeof(key) - 1, NULL);
+    zassert_true(
+        Network_Port_Certificate_Key_File_Path_Set(instance, dirty), NULL);
+    Network_Port_Changes_Pending_Discard(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_equal(Test_Cert_Mem[1].len, sizeof(key) - 1, NULL);
+    zassert_equal(memcmp(Test_Cert_Mem[1].data, key, sizeof(key) - 1), 0, NULL);
+    Network_Port_Changes_Pending_Activate(instance);
+    zassert_true(Network_Port_Changes_Pending(instance), NULL);
+    zassert_false(Network_Port_SC_Certificate_File_Reload(instance), NULL);
+    zassert_equal(Test_Cert_Mem[0].len, sizeof(new_cert) - 1, NULL);
+    zassert_equal(
+        memcmp(Test_Cert_Mem[0].data, new_cert, sizeof(new_cert) - 1), 0, NULL);
 
     bacfile_posix_init();
     bacfile_cleanup();

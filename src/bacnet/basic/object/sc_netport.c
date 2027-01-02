@@ -2280,6 +2280,16 @@ static bool sc_certificate_files_copy(uint32_t object_instance, bool to_active)
             (active[0] == '\0') || !dirty || (dirty[0] == '\0')) {
             continue;
         }
+        /* The dirty pathname can match another protected file, such as the
+           private key. The device-local file API skips the denied paths,
+           so refuse that file here before any copy. */
+        if ((strcmp(dirty, active) != 0) && filename_path_denied(dirty)) {
+            debug_log_fprintf(
+                DEBUG_LOG_ERROR, stderr,
+                "Network Port %lu: certificate file %s is a protected file.\n",
+                (unsigned long)object_instance, dirty);
+            return false;
+        }
         copy[count].src = to_active ? dirty : active;
         copy[count].dst = to_active ? active : dirty;
         /* File_Size = 0 clears an issuer certificate. The datalink cannot
